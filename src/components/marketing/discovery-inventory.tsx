@@ -1,20 +1,35 @@
-"use client";
-/* eslint-disable @next/next/no-img-element */
-import {useState} from "react";
-import inventory from "../../../content/yachts/jby-inventory.json";
-export default function DiscoveryInventory(){
- const [brand,setBrand]=useState('All');const [search,setSearch]=useState('');const [limit,setLimit]=useState(12);
- const brands=['All',...new Set(inventory.yachts.map(y=>y.brand))];
- const filtered=inventory.yachts.filter(y=>(brand==='All'||y.brand===brand)&&`${y.name} ${y.location}`.toLowerCase().includes(search.toLowerCase()));
- return <div>
-  <div className="mb-7 flex flex-wrap gap-2" aria-label="Filter yachts by brand">{brands.map(b=><button key={b} aria-pressed={brand===b} onClick={()=>{setBrand(b);setLimit(12);}} className={`min-h-11 border px-4 py-2 text-sm transition-colors ${brand===b?'border-[#172c3b] bg-[#172c3b] text-white':'border-[#172c3b]/20 hover:border-[#172c3b]'}`}>{b==='Brokerage'?'Other builders':b}</button>)}</div>
-  <label className="block max-w-md text-sm">Find your yacht<input type="search" value={search} onChange={e=>{setSearch(e.target.value);setLimit(12);}} placeholder="Try Seattle, Riva, Sabre or 48…" className="mt-2 w-full border border-[#172c3b]/25 bg-transparent px-4 py-3 outline-offset-4"/></label>
-  <p className="my-6 text-sm" role="status">{filtered.length} yachts to explore · Inventory checked {inventory.checkedAt}</p>
-  <div className="grid gap-x-7 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">{filtered.slice(0,limit).map(y=><article key={y.url} className="group">
-   <a href={y.url} target="_blank" rel="noopener noreferrer" aria-label={`Explore ${y.name}`}><div className="overflow-hidden bg-[#e1ded7]"><img src={y.image} alt={y.name+' — listing photograph'} width={800} height={460} loading="lazy" className="aspect-[16/10] w-full object-cover transition-transform duration-700 group-hover:scale-105"/></div><p className="mt-4 text-[10px] uppercase tracking-[.2em] opacity-70">{y.location}{y.status==='pending'?' · Pending':''}</p><h3 className="mt-2 font-[family-name:var(--font-cormorant)] text-3xl leading-tight">{y.name}</h3><p className="mt-3 text-lg font-semibold">{y.price}</p><p className="mt-4 text-xs font-semibold uppercase tracking-widest underline underline-offset-8">Explore this yacht ↗</p></a>
-  </article>)}</div>
-  {filtered.length===0&&<p className="py-10">No matches. Try another brand or location, or ask Connor to source your yacht.</p>}
-  {limit<filtered.length&&<button onClick={()=>setLimit(v=>v+12)} className="mx-auto mt-12 block border border-[#172c3b] px-9 py-4 text-sm">Discover more yachts ({filtered.length-limit} remaining)</button>}
-  <p className="mt-10 max-w-3xl text-xs leading-6 opacity-70">This is a dated inventory snapshot, not a live availability feed. Confirm price, status, configuration and location with Connor. Sold cards without active listing links are omitted. <a href={inventory.source} className="underline">View the latest inventory ↗</a></p>
- </div>;
+import Link from "next/link";
+
+// Public /yachts collection CTA. The dated third-party inventory snapshot is
+// kept in the repo for internal reference only and is not rendered on this
+// page, so listing records stay intact without leaking third-party listing
+// URLs or images into public HTML.
+export default function DiscoveryInventory() {
+  return (
+    <div className="border border-[#172c3b]/20 bg-white/60 px-6 py-10 md:px-10">
+      <p className="font-[family-name:var(--font-cormorant)] text-3xl leading-tight md:text-4xl">
+        Current listings, plus boats Connor can source for you.
+      </p>
+      <p className="mt-5 max-w-2xl text-sm leading-7 opacity-80">
+        Browse Gray Yachts brokerage boats on the fleet page, or tell Connor what you want to find — brand, size, waters, and how you plan to use the boat. Availability, price, and configuration are confirmed directly with him.
+      </p>
+      <div className="mt-8 flex flex-wrap gap-4">
+        <Link
+          href="/fleet"
+          className="inline-flex min-h-12 items-center border border-[#172c3b] bg-[#172c3b] px-7 py-3 text-xs font-semibold uppercase tracking-[.15em] text-white"
+        >
+          View current listings
+        </Link>
+        <Link
+          href="/brands"
+          className="inline-flex min-h-12 items-center border border-[#172c3b]/40 px-7 py-3 text-xs font-semibold uppercase tracking-[.15em]"
+        >
+          Explore featured brands
+        </Link>
+      </div>
+      <p className="mt-8 max-w-3xl text-xs leading-6 opacity-70">
+        Confirm price, status, configuration, and location with Connor before you travel to see a yacht.
+      </p>
+    </div>
+  );
 }
