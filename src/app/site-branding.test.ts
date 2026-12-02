@@ -142,3 +142,13 @@ describe('rendered SEO display fields have no Jeff Brown Yachts co-branding', ()
     }
   });
 });
+
+describe('campaign yacht data that serializes into public /yachts/[slug] HTML is clean', () => {
+  it('exported campaign yacht objects contain no Jeff Brown Yachts URLs or copy', async () => {
+    const { campaignYachts } = await import('@/lib/campaign-yachts');
+    const blob = JSON.stringify(campaignYachts);
+    for (const [pattern, label] of BANNED) {
+      expect(blob, `campaignYachts ${label}`).not.toMatch(pattern);
+    }
+  });
+});

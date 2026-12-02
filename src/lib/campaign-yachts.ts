@@ -1,6 +1,6 @@
 export type CampaignYacht = {
  estimatedPrice: string; slug: string; name: string; year: string; location: string; title: string;
- intro: string; story: string; description: string; source: string;
+ intro: string; story: string; description: string; source?: string;
  specs: { label: string; value: string }[];
  features: { title: string; text: string }[];
  video: { provider: "vimeo" | "youtube"; id: string; source: string };
@@ -15,7 +15,6 @@ export const campaignYachts: CampaignYacht[] = [
   intro: "Italian design. Open water. A very different kind of weekend.",
   story: "Make the journey the occasion.",
   description: "Explore the Pershing 6X with Connor Gray: performance, ownership considerations, current pricing and a personal discovery call.",
-  source: "https://jeffbrownyachts.com/inventory/boat/2027-pershing-6x-10332235",
   specs: [{label:"Length overall",value:"62.2 ft"},{label:"Advertised top speed",value:"48 knots"},{label:"Beam",value:"15.8 ft"},{label:"Budget estimate · USD",value:"$3.3–$3.8M"}],
   features: [
    {title:"Performance with presence",text:"Twin MAN V12 engines and a low, sculpted profile make the 6X a distinctive choice for coastal escapes."},
@@ -37,7 +36,6 @@ export const campaignYachts: CampaignYacht[] = [
   intro:"Bring your favorite people. Leave the everyday behind.",
   story:"Stay a little longer.",
   description:"Discover the Sirena 48 with Connor Gray: three guest cabins, flybridge living, ownership guidance and a personal discovery call.",
-  source:"https://jeffbrownyachts.com/inventory/boat/2027-sirena-48-48-46",
   specs:[{label:"Length overall",value:"52.76 ft"},{label:"Guest cabins",value:"3"},{label:"Guest heads",value:"2"},{label:"Budget estimate · USD",value:"$1.9–$2.3M"}],
   features:[
    {title:"Space for your people",text:"Three guest cabins create room for family and friends to turn a day on the water into a longer escape."},
