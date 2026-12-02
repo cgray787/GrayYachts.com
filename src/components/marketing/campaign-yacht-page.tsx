@@ -38,7 +38,7 @@ export default function CampaignYachtPage({ yacht }: { yacht: CampaignYacht }) {
   <section className={shell + " py-14 md:py-20"}>
    <div className="mb-9 flex flex-wrap items-end justify-between gap-4">
     <div><p className={label + " text-gold"}>A closer look</p><h2 className={serif + " mt-3 text-4xl font-light"}>{pershing ? "On board the 6X." : "Room to spend the weekend."}</h2></div>
-    <a href={yacht.source} target="_blank" rel="noopener noreferrer" className="text-xs text-gold underline underline-offset-4">View full specifications</a>
+    <a href="#contact-connor" className="text-xs text-gold underline underline-offset-4">Ask Connor for current specifications</a>
    </div>
    <div className="grid gap-5 md:grid-cols-2">
     {yacht.photos.slice(1).map((p,i)=><figure key={p.src} className={i===0 ? "md:col-span-2" : ""}><img {...responsive(p.src, "(min-width: 768px) 66vw, 100vw")} alt={p.alt} loading="lazy" width={1600} height={1067} className="h-auto w-full"/><figcaption className="mt-3 text-[11px] text-text-secondary">{p.alt.replace(" sistership", "")} · Sistership shown</figcaption></figure>)}

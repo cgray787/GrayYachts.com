@@ -18,6 +18,6 @@ export default function YachtFilm({yacht}:{yacht:CampaignYacht}) {
      <span className="absolute inset-0 flex flex-col items-center justify-center gap-5"><span className="flex size-20 items-center justify-center rounded-full border border-white/70 bg-black/25 text-white backdrop-blur-sm transition-colors group-hover:bg-gold group-hover:text-bg-primary"><Play className="ml-1" size={26} fill="currentColor"/></span><span className="text-[11px] font-medium uppercase tracking-[0.24em] text-white">Watch the film</span></span>
     </button>}
   </div>
-  <div className="mt-4 flex flex-wrap justify-between gap-3 text-[11px] text-text-secondary"><span>{yacht.video.provider==='vimeo'?'Film courtesy of Jeff Brown Yachts':'Official Sirena Yachts film'} · Model shown; specification may vary.</span><a href={yacht.video.source} target="_blank" rel="noopener noreferrer" className="text-gold underline underline-offset-4">Watch on {yacht.video.provider==='vimeo'?'Vimeo':'YouTube'}</a></div>
+  <div className="mt-4 flex flex-wrap justify-between gap-3 text-[11px] text-text-secondary"><span>{yacht.video.provider==='vimeo'?'Film courtesy of the listing':'Official Sirena Yachts film'} · Model shown; specification may vary.</span><a href={yacht.video.source} target="_blank" rel="noopener noreferrer" className="text-gold underline underline-offset-4">Watch on {yacht.video.provider==='vimeo'?'Vimeo':'YouTube'}</a></div>
  </div>;
 }

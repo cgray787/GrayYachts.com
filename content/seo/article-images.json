@@ -28,8 +28,8 @@
   },
   "cannes-2026-catamaran-announcements": {
     "url": "/shows/cannes.jpg",
-    "alt": "Sunreef’s dockside display at the 2014 Cannes Yachting Festival.",
-    "caption": "Sunreef’s dockside display at the 2014 Cannes Yachting Festival.",
+    "alt": "Sunreef\u2019s dockside display at the 2014 Cannes Yachting Festival.",
+    "caption": "Sunreef\u2019s dockside display at the 2014 Cannes Yachting Festival.",
     "credit": "Sunreef Yachts",
     "source": "https://commons.wikimedia.org/wiki/File:SUNREEF_YACHTS_AT_THE_CANNES_YACHTING_FESTIVAL.JPG",
     "license": "CC BY-SA 3.0",
@@ -37,8 +37,8 @@
   },
   "boot-dusseldorf-2027-guide": {
     "url": "/shows/boot-dusseldorf.jpg",
-    "alt": "Bavaria sailing yachts inside boot Düsseldorf, 2007.",
-    "caption": "Bavaria sailing yachts inside boot Düsseldorf, 2007.",
+    "alt": "Bavaria sailing yachts inside boot D\u00fcsseldorf, 2007.",
+    "caption": "Bavaria sailing yachts inside boot D\u00fcsseldorf, 2007.",
     "credit": "Sir James",
     "source": "https://commons.wikimedia.org/wiki/File:Bavaria_boot_D%C3%BCsseldorf_20070121a.jpg",
     "license": "CC BY-SA 3.0",
@@ -72,7 +72,7 @@
     "url": "/newsletter/brokerage/sea-ray-sundancer-350/03.jpg",
     "alt": "A Sea Ray Sundancer 350 tied up at a marina dock with a tender aboard.",
     "caption": "A cruiser at a marina dock. Illustrative brokerage photography.",
-    "credit": "Gray Yachts / Jeff Brown Yachts listing photo",
+    "credit": "Gray Yachts listing photo",
     "fit": "cover"
   }
 }

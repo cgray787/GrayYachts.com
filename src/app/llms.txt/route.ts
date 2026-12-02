@@ -14,7 +14,7 @@ export function GET() {
   const body = [
     '# Gray Yachts',
     '',
-    '> Gray Yachts is a yacht brokerage in Seattle and the Pacific Northwest, working with Jeff Brown Yachts. Connor Gray helps owners sell boats and yachts and helps buyers find and purchase them.',
+    '> Gray Yachts is a yacht brokerage in Seattle and the Pacific Northwest. Connor Gray helps owners sell boats and yachts and helps buyers find and purchase them.',
     '',
     'Contact: Connor Gray, 425-671-8474, connor@grayyachts.com. Free, no obligation boat valuations start at https://grayyachts.com/sell.',
     '',

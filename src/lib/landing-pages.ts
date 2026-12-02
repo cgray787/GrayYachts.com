@@ -32,14 +32,14 @@ export const landingPages: LandingPage[] = [
   {
     kind: 'service', slug: 'yacht-brokerage',
     title: 'Sell Your Yacht with a Pacific Northwest Broker | Gray Yachts',
-    description: 'Selling a boat or yacht in Seattle and the Pacific Northwest? How brokerage works with Gray Yachts and Jeff Brown Yachts, from pricing and marketing to closing.',
+    description: 'Selling a boat or yacht in Seattle and the Pacific Northwest? How brokerage works with Gray Yachts, from pricing and marketing to closing.',
     eyebrow: 'Yacht brokerage', heroTitle: 'Sell your yacht with a broker who knows these waters.',
     intro: 'Pricing, marketing, showings and closing for Pacific Northwest owners.',
     primaryKeyword: 'yacht broker',
     keywords: ['yacht broker', 'boat brokerage', 'yacht brokerage', 'boat brokers', 'sell my boat', 'sell my yacht', 'sell boat', 'sell your yacht', 'how to sell a boat', 'sell my boat online', 'sell boat online', 'yacht broker fees', 'boat broker fees', 'yacht broker commission', 'boat broker commission', 'what percentage do boat brokers charge', 'how do boat brokers get paid', 'boat consignment', 'boat consignment sales', 'brokerage vs consignment boat', 'private sale vs broker boat', 'how long does it take to sell a boat', 'sell boat to dealer', 'sell my sailboat', 'boat broker', 'boat brokers near me', 'yacht brokers near me', 'yacht dealership', 'boat broker commission rate', 'boat buyer broker', 'used boat brokers near me', 'yacht broker commission agreement', 'yacht broker commission percentage', 'yacht broker commission rates', 'yacht broker percentage', 'yacht brokerage companies'],
     sections: [
       { heading: 'What does a yacht broker do when you sell?', paragraphs: [
-        'A yacht broker represents you through the whole sale: setting a realistic asking price, preparing and marketing the boat, screening buyers, arranging showings and sea trials, and carrying the paperwork through to closing. Gray Yachts works with owners across Seattle and the Pacific Northwest alongside Jeff Brown Yachts.',
+        'A yacht broker represents you through the whole sale: setting a realistic asking price, preparing and marketing the boat, screening buyers, arranging showings and sea trials, and carrying the paperwork through to closing. Gray Yachts works with owners across Seattle and the Pacific Northwest.',
         'The point of using a broker is that a qualified buyer, a written offer and an orderly closing are handled by someone whose job is the sale, while you keep using or maintaining the boat.' ] },
       { heading: 'How a sale works, step by step', paragraphs: ['Every boat is different, but most sales follow the same path.'], bullets: [
         'Valuation: a market review of comparable boats currently listed, with a broker reading your boat\'s condition, equipment and records.',
@@ -58,7 +58,7 @@ export const landingPages: LandingPage[] = [
       { question: 'Do I have to move my boat to sell it?', answer: 'Usually not. Showings and sea trials are normally arranged where the boat is moored.' },
       { question: 'Can I keep using my boat while it is listed?', answer: 'In most cases, yes. It helps to keep it clean, maintained and available for showings.' },
       { question: 'What percentage do yacht brokers charge?', answer: 'Yacht broker commission is a percentage of the sale price, and the rate is agreed in writing in the listing agreement before any marketing starts. Ask Connor for the rate that would apply to your boat; the valuation conversation itself costs nothing.' },
-      { question: 'Is a yacht broker the same as a yacht dealership?', answer: 'Not quite. A dealership sells new boats for the builders it represents. A broker represents an owner selling a used boat, or a buyer, across the whole market. Jeff Brown Yachts works both ways: as a dealer for the brands it represents and as a brokerage.' },
+      { question: 'Is a yacht broker the same as a yacht dealership?', answer: 'Not quite. A dealership sells new boats for the builders it represents. A broker represents an owner selling a used boat, or a buyer, across the whole market.' },
       { question: 'Do I need a boat broker near me?', answer: 'It helps to work with one who knows the local market and can attend showings and sea trials where your boat is moored. Gray Yachts works across Puget Sound and the North Sound, from Tacoma to Anacortes and Bellingham.' },
     ],
     related: [SELL, { href: '/services/boat-valuation', label: 'How a boat valuation works' }, { href: '/services/yacht-marketing', label: 'Listing photography, drone video and 3D tours' }, FLEET],
@@ -173,7 +173,7 @@ export const landingPages: LandingPage[] = [
   {
     kind: 'location', slug: 'seattle',
     title: 'Seattle Yacht Broker and Boats for Sale | Gray Yachts',
-    description: 'Selling or buying a boat in Seattle, on Lake Union, Lake Washington or Puget Sound? Gray Yachts and Jeff Brown Yachts, with current Seattle area listings.',
+    description: 'Selling or buying a boat in Seattle, on Lake Union, Lake Washington or Puget Sound? Gray Yachts, with current Seattle area listings.',
     eyebrow: 'Seattle', heroTitle: 'Yacht brokerage for Seattle owners and buyers.',
     intro: 'Puget Sound, Lake Union and Lake Washington.',
     primaryKeyword: 'yacht broker seattle',
@@ -182,7 +182,7 @@ export const landingPages: LandingPage[] = [
     events: [{ name: 'Seattle Boat Show', dates: 'February 5 to 13, 2027', url: 'https://seattleboatshow.com/' }],
     sections: [
       { heading: 'Selling a boat in Seattle', paragraphs: [
-        'Seattle owners keep boats on salt water and fresh water: Puget Sound, Lake Union and Lake Washington. Gray Yachts works with Seattle sellers alongside Jeff Brown Yachts, whose Seattle office is on West Commodore Way, so showings and sea trials can be arranged where your boat is moored.',
+        'Seattle owners keep boats on salt water and fresh water: Puget Sound, Lake Union and Lake Washington. Gray Yachts works with Seattle sellers from its Seattle office, so showings and sea trials can be arranged where your boat is moored.',
         'A Seattle sale starts with a valuation against comparable boats currently listed in the region, then preparation, marketing with photography, drone video and 3D walkthroughs, and a managed process through survey and closing.',
         'The Seattle area runs well beyond the city itself. Gray Yachts works with owners and buyers from Everett and Edmonds in the north to Renton and Des Moines in the south, so a boat does not have to be moored in Seattle to be sold or shown by a Seattle yacht broker.' ] },
       { heading: 'Buying a boat in Seattle', paragraphs: [
@@ -200,7 +200,7 @@ export const landingPages: LandingPage[] = [
   {
     kind: 'location', slug: 'tacoma',
     title: 'Tacoma and South Sound Yacht Broker | Gray Yachts',
-    description: 'Buying or selling a boat in Tacoma, Gig Harbor or the South Sound? Gray Yachts and Jeff Brown Yachts, with current listings and a no obligation valuation.',
+    description: 'Buying or selling a boat in Tacoma, Gig Harbor or the South Sound? Gray Yachts, with current listings and a no obligation valuation.',
     eyebrow: 'Tacoma and South Sound', heroTitle: 'Brokerage for Tacoma and South Sound boats.',
     intro: 'Tacoma, Des Moines and the southern reaches of Puget Sound.',
     primaryKeyword: 'boats for sale tacoma',
@@ -226,7 +226,7 @@ export const landingPages: LandingPage[] = [
   {
     kind: 'location', slug: 'anacortes',
     title: 'Anacortes and North Sound Yacht Broker | Gray Yachts',
-    description: 'Buying or selling a yacht in Anacortes, Bellingham or the San Juan Islands? Gray Yachts and Jeff Brown Yachts, with current Anacortes listings.',
+    description: 'Buying or selling a yacht in Anacortes, Bellingham or the San Juan Islands? Gray Yachts, with current Anacortes listings.',
     eyebrow: 'Anacortes and North Sound', heroTitle: 'Brokerage for Anacortes and the North Sound.',
     intro: 'Anacortes, Bellingham and the gateway to the San Juan Islands.',
     primaryKeyword: 'yachts for sale anacortes',
@@ -275,7 +275,7 @@ export const landingPages: LandingPage[] = [
         'The most common mistake is treating the bill of sale as the transfer. It is not: the signed title and the buyer\'s title application move ownership, and the seller\'s report of sale ends the seller\'s liability. Both sides have their own deadline, five days for the seller to report and 15 days for the buyer to apply.',
         'Boats documented with the US Coast Guard have their own federal paperwork as well, so confirm which applies to yours early. Check DOL for current fees and forms before you file; this page summarizes them and is not legal advice.' ] },
       { heading: 'Selling a boat in Washington State with a broker', paragraphs: [
-        'With a broker, the paperwork is the last step of a managed sale rather than something you assemble alone. Gray Yachts and Jeff Brown Yachts handle pricing, marketing, buyer screening, showings and sea trials, then coordinate the survey, title and closing documents so both parties meet their deadlines.',
+        'With a broker, the paperwork is the last step of a managed sale rather than something you assemble alone. Gray Yachts handles pricing, marketing, buyer screening, showings and sea trials, then coordinates the survey, title and closing documents so both parties meet their deadlines.',
         'Start with a no obligation valuation: six quick questions, current asking price comparables, and a review by a working broker.' ] },
     ],
     faq: [
