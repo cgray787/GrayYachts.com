@@ -2,7 +2,7 @@ import { searchMetadata } from '@/lib/search-metadata';
 import Link from "next/link";
 
 export const metadata = searchMetadata(
-  'JBY-Marine Tech — Service & PDI Reports for Marine Mechanics',
+  'Marine Tech — Service & PDI Reports for Marine Mechanics',
   'Field service app for marine mechanics and boat owners: track customer boats, schedule jobs, and file service reports and inspections with photos.',
   '/marine-tech',
 );
@@ -14,7 +14,7 @@ export default function MarineTechLandingPage() {
       <section className="relative overflow-hidden border-b border-[#1e293b]">
         <div className="mx-auto max-w-5xl px-6 py-24 md:py-32">
           <p className="text-sm uppercase tracking-[0.2em] text-[#C9A96E]">
-            JBY-Marine Tech · iPhone &amp; iPad
+            Marine Tech · iPhone &amp; iPad
           </p>
           <h1 className="mt-4 font-[family-name:var(--font-cormorant)] text-5xl font-light leading-tight md:text-6xl">
             Service &amp; PDI reports for marine mechanics — built for the dock.
@@ -165,7 +165,7 @@ export default function MarineTechLandingPage() {
             for common questions and what to include in a bug report.
           </p>
           <p className="mt-8 text-sm text-[#8892A5]">
-            JBY-Marine Tech is a product of Gray Yachts LLC.
+            Marine Tech is a product of Gray Yachts LLC.
           </p>
         </div>
       </section>

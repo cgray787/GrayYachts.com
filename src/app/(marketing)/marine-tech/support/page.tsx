@@ -2,8 +2,8 @@ import { searchMetadata } from '@/lib/search-metadata';
 import Link from "next/link";
 
 export const metadata = searchMetadata(
-  'Support — JBY-Marine Tech | Gray Yachts',
-  'Support and help for the JBY-Marine Tech mobile app. Common questions and contact information.',
+  'Support — Marine Tech | Gray Yachts',
+  'Support and help for the Marine Tech mobile app. Common questions and contact information.',
   '/marine-tech/support',
 );
 
@@ -12,20 +12,20 @@ export default function MarineTechSupportPage() {
     <article className="mx-auto max-w-3xl px-6 py-24 text-[#f1f5f9]">
       <header className="mb-12 border-b border-[#1e293b] pb-8">
         <p className="text-sm uppercase tracking-[0.2em] text-[#C9A96E]">
-          JBY-Marine Tech
+          Marine Tech
         </p>
         <h1 className="mt-3 font-[family-name:var(--font-cormorant)] text-5xl font-light">
           Support
         </h1>
         <p className="mt-4 text-sm text-[#8892A5]">
-          Need help with the JBY-Marine Tech app? Start here.
+          Need help with the Marine Tech app? Start here.
         </p>
       </header>
 
       <div className="space-y-10 text-[15px] leading-relaxed text-[#cbd5e1]">
         <section>
           <p>
-            JBY-Marine Tech is a free field-service app for marine mechanics
+            Marine Tech is a free field-service app for marine mechanics
             and boat owners. To create an account, tap{" "}
             <em>Create a free account</em> on the sign-in screen and pick your
             account type (Marine Mechanic or Boat Owner).

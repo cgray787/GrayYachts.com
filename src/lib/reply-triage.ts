@@ -30,7 +30,7 @@ export type ReplyThreadMessage = { direction: "in" | "out"; step: string | null;
 export function buildReplyState(lead: { title: string; ask_label?: string | null; stage: string }, thread: ReplyThreadMessage[], reply: string) {
   return {
     context: {
-      who_connor_is: "Connor is a yacht broker (Gray Yachts / Jeff Brown Yachts) messaging private sellers on Facebook Marketplace.",
+      who_connor_is: "Connor is a yacht broker (Gray Yachts) messaging private sellers on Facebook Marketplace.",
       opener_question: "Is this a broker listing?",
       pitch: "Connor offers to list the boat at +5% so the seller nets their full asking price.",
     },

@@ -15,7 +15,7 @@ async function requireAdmin() {
 const FLEXIBILITY = ["firm", "open", "motivated"];
 const MOTIVATIONS = ["upgrading", "downsizing", "relocating", "estate", "other"];
 const IMAGE_BUCKET = "fb-lead-images";
-const REMINDER_TO = process.env.LEAD_TO || "connorgray@jeffbrownyachts.com";
+const REMINDER_TO = process.env.LEAD_TO || "connor@grayyachts.com";
 const REMINDER_FROM = process.env.LEAD_FROM || "Gray Yachts <onboarding@resend.dev>";
 const refresh = (id: string) => {
   revalidatePath(`/portal/leads/${id}`);

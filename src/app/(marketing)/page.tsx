@@ -6,7 +6,7 @@ import { businessSchema, searchMetadata } from '@/lib/search-metadata';
 // homepage, /fleet, /catalog and /compare all shared the root layout's title.
 export const metadata = searchMetadata(
   'Yacht Broker in Seattle and the Pacific Northwest | Gray Yachts',
-  'Buy or sell a yacht in Seattle and the Pacific Northwest with Connor Gray at Gray Yachts and Jeff Brown Yachts. Request a free market valuation.',
+  'Buy or sell a yacht in Seattle and the Pacific Northwest with Connor Gray at Gray Yachts. Request a free market valuation.',
   '/',
 );
 

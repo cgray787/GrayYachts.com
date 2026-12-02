@@ -196,7 +196,7 @@ export function messageScript(lead: FbLead): ScriptStep[] {
       step: "If private seller",
       body:
         "Thanks for confirming. Private sellers can't list directly on YachtWorld — that's one place I can materially widen the buyer pool for you.\n" +
-        "I'm with Jeff Brown Yachts and Gray Yachts in the PNW, and I also handle the professional photo and video package.\n" +
+        "I'm with Gray Yachts in the PNW, and I also handle the professional photo and video package.\n" +
         "Would you be open to a quick conversation about what I would do differently to market the boat?",
     },
     { step: "No reply", body: "Thoughts?" },

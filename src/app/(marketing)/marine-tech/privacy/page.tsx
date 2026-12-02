@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — JBY-Marine Tech | Gray Yachts",
+  title: "Privacy Policy — Marine Tech | Gray Yachts",
   description:
-    "Privacy Policy for the JBY-Marine Tech mobile application — how we collect, use, and protect technician account data and inspection records.",
+    "Privacy Policy for the Marine Tech mobile application — how we collect, use, and protect technician account data and inspection records.",
 };
 
 export default function PrivacyPolicyPage() {
@@ -12,7 +12,7 @@ export default function PrivacyPolicyPage() {
     <article className="mx-auto max-w-3xl px-6 py-24 text-[#f1f5f9]">
       <header className="mb-12 border-b border-[#1e293b] pb-8">
         <p className="text-sm uppercase tracking-[0.2em] text-[#C9A96E]">
-          JBY-Marine Tech
+          Marine Tech
         </p>
         <h1 className="mt-3 font-[family-name:var(--font-cormorant)] text-5xl font-light">
           Privacy Policy
@@ -26,11 +26,11 @@ export default function PrivacyPolicyPage() {
         <p>
           This Privacy Policy describes how Gray Yachts LLC (&ldquo;we,&rdquo;
           &ldquo;us,&rdquo; or &ldquo;our&rdquo;) collects, uses, and shares
-          information when you use the JBY-Marine Tech mobile application
+          information when you use the Marine Tech mobile application
           (&ldquo;the App&rdquo;).
         </p>
         <p>
-          JBY-Marine Tech is a free, field-service application for marine
+          Marine Tech is a free, field-service application for marine
           mechanics and boat owners. Anyone can create a free account directly
           in the App. We do not sell or rent your information, and we do not
           use your data for advertising or cross-app tracking.
@@ -156,7 +156,7 @@ export default function PrivacyPolicyPage() {
           </div>
           <p className="mt-4">
             You can grant or revoke these permissions at any time in iOS
-            Settings → JBY-Marine Tech.
+            Settings → Marine Tech.
           </p>
         </Section>
 

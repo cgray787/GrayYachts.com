@@ -3,7 +3,7 @@ import { clientIp, rateLimited, INQUIRY_LIMIT } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-const TO = "connorgray@jeffbrownyachts.com";
+const TO = "connor@grayyachts.com";
 const FROM = "Gray Yachts Website <onboarding@resend.dev>";
 /** Shown to the visitor when we can't send — the public-facing address. */
 const PUBLIC_CONTACT = "connor@grayyachts.com";
