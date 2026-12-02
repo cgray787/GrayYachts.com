@@ -9,6 +9,7 @@ import {
   uploadPhoto,
   type StoredPhoto,
 } from "@/lib/valuation-store";
+import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 
 export const dynamic = "force-dynamic";
 
@@ -179,6 +180,7 @@ export async function POST(req: Request) {
           }
         }
         await attachPhotos(leadId, stored);
+        await forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel });
       }
     } catch (err) {
       console.error("[valuation] storage failed (email still goes out)", err);

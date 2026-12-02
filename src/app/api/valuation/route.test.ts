@@ -2,15 +2,18 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { VALUATION_LIMIT } from "@/lib/rate-limit";
 import { fakeLimiterNamespace } from "@/test/limiter-namespace";
+import { storageConfigured, insertLead, attachPhotos } from "@/lib/valuation-store";
+import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
 vi.mock("@/lib/valuation-store", () => ({
-  storageConfigured: () => false,
+  storageConfigured: vi.fn(() => false),
   insertLead: vi.fn(),
   uploadPhoto: vi.fn(),
   attachPhotos: vi.fn(),
 }));
+vi.mock("@/lib/sell-engine-forward", () => ({ forwardToSellEngine: vi.fn() }));
 
 const url = "https://grayyachts.com/api/valuation";
 const lead = { name: "Test Owner", email: "owner@example.com", phone: "+1 206 555 0100", brand: "Axopar" };
@@ -27,6 +30,7 @@ beforeEach(() => {
   // mailer_unconfigured) has therefore passed validation AND the limiter,
   // without any email or storage side effect.
   vi.stubEnv("RESEND_API_KEY", "");
+  vi.mocked(storageConfigured).mockReturnValue(false);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
@@ -72,4 +76,49 @@ it("defaults the lead notification recipient to connor@grayyachts.com", async ()
   expect(sentBody.to).toEqual(["connor@grayyachts.com"]);
 
   fetchSpy.mockRestore();
+});
+
+it("does not forward to the sell engine when storage is unconfigured", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.30" });
+
+  expect(res.status).toBe(200);
+  expect(forwardToSellEngine).not.toHaveBeenCalled();
+});
+
+it("forwards the saved lead to the sell engine after a successful insert", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-123");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.31" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, lead_id: "lead-123" });
+  expect(forwardToSellEngine).toHaveBeenCalledTimes(1);
+  expect(forwardToSellEngine).toHaveBeenCalledWith({
+    lead_id: "lead-123",
+    email: lead.email,
+    phone: lead.phone,
+    name: lead.name,
+    vessel: expect.any(String),
+  });
+});
+
+it("still returns success if the sell-engine forward unexpectedly throws", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-123");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.mocked(forwardToSellEngine).mockRejectedValue(new Error("boom"));
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.32" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, lead_id: "lead-123" });
 });
