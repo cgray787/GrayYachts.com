@@ -25,7 +25,7 @@ export const dynamic = "force-dynamic";
  * in Resend and set LEAD_FROM to switch it over without touching this code.
  */
 
-const LEAD_TO = process.env.LEAD_TO || "connorgray@jeffbrownyachts.com";
+const LEAD_TO = process.env.LEAD_TO || "connor@grayyachts.com";
 const LEAD_FROM = process.env.LEAD_FROM || "Gray Yachts <onboarding@resend.dev>";
 
 /** Fields the quiz collects, in the order they are worth reading. */

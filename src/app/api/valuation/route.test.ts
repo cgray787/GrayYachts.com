@@ -56,3 +56,20 @@ it("fails open when the limiter binding is absent instead of blocking sellers", 
     expect(await (await post(lead)).json()).toMatchObject({ error: "mailer_unconfigured" });
   }
 });
+
+it("defaults the lead notification recipient to connor@grayyachts.com", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  const fetchSpy = vi
+    .spyOn(global, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.20" });
+  expect(res.status).toBe(200);
+
+  const [sentUrl, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+  expect(sentUrl).toBe("https://api.resend.com/emails");
+  const sentBody = JSON.parse(init.body as string);
+  expect(sentBody.to).toEqual(["connor@grayyachts.com"]);
+
+  fetchSpy.mockRestore();
+});

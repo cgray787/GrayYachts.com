@@ -57,16 +57,10 @@
   .hero-bg::after{content:"";position:absolute;inset:0;
     background:linear-gradient(180deg,rgba(6,10,18,.72) 0%,rgba(6,10,18,.80) 45%,rgba(6,10,18,.97) 100%)}
   .hero-in{position:relative;z-index:1}
-  /* masthead: real GRAYACHTS mark + Jeff Brown Yachts co-brand lockup */
+  /* masthead: real GRAYACHTS mark */
   .masthead{display:flex;flex-direction:column;align-items:center;gap:13px;
     padding-top:8px;margin-bottom:38px}
   .mark{width:88px;height:88px;opacity:0;animation:rise .9s .05s cubic-bezier(.2,.7,.3,1) forwards}
-  .lockup{display:flex;align-items:center;gap:12px;font-size:9.5px;letter-spacing:.2em;
-    text-transform:uppercase;color:rgba(238,242,248,.6);
-    opacity:0;animation:rise .9s .22s cubic-bezier(.2,.7,.3,1) forwards}
-  .lockup img{width:24px;height:24px;opacity:.85}
-  .lockup b{font-weight:500;color:rgba(238,242,248,.82);letter-spacing:.18em}
-  .lockup i{font-style:normal;opacity:.45}
   @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
   /* top-right home link: the only way back to grayyachts.com from this page.
      Fixed, so it stays reachable through the whole quiz, not just the hero. */
@@ -86,7 +80,7 @@
   .hero-in>.btn{animation-delay:.54s} .hero-in>.meta{animation-delay:.64s}
   @media (prefers-reduced-motion:reduce){
     *{animation:none!important}
-    .mark,.lockup,.home-link,.hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{opacity:1!important}
+    .mark,.home-link,.hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{opacity:1!important}
   }
   .footmark{width:54px;height:54px;margin:0 auto 16px;opacity:.7}
   /* hero lead: bold statement + market-value line, question demoted below */
@@ -407,7 +401,7 @@
      ══════════════════════════════════════════════════════════════════════ -->
 <script type="text/plain" id="testimonials">
 
-"I've known Connor Gray for about a year, while listing our boat for sale with him at Jeff Brown Yachts. Connor is one of the best brokers to use when selling your boat. He's honest, sincere and goes the extra mile. You can't do any better!"
+"I've known Connor Gray for about a year, while listing our boat for sale with him. Connor is one of the best brokers to use when selling your boat. He's honest, sincere and goes the extra mile. You can't do any better!"
 — John D., August 2026
 stars: 5
 source: Client
@@ -467,9 +461,6 @@ source: Client
   <div class="hero-in wrap">
     <div class="masthead">
       <img class="mark" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="88" height="88">
-      <div class="lockup"><i>In association with</i>
-        <img src="/sell/img/logo-jby.png?v=3" alt="" width="24" height="24">
-        <b>Jeff Brown Yachts</b></div>
     </div>
     <h1 class="lead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
     <p class="hero-q">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
@@ -488,7 +479,7 @@ source: Client
   <div class="wrap">
     <div class="eyebrow">Why owners call us</div>
     <h2>Brokerage built on referrals.</h2>
-    <p class="sub" style="margin-bottom:0">Gray Yachts works alongside Jeff Brown Yachts the length of the Pacific Northwest — from Southeast Alaska and the Inside Passage down through Vancouver and the Gulf Islands, the San Juans, Puget Sound and on to the Columbia. Every listing gets the comps, the network and the production capability of an established Pacific Northwest brokerage behind it.</p>
+    <p class="sub" style="margin-bottom:0">Gray Yachts works the length of the Pacific Northwest — from Southeast Alaska and the Inside Passage down through Vancouver and the Gulf Islands, the San Juans, Puget Sound and on to the Columbia. Every listing gets the comps, the network and the production capability of an established Pacific Northwest brokerage behind it.</p>
 
     <div class="rvband" id="reviews" hidden role="region" aria-label="Client reviews">
       <div class="rvmarquee" id="rvMarquee"></div>
@@ -539,7 +530,7 @@ source: Client
   <div class="fleetwrap">
     <div class="eyebrow">Currently representing</div>
     <h2 class="fleeth2">The boats on our books right now.</h2>
-    <p class="sub fleetsub">Pacific Northwest vessels under Gray Yachts and Jeff Brown Yachts representation &#8212; from working aluminum to the cruising fleet.</p>
+    <p class="sub fleetsub">Pacific Northwest vessels under Gray Yachts representation &#8212; from working aluminum to the cruising fleet.</p>
     <div class="gal">
       <figure><div class="shot"><img src="/sell/img/y1.jpg?v=4" alt="Sau Ping, a 2021 Sea Ray Sundancer 350, under way at sunset" loading="lazy" width="900" height="675"></div><figcaption><div class="bname">Sea Ray Sundancer 350</div><div class="bspec">2021</div></figcaption></figure>
       <figure><div class="shot"><img src="/sell/img/y2.jpg?v=4" alt="A 1996 Ocean Alexander 548 at her berth" loading="lazy" width="900" height="675"></div><figcaption><div class="bname">Ocean Alexander 548</div><div class="bspec">1996</div></figcaption></figure>
@@ -563,7 +554,7 @@ source: Client
       <img src="/sell/img/connor.jpg?v=2" alt="Connor Gray, yacht broker" width="74" height="74" loading="lazy">
       <div>
         <h3>Connor Gray</h3>
-        <p>Yacht broker · Gray Yachts &amp; Jeff Brown Yachts · Seattle</p>
+        <p>Yacht broker · Gray Yachts · Seattle</p>
       </div>
     </div>
     <p class="sub mt" style="margin-bottom:0">You'll get your valuation from me directly — with the actual comparable sales behind it, and an honest read on what she'd bring today.</p>
@@ -666,14 +657,14 @@ source: Client
       <h2 id="doneTitle">Thank you — it's on the way.</h2>
       <p class="sub" id="doneBody"></p>
       <a class="btn ghost" id="listings" href="https://grayyachts.com" target="_blank" rel="noopener">View current listings →</a>
-      <p class="trust mt">— Connor Gray<br><span style="opacity:.75">Gray Yachts &nbsp;·&nbsp; Jeff Brown Yachts</span></p>
+      <p class="trust mt">— Connor Gray<br><span style="opacity:.75">Gray Yachts</span></p>
     </section>
   </div>
 </div>
 
 <footer>
   <img class="footmark" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="54" height="54" loading="lazy">
-  Gray Yachts · Jeff Brown Yachts &nbsp;·&nbsp; Seattle, Washington<br>
+  Gray Yachts &nbsp;·&nbsp; Seattle, Washington<br>
   Licensed yacht brokerage · Member, Northwest Yacht Brokers Association<br>
   © <span id="yr"></span> Gray Yachts &nbsp;·&nbsp;
   <a href="https://grayyachts.com/privacy" target="_blank" rel="noopener">Privacy</a><br>
@@ -696,7 +687,7 @@ const CONFIG = {
   // 3) TRUST BAR — edit these to true numbers you can stand behind.
   TRUST: [
     { n:'$500K – $5M', l:'Where we focus' },
-    { n:'JBY-backed', l:'Working under Jeff Brown Yachts' },
+    { n:'Direct to broker', l:'You work with Connor, not a call center' },
     { n:'Real comps', l:'Current listings, reviewed by a broker' }
   ],
 
