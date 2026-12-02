@@ -180,7 +180,11 @@ export async function POST(req: Request) {
           }
         }
         await attachPhotos(leadId, stored);
-        await forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel });
+        // Fire-and-forget: bound at 3s inside the helper, but do not delay
+        // the seller response or Connor's Resend notification.
+        void Promise.resolve(forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel })).catch((err) => {
+          console.error("[valuation] sell-engine forward failed unexpectedly", err);
+        });
       }
     } catch (err) {
       console.error("[valuation] storage failed (email still goes out)", err);
