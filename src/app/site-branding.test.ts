@@ -143,6 +143,18 @@ describe('rendered SEO display fields have no Jeff Brown Yachts co-branding', ()
   });
 });
 
+describe('wrangler.jsonc newsletter review recipient has no Jeff Brown Yachts co-branding', () => {
+  const wranglerConfig = readFileSync('wrangler.jsonc', 'utf8');
+
+  it('sends newsletter review emails to connor@grayyachts.com', () => {
+    expect(wranglerConfig).toMatch(/"NEWSLETTER_REVIEW_TO":\s*"connor@grayyachts\.com"/);
+  });
+
+  it('contains no jeffbrownyachts.com references', () => {
+    expect(wranglerConfig).not.toMatch(JBY_URL);
+  });
+});
+
 describe('campaign yacht data that serializes into public /yachts/[slug] HTML is clean', () => {
   it('exported campaign yacht objects contain no Jeff Brown Yachts URLs or copy', async () => {
     const { campaignYachts } = await import('@/lib/campaign-yachts');
