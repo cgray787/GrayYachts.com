@@ -15,4 +15,8 @@ describe('newsletter image catalog', () => {
   expect(brokerage.length).toBeGreaterThanOrEqual(50);
   for(const p of brokerage) expect(p.usage, p.url).toMatch(/do not imply/i);
  });
+ it('has no Jeff Brown Yachts / JBY co-branding in credit or source fields', () => {
+  const blob=JSON.stringify(catalog);
+  expect(blob).not.toMatch(/jeff brown|jby/i);
+ });
 });

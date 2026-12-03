@@ -42,7 +42,7 @@ export type Vessel = {
 
 export const vessels: Vessel[] = [
   {
-    // JBY brokerage listing (seller Shawn Hinz), entered Aug 21 2026.
+    // Gray Yachts brokerage listing, entered Aug 21 2026.
     // Current brokerage record is authoritative for public advertising: 2023
     // Custom Norsco, 38'. A supplied WA registration shows a legacy 2007 DZP,
     // 32' record and is deliberately NOT used for year/builder/HIN claims here.
@@ -188,7 +188,7 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // ⚠️ NOT a Gray Yachts listing. This is Union Marine's boat (Ed Robinson),
+    // ⚠️ NOT a Gray Yachts listing. This is Union Marine's boat,
     // listed on FB Marketplace. Brochure was built for a buyer-side client
     // presentation. Photos are captures of the seller's own listing images —
     // get originals + permission from Union Marine before any external use,
@@ -214,7 +214,7 @@ export const vessels: Vessel[] = [
   },
   {
     // ⚠️ NOT a Gray Yachts listing. Victory Boats' boat, listed on FB
-    // Marketplace by Ed Robinson at $64,862; $70,000 here is Connor's
+    // Marketplace at $64,862; $70,000 here is Connor's
     // presentation figure. Photos are captures of the seller's own listing
     // images — get originals + permission before external use, and do NOT
     // publish this vessel to the live fleet as our own inventory.
@@ -238,7 +238,7 @@ export const vessels: Vessel[] = [
     ],
   },
   {
-    // JBY central listing (owner Brian White), Connor listing broker.
+    // Gray Yachts listing, Connor listing broker.
     // Specs from the signed listing agreement; beam is the published
     // Back Cove 30 figure. Photos are Connor's own edited set.
     // 2026-11-12: Connor approved matching the public price to the live
@@ -269,7 +269,7 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // JBY central listing (owner Cathy Hayes), signed Jul 10 2026, 180 days.
+    // Gray Yachts listing, signed Jul 10 2026, 180 days.
     // Commercial aluminum shellfish workboat, NOT a pleasure yacht.
     // ⚠️ Outboard make/hp, capacity and tonnage are NOT in the listing
     // agreement and are deliberately not claimed — confirm with Connor.
@@ -301,9 +301,9 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // JBY central listing (owner Charlie Brown), signed Jun 30 2026.
+    // Gray Yachts listing, signed Jun 30 2026.
     // Price reduced to $380,000 on Oct 17 2026 (Connor). It was $400,000 per the
-    // JBY agreement; the older Hampton Yacht Group sheet said $409,995.
+    // listing agreement; the older Hampton Yacht Group sheet said $409,995.
     // 2026-11-12: Connor approved matching the public price to the live
     // YachtWorld ask (10246337), $379,999.
     // Equipment detail comes from the seller's own walkthrough write-up.
@@ -333,7 +333,7 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // JBY NET listing (owner Mark Hayes), Connor sales exec, Jul 6 2026.
+    // Gray Yachts net listing, Connor sales exec, Jul 6 2026.
     // 21'2" is the hull length from the agreement (LOA w/ pulpit is ~24'5").
     // ⚠️ Registration conflict: agreement says OR 785AJB, but the photos
     // show CA "CF 9179 LE" — older shots, presumably re-registered. Reg is
@@ -359,7 +359,7 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // JBY central listing (owner Tyeson Doughty), signed Jul 10 2026.
+    // Gray Yachts listing, signed Jul 10 2026.
     // 181 hours read off the Hobbs meter in the photos (0181.3). Twin
     // MerCruiser confirmed from the engine-bay shot. Beam/fuel are NOT
     // claimed — the window sticker in the photos is too low-res to read.
@@ -391,7 +391,7 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // Owner Spark Carlander. ⚠️ NO listing agreement exists in the folder —
+    // ⚠️ NO listing agreement exists in the folder —
     // there is no signed price, length or location on file.
     //   price:    $575,000 — supplied directly by Connor 2026-08-05.
     //             2026-11-12: Connor approved matching the public price to
@@ -428,7 +428,7 @@ export const vessels: Vessel[] = [
     videoUrl: "/listings/ocean-alexander-548/walkthrough.mp4",
   },
   {
-    // JBY open listing, seller Glenn Becker. Entered 2026-09-02.
+    // Gray Yachts open listing, entered 2026-09-02.
     // Facts supplied directly by Connor: $150,000 · Anacortes WA · twin
     // Crusader 350 hp (7.4L V8) gas, 919 hours, with new exhaust risers,
     // elbows and Ts, plus updated distributors, plugs and wires.
@@ -470,7 +470,7 @@ export const vessels: Vessel[] = [
     videoUrl: "/listings/blue-pearl/walkthrough.mp4",
   },
   {
-    // JBY listing (owner Will Orlando), Connor listing broker; live on
+    // Gray Yachts listing, Connor listing broker; live on
     // YachtWorld 10374232, Seattle. Specs from the owner's Vessel
     // Specification Sheet. CONFLICT: that sheet says 2021, YachtWorld
     // and the listing folder say 2022 — 2022 used here; confirm with Connor.
@@ -502,7 +502,7 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
   {
-    // JBY central listing (owner John Colvin), signed Oct 7 2026, 180 days,
+    // Gray Yachts listing, signed Oct 7 2026, 180 days,
     // $299,999 listing agreement; Connor listing broker; live on YachtWorld
     // 10364502. The listing agreement figure is unchanged at $299,999 —
     // 2026-11-12: Connor approved lowering only the public advertised price
