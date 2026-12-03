@@ -7,23 +7,19 @@
     "update": "The current range lists the Sirena 118 and the 42M superyacht project.",
     "angle": "Separate a model announcement from delivery, sea trial performance and local availability.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "West Coast",
-    "jbySource": "https://jeffbrownyachts.com/brands/sirena"
+    "group": "featured",
+    "region": "West Coast"
   },
   {
     "id": "brabus",
     "name": "BRABUS Marine",
     "category": "Performance adventure boats",
     "sourceUrl": "https://www.brabus.com/en-int/marine/about.html",
-    "update": "BRABUS Marine\u2019s current lineup includes performance-oriented dayboats like the Shadow series.",
+    "update": "BRABUS Marine’s current lineup includes performance-oriented dayboats like the Shadow series.",
     "angle": "Compare the exact Shadow model, cabin protection and intended use before choosing a configuration.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "West Coast and East Coast",
-    "jbySource": "https://jeffbrownyachts.com/brands/brabus"
+    "group": "featured",
+    "region": "West Coast and East Coast"
   },
   {
     "id": "axopar",
@@ -33,62 +29,52 @@
     "update": "The current manufacturer range includes the 38 series alongside 37, 29 and 45 models.",
     "angle": "Compare cabin access, overnight arrangements and exact model year before comparing prices.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "West Coast and East Coast",
-    "jbySource": "https://jeffbrownyachts.com/brands/axopar"
+    "group": "featured",
+    "region": "West Coast and East Coast"
   },
   {
     "id": "riva",
     "name": "Riva",
     "category": "Italian motor yachts",
     "sourceUrl": "https://www.riva-yacht.com/en-us/",
-    "update": "Riva\u2019s motor-yacht range includes models available to West Coast customers.",
+    "update": "Riva’s motor-yacht range includes models available to West Coast customers.",
     "angle": "Start with your cruising area, berth and preferred onboard layout, then compare specific models.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "West Coast",
-    "jbySource": "https://jeffbrownyachts.com/brands/riva-yachts"
+    "group": "featured",
+    "region": "West Coast"
   },
   {
     "id": "pershing",
     "name": "Pershing",
     "category": "Performance motor yachts",
     "sourceUrl": "https://www.pershing-yacht.com/en-us/",
-    "update": "Pershing\u2019s current lineup includes X Generation, GTX and superyacht ranges.",
+    "update": "Pershing’s current lineup includes X Generation, GTX and superyacht ranges.",
     "angle": "Discuss service support and operating requirements for the particular propulsion system and model.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "West Coast",
-    "jbySource": "https://jeffbrownyachts.com/brands/pershing-yachts"
+    "group": "featured",
+    "region": "West Coast"
   },
   {
     "id": "wally",
     "name": "Wally",
     "category": "Motor and sailing yachts",
     "sourceUrl": "https://www.wally.com/en-us/",
-    "update": "Wally\u2019s lineup spans both motor yachts and sailing yachts.",
+    "update": "Wally’s lineup spans both motor yachts and sailing yachts.",
     "angle": "Choose the intended use first; a dayboat, cruising yacht and sailing yacht answer different ownership needs.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "West Coast",
-    "jbySource": "https://jeffbrownyachts.com/brands/wally"
+    "group": "featured",
+    "region": "West Coast"
   },
   {
     "id": "everglades",
     "name": "Everglades",
     "category": "Offshore center consoles",
     "sourceUrl": "https://www.evergladesboats.com/",
-    "update": "Everglades\u2019 current lineup includes offshore center consoles built for fishing.",
+    "update": "Everglades’ current lineup includes offshore center consoles built for fishing.",
     "angle": "Compare fishing layouts, weather protection and practical access around the boat for your own use.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "East Coast \u2014 confirm office and territory",
-    "jbySource": "https://jeffbrownyachts.com/brands/everglades"
+    "group": "featured",
+    "region": "East Coast — confirm office and territory"
   },
   {
     "id": "four-winns",
@@ -98,23 +84,19 @@
     "update": "Four Winns is available through select East Coast dealers in Wrightsville Beach and Charleston.",
     "angle": "Compare seating, boarding access and the exact watersports configuration rather than relying on a range name.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "East Coast \u2014 Wrightsville Beach and Charleston",
-    "jbySource": "https://jeffbrownyachts.com/brands/four-winns"
+    "group": "featured",
+    "region": "East Coast — Wrightsville Beach and Charleston"
   },
   {
     "id": "jeanneau",
     "name": "Jeanneau",
     "category": "Outboard and inboard boats",
     "sourceUrl": "https://www.jeanneau.com/en-us/",
-    "update": "Jeanneau\u2019s lineup includes outboard and inboard boats, with select dealers along the East Coast.",
+    "update": "Jeanneau’s lineup includes outboard and inboard boats, with select dealers along the East Coast.",
     "angle": "Confirm which ranges and models the local office represents before comparing availability.",
     "checkedAt": "2026-09-24",
-    "relationship": "JBY brand; territory and model availability require confirmation",
-    "group": "jby",
-    "region": "East Coast \u2014 Wrightsville Beach and Charleston",
-    "jbySource": "https://www.jeanneau.com/en-us/agencies/1263-jeff-brown-yachts-wrightsville"
+    "group": "featured",
+    "region": "East Coast — Wrightsville Beach and Charleston"
   },
   {
     "id": "saxdor",
@@ -124,10 +106,8 @@
     "update": "The manufacturer currently features the 460 GTS and 460 GTC.",
     "angle": "Ask which deck and cabin configuration matches a full season in the Pacific Northwest.",
     "checkedAt": "2026-09-24",
-    "relationship": "Editorial coverage; no dealership claim",
     "group": "research",
-    "region": "Independent editorial coverage",
-    "jbySource": ""
+    "region": "Independent editorial coverage"
   },
   {
     "id": "windelo",
@@ -137,10 +117,8 @@
     "update": "The builder presents electric propulsion and a protected forward cockpit across its catamaran range.",
     "angle": "Ask for a route specific energy budget and identify the support plan for each major system.",
     "checkedAt": "2026-09-24",
-    "relationship": "Editorial coverage; no dealership claim",
     "group": "research",
-    "region": "Independent editorial coverage",
-    "jbySource": ""
+    "region": "Independent editorial coverage"
   },
   {
     "id": "candela",
@@ -150,10 +128,8 @@
     "update": "The manufacturer offers C8 leisure boats and P12 commercial hydrofoils.",
     "angle": "Separate leisure boats from ferries; verify range conditions, charging, draft and service access.",
     "checkedAt": "2026-09-24",
-    "relationship": "Editorial coverage; no dealership claim",
     "group": "research",
-    "region": "Independent editorial coverage",
-    "jbySource": ""
+    "region": "Independent editorial coverage"
   },
   {
     "id": "aquila",
@@ -163,10 +139,8 @@
     "update": "The manufacturer lists the 45 Sail and 50 Sail alongside its power catamarans.",
     "angle": "Treat the sail range as a distinct ownership comparison rather than assuming experience transfers directly.",
     "checkedAt": "2026-09-24",
-    "relationship": "Editorial coverage; no dealership claim",
     "group": "research",
-    "region": "Independent editorial coverage",
-    "jbySource": ""
+    "region": "Independent editorial coverage"
   },
   {
     "id": "excess",
@@ -176,9 +150,7 @@
     "update": "The manufacturer positions its catamarans around comfort and sailing feel.",
     "angle": "Compare helm exposure, sail handling and usable accommodation through an actual inspection.",
     "checkedAt": "2026-09-24",
-    "relationship": "Editorial coverage; no dealership claim",
     "group": "research",
-    "region": "Independent editorial coverage",
-    "jbySource": ""
+    "region": "Independent editorial coverage"
   }
 ]
