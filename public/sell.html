@@ -320,6 +320,9 @@
   .chip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 
   .field{margin-bottom:15px}
+  #qInputWrap{margin-top:14px}
+  #qChipsErr{margin:8px 0 0}
+  #comboOtherWrap{margin-top:14px}
   label{display:block;font-size:13px;color:var(--muted);margin-bottom:7px;font-weight:500}
   label .req{color:var(--gold)}
   input{width:100%;background:var(--card);border:1px solid rgba(255,255,255,.11);border-radius:11px;
@@ -380,6 +383,30 @@
      still keeps the card from resizing as steps gain or lose an option. */
   @media(max-width:640px){
     #quizWrap{min-height:50vh;padding:24px 0 36px;justify-content:flex-start}
+
+    /* Last-step gate: Name/Email/Phone + the submit button need to be visible
+       without scrolling, so they render before the recap and optional fields.
+       The DOM keeps its natural desktop order (recap, fields, optional
+       fields, photos, SMS, submit) — only the mobile flex `order` changes
+       what paints first. */
+    #s-gate.on{display:flex;flex-direction:column}
+    #s-gate>.tick{display:none}
+    #s-gate>h2{margin-top:0;margin-bottom:8px;order:1}
+    #s-gate>#form{order:2;display:flex;flex-direction:column}
+    #s-gate>.sub{order:12;font-size:14px;margin-bottom:14px}
+    #s-gate>#recap{order:13}
+    #s-gate>.trust{order:14}
+    #s-gate>#back2{order:15}
+
+    #form>#f-name{order:1}
+    #form>#f-email{order:2}
+    #form>#f-phone{order:3}
+    #form>#f-sms{order:4}
+    #form>#submit{order:5}
+    #form>#e-form{order:6}
+    #form>#f-location{order:7;margin-top:22px}
+    #form>#f-listing{order:8}
+    #form>#f-photos{order:9}
   }
 </style>
 </head>
@@ -591,6 +618,12 @@ source: Client
       <h2 class="q" id="qText"></h2>
       <div class="opts" id="qOpts"></div>
       <div class="chips" id="qChips" style="display:none"></div>
+      <div class="err" id="qChipsErr">Please choose a brand, or Other.</div>
+      <div class="field" id="comboOtherWrap" style="display:none">
+        <label for="comboOther">Which brand? <span class="req">*</span></label>
+        <input id="comboOther" type="text" maxlength="200" autocomplete="off" aria-describedby="comboOtherErr">
+        <div class="err" id="comboOtherErr">Please enter the brand.</div>
+      </div>
       <div id="qInputWrap" style="display:none">
         <div class="field">
           <input id="qInput" type="text" autocomplete="off" aria-labelledby="qText" aria-describedby="qErr">
@@ -608,22 +641,31 @@ source: Client
       <p class="sub">We&#8217;ll check current U.S. asking-price comparables, prioritizing the Northwest. If there are enough relevant listings, your reply will include a preliminary range and report. I&#8217;ll review the details with you.</p>
       <dl class="recap" id="recap"></dl>
       <form id="form" novalidate>
-        <div class="field">
+        <div class="field" id="f-name">
           <label for="fname">Name <span class="req">*</span></label>
           <input id="fname" type="text" autocomplete="name" placeholder="Connor Gray" required>
           <div class="err" id="e-fname">Please enter your name.</div>
         </div>
-        <div class="field">
+        <div class="field" id="f-email">
           <label for="email">Email <span class="req">*</span></label>
           <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
           <div class="err" role="alert" id="e-email">Please enter a valid email address.</div>
         </div>
-        <div class="field">
+        <div class="field" id="f-phone">
           <label for="phone">Phone <span class="req">*</span></label>
           <input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134" required>
           <div class="err" role="alert" id="e-phone">Please enter a phone number.</div>
         </div>
-        <div class="field">
+        <div class="field" id="f-location">
+          <label for="location">Where is the boat kept? <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+          <input id="location" type="text" maxlength="200" autocomplete="off" placeholder="City and state, e.g. Seattle, WA (optional)">
+        </div>
+        <div class="field" id="f-listing">
+          <label for="existing_listing_url">Already listed? Paste the listing link <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+          <input id="existing_listing_url" type="url" maxlength="2000" autocomplete="off" placeholder="Paste the listing link" aria-describedby="e-listing">
+          <div class="err" role="alert" id="e-listing">Enter a public listing link, or leave this blank.</div>
+        </div>
+        <div class="field" id="f-photos">
           <label for="photos">Photos of your yacht <span style="color:var(--muted);font-weight:400">(optional, up to 3)</span></label>
           <div class="drop" id="drop" role="button" tabindex="0"
                aria-describedby="dropHint" aria-controls="shots">
@@ -639,7 +681,7 @@ source: Client
           <div class="shotBusy" id="shotBusy" hidden>Preparing photos&#8230;</div>
           <div class="err" role="alert" id="e-photos"></div>
         </div>
-        <label class="trust" style="display:flex;gap:10px;align-items:flex-start;text-align:left;margin:16px 0">
+        <label class="trust" id="f-sms" style="display:flex;gap:10px;align-items:flex-start;text-align:left;margin:16px 0">
           <input id="sms-opt-in" type="checkbox" style="width:18px;height:18px;flex:none;margin-top:3px">
           <span>Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.</span>
         </label>
@@ -704,13 +746,10 @@ const QUESTIONS = [
     opts:['As soon as possible','Within 3 months','Within 6 months','Within 12 months'] },
   { key:'length', q:'How big is she?',
     opts:["Under 40'","40 – 50'","50 – 65'","65 – 80'","80' and up"] },
-  { key:'brand', q:'What brand is she?', chips:[
+  { key:'vessel', q:'Tell us about her', combo:true, keys:['brand','year_make_model'], chips:[
       'Grand Banks','Bayliner','Sea Ray','Nordhavn','Ocean Alexander','Beneteau',
-      'Catalina','Carver','Boston Whaler','Ranger Tugs','Meridian','Other'] },
-  { key:'year_make_model', q:'Year, make & model?', input:true,
-    placeholder:'e.g. 2018 Grand Banks 42 Heritage' },
-  { key:'location', q:'Where is the boat kept?', input:true, optional:true, placeholder:'City and state, e.g. Seattle, WA (optional)' },
-  { key:'existing_listing_url', q:'Already listed for sale?', input:true, optional:true, placeholder:'Paste the listing link, or leave blank' },
+      'Catalina','Carver','Boston Whaler','Ranger Tugs','Meridian','Other'],
+    ymmPlaceholder:'e.g. 2018 Grand Banks 42 Heritage' },
   { key:'engine_hours', q:'How many engine hours?',
     opts:['Under 500','500 – 1,000','1,000 – 2,000','2,000 – 3,500','Over 3,500','Not sure'] },
   { key:'condition', q:'What condition is she in?',
@@ -949,25 +988,21 @@ function render(){
   $('qText').textContent=cur.q;
   $('qOpts').innerHTML=''; $('qChips').innerHTML='';
   $('qOpts').style.display='none'; $('qChips').style.display='none'; $('qInputWrap').style.display='none';
+  $('comboOtherWrap').style.display='none'; $('qChipsErr').classList.remove('on');
   $('back').classList.toggle('on',idx>0);
   setProgress(idx+1);
 
-  if(cur.input){
-    $('qInputWrap').style.display='block';
-    const el=$('qInput'); el.type=cur.key==='existing_listing_url'?'url':'text'; el.maxLength=cur.key==='existing_listing_url'?2000:200; $('qNext').textContent=cur.optional?'Continue / Skip':'Continue'; $('qErr').textContent='Please enter a valid answer.'; el.placeholder=cur.placeholder||''; el.value=answers[cur.key]||'';
-    $('qErr').classList.remove('on'); el.removeAttribute('aria-invalid');
-    setTimeout(()=>el.focus(),120);
-  } else if(cur.chips){
+  if(cur.combo){
     $('qChips').style.display='grid';
-    cur.chips.forEach(text=>{
-      const b=document.createElement('button');
-      b.type='button'; b.className='chip'+(answers[cur.key]===text?' sel':''); b.textContent=text;
-      b.onclick=()=>{
-        if(text==='Other'){ askOtherBrand(); return; }
-        answers[cur.key]=text; b.classList.add('sel'); setTimeout(next,190);
-      };
-      $('qChips').appendChild(b);
-    });
+    renderComboChips(cur);
+    $('qInputWrap').style.display='block';
+    const el=$('qInput');
+    el.type='text'; el.maxLength=200; el.placeholder=cur.ymmPlaceholder||'';
+    el.value=answers[cur.keys[1]]||'';
+    el.removeAttribute('aria-invalid');
+    $('qNext').textContent='Continue';
+    el.setAttribute('aria-label','Year, make and model'); el.removeAttribute('aria-labelledby');
+    $('qErr').textContent='Please enter year, make & model.'; $('qErr').classList.remove('on');
   } else {
     $('qOpts').style.display='flex';
     cur.opts.forEach(text=>{
@@ -979,23 +1014,52 @@ function render(){
     });
   }
 }
-/* "Other" brand → free text, same screen */
-function askOtherBrand(){
-  $('qChips').style.display='none';
-  $('qInputWrap').style.display='block';
-  const el=$('qInput'); el.type='text'; el.maxLength=200; el.placeholder='Which brand?'; el.value='';
-  $('qErr').textContent='Please enter the brand.'; $('qErr').classList.remove('on');
-  el.dataset.mode='brand';
-  setTimeout(()=>el.focus(),100);
+/* Combined brand+year/make/model step: chips never auto-advance here —
+   selecting 'Other' reveals a free-text brand field alongside the
+   always-visible year/make/model input, and a single Continue validates both. */
+function renderComboChips(cur){
+  const wrap=$('qChips'); wrap.innerHTML='';
+  const brandVal=answers[cur.keys[0]]||'';
+  const isOther=brandVal && !cur.chips.includes(brandVal);
+  cur.chips.forEach(text=>{
+    const b=document.createElement('button');
+    b.type='button';
+    const selected = text==='Other' ? isOther : brandVal===text;
+    b.className='chip'+(selected?' sel':''); b.textContent=text;
+    b.onclick=()=>{
+      wrap.querySelectorAll('.chip').forEach(c=>c.classList.remove('sel'));
+      b.classList.add('sel');
+      $('qChipsErr').classList.remove('on');
+      if(text==='Other'){
+        $('comboOtherWrap').style.display='block';
+        setTimeout(()=>$('comboOther').focus(),80);
+      } else {
+        $('comboOtherWrap').style.display='none'; $('comboOther').value='';
+        $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid');
+      }
+    };
+    wrap.appendChild(b);
+  });
+  if(isOther){ $('comboOtherWrap').style.display='block'; $('comboOther').value=brandVal; }
+  else { $('comboOther').value=''; }
+  $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid');
 }
 function next(){ if(idx<QUESTIONS.length-1){ idx++; render(); } else { gate(); } }
 
 function gate(){
   setProgress(QUESTIONS.length+1);
   const dl=$('recap'); dl.innerHTML='';
-  QUESTIONS.forEach(q=>{ if(answers[q.key])
-    dl.insertAdjacentHTML('beforeend',
-      `<dt>${esc(q.q.replace(/\?$/,''))}</dt><dd>${esc(answers[q.key])}</dd>`); });
+  QUESTIONS.forEach(q=>{
+    if(q.combo){
+      if(answers[q.keys[0]]) dl.insertAdjacentHTML('beforeend',
+        `<dt>What brand is she</dt><dd>${esc(answers[q.keys[0]])}</dd>`);
+      if(answers[q.keys[1]]) dl.insertAdjacentHTML('beforeend',
+        `<dt>Year, make &amp; model</dt><dd>${esc(answers[q.keys[1]])}</dd>`);
+      return;
+    }
+    if(answers[q.key]) dl.insertAdjacentHTML('beforeend',
+      `<dt>${esc(q.q.replace(/\?$/,''))}</dt><dd>${esc(answers[q.key])}</dd>`);
+  });
   show('s-gate'); scrollQuiz();
   pixel('ViewContent',{content_name:'valuation_gate'});
 }
@@ -1009,18 +1073,32 @@ $('start').onclick = beginQuiz;
 $('startTop').onclick = e => { e.preventDefault(); beginQuiz(); };
 
 $('qNext').onclick = () => {
-  const el=$('qInput'), v=el.value.trim();
   const cur=QUESTIONS[idx];
-  if(cur.key==='existing_listing_url'&&v){try{const u=new URL(/^https?:\/\//i.test(v)?v:'https://'+v);if(!['https:','http:'].includes(u.protocol)||u.username||u.password||!u.hostname.includes('.'))throw Error();}catch{$('qErr').textContent='Enter a public listing link, or leave this blank.';$('qErr').classList.add('on');el.setAttribute('aria-invalid','true');return;}}
-  if(!cur.optional&&v.length<2){ $('qErr').classList.add('on'); el.setAttribute('aria-invalid','true'); return; }
-  $('qErr').classList.remove('on'); el.removeAttribute('aria-invalid');
-  if(el.dataset.mode==='brand'){ answers['brand']=v; delete el.dataset.mode; el.value=''; next(); }
-  else { answers[QUESTIONS[idx].key]=v; next(); }
+  if(!cur.combo) return;
+  const selectedChip=$('qChips').querySelector('.chip.sel');
+  const ymmEl=$('qInput'), ymmVal=ymmEl.value.trim();
+  let ok=true;
+  if(!selectedChip){ $('qChipsErr').classList.add('on'); ok=false; }
+  else { $('qChipsErr').classList.remove('on'); }
+  let brandVal='';
+  if(selectedChip && selectedChip.textContent==='Other'){
+    brandVal=$('comboOther').value.trim();
+    if(brandVal.length<2){ $('comboOtherErr').classList.add('on'); $('comboOther').setAttribute('aria-invalid','true'); ok=false; }
+    else { $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid'); }
+  } else if(selectedChip){
+    brandVal=selectedChip.textContent;
+  }
+  if(ymmVal.length<2){ $('qErr').classList.add('on'); ymmEl.setAttribute('aria-invalid','true'); ok=false; }
+  else { $('qErr').classList.remove('on'); ymmEl.removeAttribute('aria-invalid'); }
+  if(!ok) return;
+  answers[cur.keys[0]]=brandVal; answers[cur.keys[1]]=ymmVal;
+  next();
 };
 $('qInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); $('qNext').click(); }});
+$('qInput').addEventListener('input',()=>{ $('qErr').classList.remove('on'); $('qInput').removeAttribute('aria-invalid'); });
+$('comboOther').addEventListener('input',()=>{ $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid'); });
+$('comboOther').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); $('qNext').click(); }});
 $('back').onclick = () => {
-  const el=$('qInput');
-  if(el.dataset.mode==='brand'){ delete el.dataset.mode; render(); return; }
   if(idx>0){ idx--; render(); } else { show('s-intro'); setProgress(0); }
 };
 $('back2').onclick = () => { show('s-quiz'); idx=QUESTIONS.length-1; render(); };
@@ -1143,16 +1221,27 @@ $('form').addEventListener('submit', async e=>{
     && digits!=='1234567890'
     && !/^[01]/.test(digits)                 // NANP area code can't start 0 or 1
     && !/^\d{3}[01]/.test(digits);           // nor can the exchange
+  const locationVal=$('location').value.trim();
+  const listingVal=$('existing_listing_url').value.trim();
+  let okListing=true;
+  if(listingVal){
+    try{
+      const u=new URL(/^https?:\/\//i.test(listingVal)?listingVal:'https://'+listingVal);
+      if(!['https:','http:'].includes(u.protocol)||u.username||u.password||!u.hostname.includes('.')) throw Error();
+    }catch{ okListing=false; }
+  }
   $('e-fname').classList.toggle('on',!name); $('fname').setAttribute('aria-invalid',!name);
   $('e-email').classList.toggle('on',!okEmail); $('email').setAttribute('aria-invalid',!okEmail);
   $('e-phone').classList.toggle('on',!okPhone); $('phone').setAttribute('aria-invalid',!okPhone);
-  if(!name||!okEmail||!okPhone){
+  $('e-listing').classList.toggle('on',!okListing); $('existing_listing_url').setAttribute('aria-invalid',!okListing);
+  if(!name||!okEmail||!okPhone||!okListing){
     /* focus the first invalid field so keyboard and screen-reader users are
        taken to the problem instead of being silently rejected */
-    const first = !name ? 'fname' : (!okEmail ? 'email' : 'phone');
+    const first = !name ? 'fname' : (!okEmail ? 'email' : (!okPhone ? 'phone' : 'existing_listing_url'));
     const el=$(first); el.focus(); el.scrollIntoView({block:'center',behavior:'smooth'});
     return;
   }
+  answers.location=locationVal; answers.existing_listing_url=listingVal;
   if($('hp').value) return;
 
   const btn=$('submit'); btn.disabled=true; btn.textContent='Sending…'; $('e-form').classList.remove('on');
