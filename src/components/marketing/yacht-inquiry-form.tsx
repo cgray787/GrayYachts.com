@@ -35,7 +35,7 @@ export default function YachtInquiryForm({yacht}:{yacht:string}) {
    <div><label htmlFor={`${id}-message`} className={label}>What would you like to know? (optional)</label><textarea id={`${id}-message`} name="message" maxLength={5000} rows={3} className={field+" resize-y"} placeholder="Pricing, a viewing, or a good time for a call…"/></div>
    <button type="submit" className="flex min-h-12 w-full items-center justify-center gap-3 bg-gold px-6 py-4 text-xs font-semibold uppercase tracking-[0.16em] text-bg-primary transition-colors hover:bg-gold-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold">{status==="sending"?"Sending…":"Send inquiry"}<ArrowRight size={16}/></button>
   </fieldset>
-  {status==="error" && <p role="alert" className="text-sm leading-6 text-text-primary">{error} <a href="mailto:grayyachts@gmail.com" className="text-gold underline">Email Connor</a> or <a href="tel:+14256718474" className="text-gold underline">call 425-671-8474</a>.</p>}
+  {status==="error" && <p role="alert" className="text-sm leading-6 text-text-primary">{error} <a href="mailto:connor@grayyachts.com" className="text-gold underline">Email Connor</a> or <a href="tel:+14256718474" className="text-gold underline">call 425-671-8474</a>.</p>}
   <p className="text-xs leading-5 text-text-secondary">Connor will use these details to respond to your inquiry. This does not book a call or subscribe you to a newsletter.</p>
  </form>;
 }

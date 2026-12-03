@@ -8,7 +8,7 @@ import type {Article} from './newsletter/core';
 import {photoSourceHref} from './photo-source';
 
 const article:Article={title:'Test article',excerpt:'Test excerpt',introduction:'Introduction',sections:[],questions:[]};
-const attribution='Jeff Brown Yachts brokerage listing photography (Gray Yachts)';
+const attribution='Gray Yachts brokerage listing photography';
 const photo={id:'stored-photo',url:'/newsletter/brokerage/photo.jpg',alt:'Vessel at the dock',caption:'Brokerage photography',credit:'Gray Yachts',source:attribution};
 const renderers={
  article:(source:string)=>renderToStaticMarkup(createElement(NewsletterArticle,{article,images:[{...photo,source}]})),

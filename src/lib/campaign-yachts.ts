@@ -53,5 +53,5 @@ export const campaignYachts: CampaignYacht[] = [
 export function discoveryEmail(yacht: string) {
  const subject = encodeURIComponent("15-minute yacht discovery call — " + yacht);
  const body = encodeURIComponent("Hi Connor,\n\nI’d like to explore the " + yacht + ".\n\nMy preferred day/time and time zone:\nMy phone number:\nHow I’d like to use the yacht:\nPurchase timeline:\n\nThank you!");
- return "mailto:grayyachts@gmail.com?subject=" + subject + "&body=" + body;
+ return "mailto:connor@grayyachts.com?subject=" + subject + "&body=" + body;
 }

@@ -77,7 +77,7 @@ export default function CampaignYachtPage({ yacht }: { yacht: CampaignYacht }) {
     <address className="border-t border-gold/30 pt-6 not-italic">
      <p className={serif + " text-3xl"}>Connor Gray</p><p className={label + " mt-2 text-gold"}>Gray Yachts</p>
      <a href="tel:+14256718474" className="mt-6 flex items-center gap-3 text-lg hover:text-gold"><Phone size={16}/>425-671-8474</a>
-     <a href="mailto:grayyachts@gmail.com" className="mt-3 block break-all text-sm text-text-secondary hover:text-gold">grayyachts@gmail.com</a>
+     <a href="mailto:connor@grayyachts.com" className="mt-3 block break-all text-sm text-text-secondary hover:text-gold">connor@grayyachts.com</a>
      <p className="mt-5 text-xs leading-6 text-text-secondary">2288 W Commodore Way<br/>Seattle, WA 98199</p>
     </address></div>
    </div>
