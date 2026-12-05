@@ -36,7 +36,7 @@ STATE="${WATCHDOG_STATE_DIR:-$HOME/.local/state/grayyachts-sell-watchdog}"
 DRY_RUN="${WATCHDOG_DRY_RUN:-0}"
 SUBJECT_PREFIX="${WATCHDOG_ALERT_SUBJECT_PREFIX:-}"
 REPAIR_WAIT="${WATCHDOG_REPAIR_WAIT:-15}"
-ALERT_TO="connorgray@jeffbrownyachts.com"
+ALERT_TO="connor@grayyachts.com"
 ALERT_FROM="Gray Yachts Watchdog <onboarding@resend.dev>"
 # Expected on a healthy page. If the markup is rewritten, update these.
 MUST_CONTAIN="Sell Your Yacht"

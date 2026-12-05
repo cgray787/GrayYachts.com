@@ -26,7 +26,7 @@ NEWSLETTER = Path('/root/.hermes/scripts/grayyachts-newsletter.py')
 CRON_OUT = Path('/root/.hermes/cron/output/4c4b201a5833')
 AUTH = Path('/root/.hermes/auth.json')
 RESEND_ENV = Path('/opt/grayyachts-automation/private/seo.env')
-TO = 'connorgray@jeffbrownyachts.com'
+TO = 'connor@grayyachts.com'
 # Same pattern as scripts/seo/editorial_loop.py TOOL_FAILURE.
 TOOL_FAILURE = re.compile(r'(?:providers?|backends?) (?:is |are )?not configured|no [a-z ]{0,30}?(?:providers?|backends?) (?:is |are )?configured|(?:retrieval|fetch|extraction)\b[^.]{0,80}?\bfailed|search (?:fallback )?(?:is |was )?(?:also )?unavailable|web (?:tools?|access) (?:is |are |was |were )?unavailable', re.I)
 # Failing services that are not Gray Yachts automation; listed, but they do not mark the email ACTION NEEDED.
