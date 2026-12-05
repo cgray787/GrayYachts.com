@@ -45,7 +45,7 @@ def request(path, payload=None):
 
 # Failure alert (added 2026-10-19): Codex OAuth expired and every run failed from 2026-10-02 to 10-18
 # while the cron delivered output only to a local file. One email per edition slot.
-ALERT_TO = 'connorgray@jeffbrownyachts.com'
+ALERT_TO = 'connor@grayyachts.com'
 RESEND_ENV = Path('/opt/grayyachts-automation/private/seo.env')
 
 def alert(slot, reason):

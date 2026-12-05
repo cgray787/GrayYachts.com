@@ -20,7 +20,7 @@ for(const photo of JSON.parse(readFileSync('docs/newsletter-licensed-images.json
  seen.add(contentSha256);seen.add(id);
  images.push({...photo,id,contentSha256});
 }
-// JBY brokerage listing photography picked for the newsletter (2026-10-18, Connor's Open Listing
+// Gray Yachts brokerage listing photography picked for the newsletter (2026-10-18, Connor's Open Listing
 // folder). Files are resized and stripped of all metadata (no GPS). sourceAssetId hashes the original
 // file, so a re-export of the same photo keeps its identity in the reuse ledger.
 for(const photo of JSON.parse(readFileSync('docs/newsletter-brokerage-images.json','utf8'))) {

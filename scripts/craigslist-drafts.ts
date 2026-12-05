@@ -33,7 +33,7 @@ for (const v of vessels) {
     "",
     `Full photo gallery and brochure: https://grayyachts.com/fleet/${v.slug}`,
     "",
-    "Connor Gray · Jeff Brown Yachts · Seattle",
+    "Connor Gray · Gray Yachts · Seattle",
     "Reply through Craigslist to arrange a showing.",
   ].join("\n");
   const photos = v.gallery.map((p) => `public${p.src}`).join("\n");
