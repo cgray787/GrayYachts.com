@@ -60,3 +60,22 @@ describe('no content/ or public/ file is named after Jeff Brown Yachts / JBY', (
     expect(BANNED_NAME.test(basename(file)), `${file} has a banned filename`).toBe(false);
   });
 });
+
+// SE-57: alert recipients, the Craigslist signature and the newsletter image credits
+// must not name Jeff Brown Yachts either.
+const SE57_SCRIPT_FILES = [
+  'scripts/sell-watchdog.sh',
+  'scripts/ops/vps-health.py',
+  'scripts/hermes-newsletter/newsletter.py',
+  'scripts/craigslist-drafts.ts',
+  'docs/newsletter-brokerage-images.json',
+];
+
+describe('ops alert scripts, Craigslist signature and newsletter credits are Gray Yachts only', () => {
+  it.each(SE57_SCRIPT_FILES)('%s is clean', (file) => {
+    const text = readFileSync(file, 'utf8');
+    for (const [pattern, label] of BANNED) {
+      expect(text, `${file} contains banned string "${label}"`).not.toMatch(pattern);
+    }
+  });
+});
