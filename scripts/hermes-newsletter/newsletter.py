@@ -45,8 +45,21 @@ def request(path, payload=None):
 
 # Failure alert (added 2026-10-19): Codex OAuth expired and every run failed from 2026-10-02 to 10-18
 # while the cron delivered output only to a local file. One email per edition slot.
-ALERT_TO = 'connor@grayyachts.com'
 RESEND_ENV = Path('/opt/grayyachts-automation/private/seo.env')
+DEFAULT_ALERT_TO = 'connor@grayyachts.com'
+def _alert_to():
+    # Optional ALERT_TO=<address> in the private seo.env overrides the default (Resend's testing
+    # sender only delivers to the Resend account owner until a grayyachts.com domain is verified).
+    try:
+        for l in RESEND_ENV.read_text().splitlines():
+            if l.startswith('ALERT_TO='):
+                v = l.split('=', 1)[1].strip().strip('"\'')
+                if '@' in v:
+                    return v
+    except OSError:
+        pass
+    return DEFAULT_ALERT_TO
+ALERT_TO = _alert_to()
 
 def alert(slot, reason):
     marker = WORK / (slot + '.alerted')
