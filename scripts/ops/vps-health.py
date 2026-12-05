@@ -26,7 +26,22 @@ NEWSLETTER = Path('/root/.hermes/scripts/grayyachts-newsletter.py')
 CRON_OUT = Path('/root/.hermes/cron/output/4c4b201a5833')
 AUTH = Path('/root/.hermes/auth.json')
 RESEND_ENV = Path('/opt/grayyachts-automation/private/seo.env')
-TO = 'connor@grayyachts.com'
+DEFAULT_TO = 'connor@grayyachts.com'
+def _alert_to():
+    # Optional ALERT_TO=<address> in the private seo.env overrides the default. Resend's
+    # onboarding@resend.dev testing sender only delivers to the Resend account owner, so until a
+    # grayyachts.com sending domain is verified in Resend the VPS keeps the override there (private
+    # config, never committed). Remove it once the domain is verified.
+    try:
+        for l in RESEND_ENV.read_text().splitlines():
+            if l.startswith('ALERT_TO='):
+                v = l.split('=', 1)[1].strip().strip('"\'')
+                if '@' in v:
+                    return v
+    except OSError:
+        pass
+    return DEFAULT_TO
+TO = _alert_to()
 # Same pattern as scripts/seo/editorial_loop.py TOOL_FAILURE.
 TOOL_FAILURE = re.compile(r'(?:providers?|backends?) (?:is |are )?not configured|no [a-z ]{0,30}?(?:providers?|backends?) (?:is |are )?configured|(?:retrieval|fetch|extraction)\b[^.]{0,80}?\bfailed|search (?:fallback )?(?:is |was )?(?:also )?unavailable|web (?:tools?|access) (?:is |are |was |were )?unavailable', re.I)
 # Failing services that are not Gray Yachts automation; listed, but they do not mark the email ACTION NEEDED.
