@@ -1,0 +1,17 @@
+[Unit]
+Description=Gray Yachts /sell watchdog (check, auto-repair, email)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=WATCHDOG_REPO=/opt/grayyachts-sell-watchdog/repo
+Environment=WATCHDOG_STATE_DIR=/var/lib/grayyachts-sell-watchdog
+# Resend key + the temporary ALERT_TO override (delete that line once grayyachts.com is verified in Resend).
+EnvironmentFile=-/opt/grayyachts-automation/private/seo.env
+ExecStart=/opt/grayyachts-sell-watchdog/bin/sell-watchdog-vps.sh
+StateDirectory=grayyachts-sell-watchdog
+# An auto-repair is a full build + deploy.
+TimeoutStartSec=2400
+Nice=10
