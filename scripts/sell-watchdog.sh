@@ -8,13 +8,16 @@
 #
 # Repair is always "rebuild from the production branch and deploy".
 #
-# Install: ops/com.grayyachts.sell-watchdog.plist (launchd, every 10 minutes;
-#          see the install steps in that file)
-# Logs:    ~/Library/Logs/grayyachts-sell-watchdog.log
+# Runs on the VPS (never on a personal laptop): systemd timer every 10 minutes.
+# Install: ops/systemd/grayyachts-sell-watchdog.{service,timer} plus
+#          scripts/ops/sell-watchdog-vps.sh; steps in docs/ops/sell-watchdog-vps.md
+# Logs:    journalctl -u grayyachts-sell-watchdog
 # Test:    scripts/test-sell-watchdog.sh (healthy / outage / recovery, dry run)
 #
-# Overrides (for testing only; launchd sets none, so defaults apply):
+# Overrides (for testing only; the systemd unit sets only the paths below):
 #   WATCHDOG_URL                   page to check (default: production /sell)
+#   WATCHDOG_REPO                  throwaway repair checkout (default /opt/grayyachts-sell-watchdog/repo)
+#   WATCHDOG_MAIL_DRY=1            log the email instead of sending it (tests)
 #   WATCHDOG_STATE_DIR             state dir (keep tests out of the real job's state)
 #   WATCHDOG_DRY_RUN=1             never reset/build/deploy; log what would run
 #   WATCHDOG_ALERT_SUBJECT_PREFIX  prepended to every email subject, e.g. "[TEST] "
@@ -25,9 +28,9 @@ URL="${WATCHDOG_URL:-https://grayyachts.com/sell}"
 LEAD_ENDPOINT="https://grayyachts.com/api/valuation"
 # Dedicated throwaway checkout used ONLY for repairs: the repair step runs
 # `git reset --hard` here, so never keep work in it. Kept separate from the
-# main checkout (which launchd runs this script from) so a repair never
-# rewrites the running script or anyone's uncommitted work.
-REPO="/Users/connorgray/Desktop/Artificial Intelligence/Projects/10 - Gray Yachts/11 - Websites/grayyachts.com/.claude/worktrees/sell-watchdog"
+# installed script (/opt/grayyachts-sell-watchdog/bin) so a repair never
+# rewrites the running script.
+REPO="${WATCHDOG_REPO:-/opt/grayyachts-sell-watchdog/repo}"
 # grayyachts.com is deployed from restore/prod-plus-leads, NOT main. main is
 # missing src/app/(marketing)/fleet/[slug], so repairing from main would fix
 # /sell and 404 every vessel page in the process.
@@ -37,8 +40,10 @@ DRY_RUN="${WATCHDOG_DRY_RUN:-0}"
 SUBJECT_PREFIX="${WATCHDOG_ALERT_SUBJECT_PREFIX:-}"
 REPAIR_WAIT="${WATCHDOG_REPAIR_WAIT:-15}"
 # Resend's testing sender only delivers to the Resend account owner until a grayyachts.com
-# domain is verified; override with WATCHDOG_ALERT_TO in that case.
-ALERT_TO="${WATCHDOG_ALERT_TO:-connor@grayyachts.com}"
+# domain is verified. Until then the VPS seo.env carries a temporary ALERT_TO (the Resend
+# account owner) that the unit loads; delete that line once the domain is verified.
+# Precedence: WATCHDOG_ALERT_TO, then ALERT_TO, then connor@grayyachts.com.
+ALERT_TO="${WATCHDOG_ALERT_TO:-${ALERT_TO:-connor@grayyachts.com}}"
 ALERT_FROM="Gray Yachts Watchdog <onboarding@resend.dev>"
 # Expected on a healthy page. If the markup is rewritten, update these.
 MUST_CONTAIN="Sell Your Yacht"
@@ -47,14 +52,19 @@ MIN_VESSELS=6
 mkdir -p "$STATE"
 log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
+# The Resend key comes from the environment (the VPS unit loads the private seo.env).
 resend_key() {
-  security find-generic-password -a grayyachts-watchdog -s resend-api-key -w 2>/dev/null
+  printf '%s' "${RESEND_API_KEY:-}"
 }
 
 send_mail() {  # subject, body
   local key resp subject="${SUBJECT_PREFIX}$1"
   key="$(resend_key)"
-  [ -z "$key" ] && { log "no Resend key in keychain — cannot email"; return 1; }
+  if [ "${WATCHDOG_MAIL_DRY:-0}" = "1" ]; then
+    log "emailed \"$subject\" — resend {\"id\":\"dry-run\"} (WATCHDOG_MAIL_DRY, nothing sent, to $ALERT_TO)"
+    return 0
+  fi
+  [ -z "$key" ] && { log "no RESEND_API_KEY in the environment — cannot email"; return 1; }
   resp="$(/usr/bin/curl -s -m 25 -X POST https://api.resend.com/emails \
     -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
     --data "$(/usr/bin/python3 - "$ALERT_FROM" "$ALERT_TO" "$subject" "$2" <<'PY'
@@ -101,11 +111,11 @@ check() {
 REASON="$(check)"; CHECK_RC=$?
 [ "$CHECK_RC" = "0" ] && HEALTHY=1 || HEALTHY=0
 
-# Couldn't reach the site at all. If this Mac is offline too (sleep/wake,
-# Wi-Fi drop) that is not an outage — a redeploy can't fix it and the alert
-# couldn't be sent anyway — so don't touch production.
+# Couldn't reach the site at all. If this host is offline too (network drop)
+# that is not an outage — a redeploy can't fix it and the alert couldn't be
+# sent anyway — so don't touch production.
 if [ "$CHECK_RC" = "2" ] && ! /usr/bin/curl -s -m 15 -o /dev/null https://api.resend.com; then
-  log "inconclusive: $REASON, and this Mac is offline — skipping"
+  log "inconclusive: $REASON, and this host is offline — skipping"
   exit 0
 fi
 

@@ -7,16 +7,17 @@
 #   c) recovery — real /sell again with the same state: expect "recovered"
 #                 and ONE "[TEST] ... back up" email
 #
-# State lives in a temp dir, so the launchd job's real state is untouched.
+# State lives in a temp dir, so the real timer's state is untouched.
 # Note: every check (like the real job) POSTs "{}" to /api/valuation, which
 # the route rejects with 400 before storing or emailing anything.
 #
-# Usage: scripts/test-sell-watchdog.sh        (sends 2 test emails to Connor)
+# Usage: scripts/test-sell-watchdog.sh        (sends 2 test emails to the alert address)
+#        WATCHDOG_MAIL_DRY=1 scripts/test-sell-watchdog.sh   (sends nothing; logs the emails)
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WD="$HERE/sell-watchdog.sh"
-STATE_DIR="$(mktemp -d -t sell-watchdog-test)"
+STATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sell-watchdog-test.XXXXXX")"
 trap 'rm -rf "$STATE_DIR"' EXIT
 
 export WATCHDOG_STATE_DIR="$STATE_DIR"
