@@ -122,3 +122,18 @@ it("still returns success if the sell-engine forward unexpectedly throws", async
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({ ok: true, lead_id: "lead-123" });
 });
+
+it("accepts up to 10 photos and ignores the 11th", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const tinyJpegBase64 = "/9j/4AAQSkZJRg=="; // short but matches the JPEG-base64 shape the route validates against
+  const photos = Array.from({ length: 11 }, (_, i) => ({ filename: `yacht-${i + 1}.jpg`, content: tinyJpegBase64 }));
+
+  const res = await post({ ...lead, photos }, { "cf-connecting-ip": "203.0.113.40" });
+  expect(res.status).toBe(200);
+
+  const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+  const sentBody = JSON.parse(init.body as string);
+  expect(sentBody.attachments).toHaveLength(10);
+});

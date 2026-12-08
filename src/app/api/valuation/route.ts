@@ -127,12 +127,15 @@ export async function POST(req: Request) {
   const vessel =
     String(body.year_make_model ?? body.brand ?? "vessel").trim() || "vessel";
 
-  /* Photos arrive already downscaled to ~1600px JPEG by the browser, so three
-     of them land well inside Resend's 40MB attachment ceiling. Re-check here
-     anyway: the client is not a trust boundary, and an oversized payload would
-     fail at the provider with a far less obvious error than this one. */
-  const MAX_PHOTOS = 3;
-  const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
+  /* Photos arrive already downscaled to ~1600px JPEG by the browser (each
+     typically 200-400KB), so ten of them still land well inside Resend's
+     40MB attachment ceiling — 20MB of decoded bytes is ~26.7MB once
+     re-encoded as the base64 Resend expects, leaving headroom for the email
+     HTML. Re-check here anyway: the client is not a trust boundary, and an
+     oversized payload would fail at the provider with a far less obvious
+     error than this one. */
+  const MAX_PHOTOS = 10;
+  const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
   const rawPhotos = Array.isArray(body.photos) ? body.photos : [];
   const attachments: { filename: string; content: string }[] = [];
   let photoBytes = 0;
