@@ -61,6 +61,8 @@ export const SCREENSHOT_IMPORT_LIMIT: RateLimitPolicy = { prefix: "import", limi
 export const PHOTO_UPLOAD_LIMIT: RateLimitPolicy = { prefix: "upload", limit: 20, windowS: 3600, onError: "closed" };
 /** Valuation lead: Supabase insert + photo upload + email per call. */
 export const VALUATION_LIMIT: RateLimitPolicy = { prefix: "valuation", limit: 5, windowS: 3600, onError: "open" };
+/** Instant asking-range estimate: proxies a paid upstream lookup per call. */
+export const VALUATION_ESTIMATE_LIMIT: RateLimitPolicy = { prefix: "estimate", limit: 20, windowS: 3600, onError: "closed" };
 
 type RateLimiter = { limit: (o: { key: string }) => Promise<{ success: boolean }> };
 /** The slice of DurableObjectNamespace this module uses. */
