@@ -433,43 +433,6 @@
     width:24px;height:24px;border-radius:50%;border:1.5px solid var(--gold);color:var(--gold);
     font-size:12.5px;font-weight:600;display:grid;place-items:center}
   .htuSteps a{color:var(--gold-soft)}
-
-  .htuGrid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:30px;align-items:start}
-  .htuCard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 20px 22px}
-  .htuCard .field:first-of-type{margin-top:4px}
-
-  .htuBoat{font-family:var(--serif);font-size:19px;color:#eaf0f8;margin-top:4px}
-  .htuFigs{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:6px}
-  .htuNum{font-family:var(--serif);font-weight:600;font-size:32px;line-height:1.1;color:var(--gold-soft)}
-  .htuDash{font-family:var(--serif);font-size:26px;color:var(--gold);opacity:.8}
-
-  .htuGauge{margin:16px 0 2px}
-  .htuTrack{position:relative;height:9px;border-radius:9px;background:rgba(255,255,255,.08);
-    border:1px solid rgba(255,255,255,.06)}
-  .htuBand{position:absolute;inset:0;border-radius:9px;
-    background:linear-gradient(90deg,rgba(201,169,110,.55),var(--gold-soft),rgba(201,169,110,.55))}
-  .htuTick{position:absolute;top:-4px;width:2px;height:17px;background:#f3e3bf;border-radius:2px}
-  .htuMid{margin-top:9px;font-size:12.5px;color:var(--gold-soft);text-align:center}
-
-  .htuComps{margin-top:12px;border-top:1px solid rgba(201,169,110,.2);padding-top:10px}
-  .htuCompRow{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:6px 0;
-    border-top:1px solid rgba(255,255,255,.05);font-size:13.5px}
-  .htuCompRow:first-child{border-top:0}
-  .htuCy{color:var(--text);grid-column:1;grid-row:1}
-  .htuCw{color:var(--muted);font-size:12px;grid-column:1;grid-row:2}
-  .htuCp{color:var(--gold-soft);font-variant-numeric:tabular-nums;text-align:right;grid-column:2;grid-row:1/3;white-space:nowrap}
-
-  .htuSpin{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:6px;
-    border:2px solid rgba(255,255,255,.22);border-top-color:var(--gold);animation:htuspin .75s linear infinite}
-  @keyframes htuspin{to{transform:rotate(360deg)}}
-  @media (prefers-reduced-motion:reduce){ .htuSpin{animation:none} }
-
-  .htuProgress{display:block;height:4px;border-radius:4px;background:rgba(255,255,255,.12);
-    overflow:hidden;margin-top:7px}
-  .htuProgress i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--gold),var(--gold-soft));
-    transition:width .2s}
-
-  @media(max-width:860px){ .htuGrid{grid-template-columns:1fr} }
 </style>
 </head>
 <body>
@@ -777,76 +740,16 @@ source: Client
   </div>
 </div>
 
-<!-- ══════════ HOW TO USE / INSTANT RANGE + PHOTOS ══════════ -->
+<!-- ══════════ HOW TO USE ══════════ -->
 <section class="blk" id="how-to-use">
   <div class="wrap">
     <p class="eyebrow">How it works</p>
     <h2 tabindex="-1" id="howToUseHeading">How to use this page</h2>
     <ol class="htuSteps">
       <li>Answer the <a href="#quizWrap">6 quick questions</a> above &#8212; about 60 seconds.</li>
-      <li>See an instant estimated asking range below, built from current comparable listings.</li>
-      <li>Add a few photos so I can put together a full market comp, not just a range.</li>
+      <li>On the last step, add your contact details so I know where to send your valuation. You can add photos of your yacht there too (optional).</li>
+      <li>I&#8217;ll check current comparable listings and email you your valuation, with a preliminary asking-price range when there are enough of them.</li>
     </ol>
-
-    <div class="htuGrid">
-      <div class="htuCard" id="estimateCard">
-        <p class="eyebrow">Estimated asking range</p>
-
-        <div class="field" id="f-estYmm">
-          <label for="estYmm">Year, make &amp; model</label>
-          <input id="estYmm" type="text" maxlength="200" autocomplete="off" placeholder="e.g. 2018 Grand Banks 42 Heritage">
-        </div>
-        <div class="field" id="f-estLocation">
-          <label for="estLocation">Where is the boat kept?</label>
-          <input id="estLocation" type="text" maxlength="200" autocomplete="off" placeholder="City and state, e.g. Seattle, WA">
-        </div>
-
-        <div id="estBody" aria-live="polite">
-          <p class="sub" id="estIdle">Enter your boat&#8217;s year, make &amp; model and where it&#8217;s kept above, and I&#8217;ll check current asking-price comparables instantly.</p>
-
-          <div id="estLoading" hidden><span class="htuSpin" aria-hidden="true"></span>Checking current listings&#8230;</div>
-
-          <div id="estRange" hidden>
-            <div class="htuBoat" id="estBoatLabel"></div>
-            <div class="htuFigs">
-              <span class="htuNum" id="estLow"></span><span class="htuDash">&#8211;</span><span class="htuNum" id="estHigh"></span>
-            </div>
-            <p class="compsnote" id="estCount"></p>
-            <div class="htuGauge" aria-hidden="true">
-              <div class="htuTrack"><div class="htuBand"></div><div class="htuTick" id="estMidTick"></div></div>
-              <p class="htuMid" id="estMidLabel"></p>
-            </div>
-            <div class="htuComps" id="estComps"></div>
-            <p class="compsnote">Preliminary. Connor reviews every range before your full report. Valuations are broker estimates based on comparable sales, not survey appraisals. No range is shown when there are fewer than 3 comparable listings.</p>
-          </div>
-
-          <div id="estPersonal" hidden>
-            <p class="sub">I don&#8217;t have 3 or more current comparable listings for this boat yet, so I&#8217;ll put together your range personally and send it with your full report.</p>
-          </div>
-        </div>
-
-        <button class="btn ghost mt" id="estCta" type="button">Get my full valuation</button>
-      </div>
-
-      <div class="htuCard" id="photoCard2">
-        <p class="eyebrow">Photos of your yacht <span style="color:var(--muted);font-weight:400">(optional)</span></p>
-        <div class="drop" id="drop2" role="button" tabindex="0"
-             aria-describedby="dropHint2" aria-controls="shots2">
-          <div class="dropTitle">Add photos</div>
-          <div class="dropHint" id="dropHint2">
-            Exterior profile, helm and salon tell me the most. More photos help
-            me put together a full market comp rather than just a range.
-          </div>
-        </div>
-        <input id="photos2" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple class="hp" tabindex="-1">
-        <div class="shots" id="shots2"></div>
-        <div class="shotBusy" id="shotBusy2" hidden><span id="shotBusyTxt2">Preparing photos&#8230;</span><span class="htuProgress"><i id="shotBusyBar2"></i></span></div>
-        <div class="err" role="alert" id="e-photos2"></div>
-        <p class="compsnote">JPG, PNG or HEIC &middot; up to <span id="shotsMax2"></span> photos. Your photos are sent with your valuation request.</p>
-        <button class="btn ghost mt" id="photosCta" type="button">Get my full valuation</button>
-        <p class="sub" id="alreadySent2" hidden>Already sent your request? Reply to my text or email with photos.</p>
-      </div>
-    </div>
   </div>
 </section>
 
@@ -1147,7 +1050,6 @@ function render(){
   $('comboOtherWrap').style.display='none'; $('qChipsErr').classList.remove('on');
   $('back').classList.toggle('on',idx>0);
   setProgress(idx+1);
-  syncEstimateFromAnswers();
 
   if(cur.combo){
     $('qChips').style.display='grid';
@@ -1217,7 +1119,6 @@ function gate(){
     if(answers[q.key]) dl.insertAdjacentHTML('beforeend',
       `<dt>${esc(q.q.replace(/\?$/,''))}</dt><dd>${esc(answers[q.key])}</dd>`);
   });
-  syncEstimateFromAnswers();
   show('s-gate'); scrollQuiz();
   pixel('ViewContent',{content_name:'valuation_gate'});
 }
@@ -1267,43 +1168,33 @@ $('back2').onclick = () => { show('s-quiz'); idx=QUESTIONS.length-1; render(); }
    downscaled to 1600px on the long edge and re-encoded as JPEG in the browser
    first, which lands each shot around 200-400KB — plenty for reading a hull
    and a helm, and small enough that ten of them still send (src/app/api/
-   valuation/route.ts raises its own byte cap to match).
-
-   One shared `shots` array feeds two drop zones — the last-step field
-   (#drop/#photos/#shots) and the bottom-of-page uploader
-   (#drop2/#photos2/#shots2) — so a photo added in either place is
-   thumbnailed in both and goes out in the same payload.photos. */
+   valuation/route.ts raises its own byte cap to match). */
 const MAX_SHOTS = 10, MAX_EDGE = 1600, JPEG_Q = 0.82;
 const shots = [];
-let leadSubmitted = false;
-$('shotsMax2').textContent = MAX_SHOTS;
 
-function shotErr(msg, which){
-  const el = which === '2' ? $('e-photos2') : $('e-photos');
+function shotErr(msg){
+  const el = $('e-photos');
   if(!msg){ el.classList.remove('on'); el.textContent=''; return; }
   el.textContent = msg; el.classList.add('on');
 }
 
 function renderShots(){
-  [$('shots'), $('shots2')].forEach(wrap => {
-    wrap.innerHTML = '';
-    shots.forEach((sh, i) => {
-      const cell = document.createElement('div');
-      cell.className = 'shot';
-      const img = document.createElement('img');
-      img.src = sh.preview; img.alt = 'Photo ' + (i+1) + ' of your yacht';
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.setAttribute('aria-label', 'Remove photo ' + (i+1));
-      del.textContent = '\u00d7';
-      del.onclick = () => { shots.splice(i,1); renderShots(); shotErr(''); shotErr('', '2'); };
-      cell.append(img, del);
-      wrap.appendChild(cell);
-    });
+  const wrap = $('shots');
+  wrap.innerHTML = '';
+  shots.forEach((sh, i) => {
+    const cell = document.createElement('div');
+    cell.className = 'shot';
+    const img = document.createElement('img');
+    img.src = sh.preview; img.alt = 'Photo ' + (i+1) + ' of your yacht';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.setAttribute('aria-label', 'Remove photo ' + (i+1));
+    del.textContent = '\u00d7';
+    del.onclick = () => { shots.splice(i,1); renderShots(); shotErr(''); };
+    cell.append(img, del);
+    wrap.appendChild(cell);
   });
-  const full = shots.length >= MAX_SHOTS;
-  $('drop').style.display = full ? 'none' : '';
-  if(!leadSubmitted) $('drop2').style.display = full ? 'none' : '';
+  $('drop').style.display = shots.length >= MAX_SHOTS ? 'none' : '';
 }
 
 /* Draw through a canvas to strip EXIF orientation quirks and cut the payload. */
@@ -1331,20 +1222,14 @@ function isHeic(file){
   return t === 'image/heic' || t === 'image/heif' || /\.(heic|heif)$/i.test(file.name || '');
 }
 
-async function addFiles(list, which){
+async function addFiles(list){
   const files = Array.from(list || []);
   if(!files.length) return;
-  shotErr('', which);
+  shotErr('');
 
-  if(which === '2' && leadSubmitted){
-    shotErr('Already sent your request. Reply to my text or email with photos.', which);
-    return;
-  }
-  if(shots.length >= MAX_SHOTS){ shotErr('That is the maximum of ' + MAX_SHOTS + ' photos.', which); return; }
+  if(shots.length >= MAX_SHOTS){ shotErr('That is the maximum of ' + MAX_SHOTS + ' photos.'); return; }
 
-  const busyEl = which === '2' ? $('shotBusy2') : $('shotBusy');
-  const busyTxt = which === '2' ? $('shotBusyTxt2') : null;
-  const busyBar = which === '2' ? $('shotBusyBar2') : null;
+  const busyEl = $('shotBusy');
 
   /* Fill free slots from the whole pick, so a file that fails to decode (a
      HEIC on a browser without HEIC support, a PDF) does not cost a slot a
@@ -1359,8 +1244,6 @@ async function addFiles(list, which){
     const heic = isHeic(f);
     if(!/^image\//.test(f.type) && !heic){ problems.push('“' + f.name + '” is not an image.'); continue; }
     prepared++;
-    if(busyTxt) busyTxt.textContent = 'Preparing photo ' + prepared + ' of ' + total + '…';
-    if(busyBar) busyBar.style.width = (total ? Math.round(prepared/total*100) : 0) + '%';
     try{
       const out = await shrink(f);
       /* Name the attachment by position so the inbox reads in order. */
@@ -1373,131 +1256,29 @@ async function addFiles(list, which){
   }
   if(skipped) problems.push(skipped + ' not added — ' + MAX_SHOTS + ' photos maximum.');
   busyEl.hidden = true;
-  shotErr(problems.join(' '), which);
+  shotErr(problems.join(' '));
   renderShots();
 }
 
-function wireDropZone(dropId, inputId, which){
+function wireDropZone(dropId, inputId){
   const zone = $(dropId), input = $(inputId);
-  const locked = () => which === '2' && leadSubmitted;
-  const open = () => { if(!locked()) input.click(); };
+  const open = () => input.click();
   zone.onclick = open;
   zone.addEventListener('keydown', e => {
     if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open(); }
   });
-  input.addEventListener('change', e => { addFiles(e.target.files, which); e.target.value=''; });
+  input.addEventListener('change', e => { addFiles(e.target.files); e.target.value=''; });
   ['dragenter','dragover'].forEach(ev =>
-    zone.addEventListener(ev, e => { e.preventDefault(); if(!locked()) zone.classList.add('over'); }));
+    zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.add('over'); }));
   ['dragleave','drop'].forEach(ev =>
     zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.remove('over'); }));
-  zone.addEventListener('drop', e => { if(!locked()) addFiles(e.dataTransfer && e.dataTransfer.files, which); });
+  zone.addEventListener('drop', e => { addFiles(e.dataTransfer && e.dataTransfer.files); });
 }
 wireDropZone('drop', 'photos');
-wireDropZone('drop2', 'photos2', '2');
-
-/* ---------- instant asking-range estimate ----------
-   Lives outside the quiz (bottom #how-to-use section), so it needs its own
-   small year/make/model + location inputs — prefilled from the quiz answers
-   and the last-step #location field where available, kept in sync both
-   ways. Debounced, abortable, and never touches the /api/valuation payload:
-   it only ever reads `answers` and the two local fields below. */
-let estAbort = null, estTimer = null, estLastKey = '';
-
-function estSetState(state){
-  $('estIdle').hidden = state !== 'idle';
-  $('estLoading').hidden = state !== 'loading';
-  $('estRange').hidden = state !== 'range';
-  $('estPersonal').hidden = state !== 'personal';
-}
-
-function estFmtUsd(n){ return '$' + Math.round(n).toLocaleString('en-US'); }
-
-function estRenderRange(data){
-  const subj = data.subject || {};
-  const label = subj.label
-    || [answers.year_make_model, answers.brand].filter(Boolean).join(' · ')
-    || $('estYmm').value.trim();
-  const loc = $('estLocation').value.trim();
-  $('estBoatLabel').textContent = loc ? (label + ' · ' + loc) : label;
-  $('estLow').textContent = estFmtUsd(data.low);
-  $('estHigh').textContent = estFmtUsd(data.high);
-  $('estCount').textContent = 'Based on ' + data.count + ' current comparable listing' + (data.count === 1 ? '' : 's') + '.';
-  const pct = data.high > data.low ? Math.max(0, Math.min(100, (data.median - data.low) / (data.high - data.low) * 100)) : 50;
-  $('estMidTick').style.left = pct + '%';
-  $('estMidLabel').textContent = 'Middle of range · ' + estFmtUsd(data.median);
-  $('estComps').innerHTML = (data.rows || []).map(r =>
-    '<div class="htuCompRow"><span class="htuCy">' + esc(r.year) + ' ' + esc(r.model) + '</span>' +
-    '<span class="htuCw">' + esc(r.region) + '</span>' +
-    '<span class="htuCp">' + estFmtUsd(r.askUsd) + '</span></div>'
-  ).join('');
-  estSetState('range');
-}
-
-async function runEstimate(){
-  const ymm = $('estYmm').value.trim();
-  const loc = $('estLocation').value.trim();
-  const ymmValid = ymm.length >= 2 && /\d{4}/.test(ymm);
-  const locValid = loc.length >= 2;
-  if(!ymmValid || !locValid){ estSetState('idle'); estLastKey = ''; return; }
-
-  const brand = (answers.brand || '').trim();
-  const length = (answers.length || '').trim();
-  const key = JSON.stringify([brand, ymm, loc]);
-  if(key === estLastKey) return;
-  estLastKey = key;
-
-  if(estAbort) estAbort.abort();
-  estAbort = new AbortController();
-  estSetState('loading');
-  try{
-    const r = await fetch('/api/valuation/estimate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brand, year_make_model: ymm, location: loc, length }),
-      signal: estAbort.signal,
-    });
-    const data = await r.json().catch(() => null);
-    if(data && data.status === 'range') estRenderRange(data);
-    else estSetState('personal');
-  }catch(err){
-    if(err && err.name === 'AbortError') return;
-    estSetState('personal');
-  }
-}
-
-function scheduleEstimate(){
-  clearTimeout(estTimer);
-  estTimer = setTimeout(runEstimate, 700);
-}
-
-/* Prefills the range card's fields from the quiz as soon as they're known,
-   and syncs location with the last-step #location field in whichever
-   direction is empty — never overwrites something the seller already typed. */
-function syncEstimateFromAnswers(){
-  if(!$('estYmm').value.trim() && (answers.year_make_model || answers.brand))
-    $('estYmm').value = answers.year_make_model || answers.brand;
-  const loc = $('location').value.trim();
-  if(!$('estLocation').value.trim() && loc) $('estLocation').value = loc;
-  scheduleEstimate();
-}
 
 $('faq_question').addEventListener('input', () => {
   $('faqCount').textContent = `${$('faq_question').value.length} / 1,000`;
 });
-$('estYmm').addEventListener('input', scheduleEstimate);
-$('estYmm').addEventListener('change', scheduleEstimate);
-$('estYmm').addEventListener('blur', scheduleEstimate);
-$('estLocation').addEventListener('input', scheduleEstimate);
-$('estLocation').addEventListener('change', scheduleEstimate);
-$('estLocation').addEventListener('blur', () => {
-  if(!$('location').value.trim() && $('estLocation').value.trim()) $('location').value = $('estLocation').value.trim();
-  scheduleEstimate();
-});
-$('location').addEventListener('blur', () => {
-  if(!$('estLocation').value.trim() && $('location').value.trim()) $('estLocation').value = $('location').value.trim();
-  scheduleEstimate();
-});
-$('estCta').onclick = () => scrollQuiz();
-$('photosCta').onclick = () => scrollQuiz();
 
 /* ---------- submit ---------- */
 let googleLeadReported = false;
@@ -1578,11 +1359,6 @@ function done(name){
   $('doneTitle').textContent=`Thanks, ${first} — it's on the way.`;
   $('doneBody').textContent=`Your request for your ${answers.year_make_model||answers.brand||'vessel'} is in. We’ll check current U.S. asking-price comparables, using your boat’s region when provided. Where enough comparable listings are available, your email will include a preliminary asking-price range and report; otherwise, I’ll follow up personally. If you'd rather talk it through, just reply to that email or pick up when I call.`;
   show('s-done'); scrollQuiz(); setProgress(0); $('bar').classList.remove('on'); $('stepTxt').textContent='';
-  // The bottom photo uploader stays on the page after submit, but a photo
-  // can only reach the lead through that one POST — stop accepting more.
-  leadSubmitted = true;
-  $('drop2').style.display = 'none';
-  $('alreadySent2').hidden = false;
   pixel('Lead',{content_name:'yacht_valuation',content_category:answers.timeframe||''});
 }
 

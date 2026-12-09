@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-// SE-70: instant asking-range card + up to 10 photos, added as a new
-// #how-to-use section at the bottom of the page. These guard that the
-// existing quiz/last-step gate is untouched (save the one photo-cap label),
-// that the new section and its wiring exist, and that the /api/valuation
-// payload contract the gate submits is unchanged.
+// SE-70: the bottom #how-to-use section is directions only — the second
+// "estimated asking range" form and the second photo box are gone. These
+// guard that the section is now just three steps pointing back at the quiz,
+// that the removed markup/ids/wiring are actually gone (no null-derefs left
+// behind), that the last-step quiz (incl. its own photo upload) is untouched,
+// and that the /api/valuation payload contract the gate submits is unchanged.
 
 const html = readFileSync('public/sell.html', 'utf8');
 const estimateRouteSrc = readFileSync('src/app/api/valuation/estimate/route.ts', 'utf8');
@@ -56,95 +57,31 @@ describe('#how-to-use bottom section', () => {
     expect(html).toMatch(/<h2 tabindex="-1" id="howToUseHeading">/);
   });
 
-  it('has the directions, estimate card and photo card', () => {
+  it('has exactly three steps, directing to the quiz instead of a second form', () => {
     const htu = section('how-to-use');
-    expect(htu).toContain('id="estimateCard"');
-    expect(htu).toContain('id="photoCard2"');
-    expect(htu).toMatch(/<ol class="htuSteps">/);
-  });
-});
-
-describe('estimated asking range card', () => {
-  const htu = section('how-to-use');
-
-  it('has its own year/make/model + location inputs using the existing .field style', () => {
-    expect(htu).toMatch(/<div class="field" id="f-estYmm">[\s\S]*?<input id="estYmm"/);
-    expect(htu).toMatch(/<div class="field" id="f-estLocation">[\s\S]*?<input id="estLocation"/);
+    const steps = [...htu.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]);
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toBe('Answer the <a href="#quizWrap">6 quick questions</a> above &#8212; about 60 seconds.');
+    expect(steps[1]).toBe(
+      'On the last step, add your contact details so I know where to send your valuation. You can add photos of your yacht there too (optional).',
+    );
+    expect(steps[2]).toBe(
+      'I&#8217;ll check current comparable listings and email you your valuation, with a preliminary asking-price range when there are enough of them.',
+    );
   });
 
-  it('has idle, loading, range and personal states', () => {
-    expect(htu).toContain('id="estIdle"');
-    expect(htu).toContain('id="estLoading"');
-    expect(htu).toContain('id="estRange"');
-    expect(htu).toContain('id="estPersonal"');
-    expect(htu).toContain('Checking current listings');
-  });
-
-  it('shows the preliminary disclaimer and the <3-comps rule', () => {
-    expect(htu).toContain('Preliminary.');
-    expect(htu).toContain('No range is shown when there are fewer than 3 comparable listings');
-  });
-
-  it('never shows fake numbers in the personal/fallback copy', () => {
-    expect(htu).toContain('have 3 or more current comparable listings');
-    expect(htu).not.toMatch(/\$\d[\d,]*\s*(EXAMPLE|example)/);
-  });
-
-  it('has a CTA back to the quiz', () => {
-    expect(htu).toContain('id="estCta"');
-  });
-
-  it('calls POST /api/valuation/estimate with brand, year_make_model, location, length', () => {
-    expect(html).toContain("fetch('/api/valuation/estimate'");
-    expect(html).toContain('brand, year_make_model: ymm, location: loc, length');
-  });
-
-  it('debounces ~700ms and uses an AbortController', () => {
-    expect(html).toMatch(/setTimeout\(runEstimate,\s*700\)/);
-    expect(html).toContain('new AbortController()');
-    expect(html).toContain('estAbort.abort()');
-  });
-
-  it('never adds estimate fields to the /api/valuation payload', () => {
-    const payloadIdx = html.indexOf('const payload={');
-    expect(payloadIdx).toBeGreaterThan(-1);
-    const payloadBlock = html.slice(payloadIdx, html.indexOf('};', payloadIdx));
-    expect(payloadBlock).not.toMatch(/est(Low|High|Median|Range|Ymm)/);
-  });
-});
-
-describe('bottom photo uploader', () => {
-  const htu = section('how-to-use');
-
-  it('has its own drop zone, input and thumbnail list, sharing the shots array', () => {
-    expect(htu).toContain('id="drop2"');
-    expect(htu).toContain('id="photos2"');
-    expect(htu).toContain('id="shots2"');
-    expect(html).toMatch(/function renderShots\(\)\{\s*\[\$\('shots'\), \$\('shots2'\)\]/);
-  });
-
-  it('accepts JPG, PNG and HEIC on both drop zones', () => {
-    const acceptAttrs = [...html.matchAll(/id="photos2?"[^>]*accept="([^"]+)"/g)].map(m => m[1]);
-    expect(acceptAttrs.length).toBe(2);
-    for (const accept of acceptAttrs) {
-      expect(accept).toContain('image/heic');
-      expect(accept).toContain('.heic');
+  it('no longer has the second estimate form or second photo box', () => {
+    const htu = section('how-to-use');
+    for (const id of ['estimateCard', 'photoCard2', 'drop2', 'photos2', 'shots2', 'estYmm', 'estLocation']) {
+      expect(htu, `#${id} should be gone`).not.toContain(`id="${id}"`);
+      expect(html, `#${id} should be gone from the whole page`).not.toContain(`id="${id}"`);
     }
   });
 
-  it('shows a clear per-file message when a browser cannot decode HEIC', () => {
-    expect(html).toContain("can’t read HEIC photos");
-  });
-
-  it('shows the "already sent" state and stops accepting files once the lead is submitted', () => {
-    expect(htu).toContain('id="alreadySent2"');
-    expect(html).toContain('leadSubmitted = true');
-    expect(html).toMatch(/which === '2' && leadSubmitted/);
-  });
-
-  it('shows a progress indicator while photos are being prepared', () => {
-    expect(htu).toContain('id="shotBusy2"');
-    expect(html).toMatch(/Preparing photo ' \+ prepared \+ ' of ' \+ total/);
+  it('no longer references the /api/valuation/estimate proxy', () => {
+    expect(html).not.toContain('/api/valuation/estimate');
+    expect(html).not.toContain('runEstimate');
+    expect(html).not.toContain('syncEstimateFromAnswers');
   });
 });
 
@@ -193,6 +130,39 @@ describe('the #s-gate last step is unchanged, save the one photo-cap label/hint'
   it('only the photo field label/hint text changed (3 → 10)', () => {
     expect(gate).toContain('Photos of your yacht <span style="color:var(--muted);font-weight:400">(optional, up to 10)</span>');
     expect(gate).toContain('Send up to 10 photos and I&#8217;ll put together a full market comp');
+  });
+
+  it('keeps the last-step photo upload — the only photo upload left on the page', () => {
+    expect(gate).toContain('id="drop"');
+    expect(gate).toContain('id="photos"');
+    expect(gate).toContain('id="shots"');
+    expect(gate).toContain('id="shotBusy"');
+    expect(gate).toContain('id="e-photos"');
+    const acceptAttrs = [...html.matchAll(/id="photos"[^>]*accept="([^"]+)"/g)].map(m => m[1]);
+    expect(acceptAttrs).toHaveLength(1);
+    expect(acceptAttrs[0]).toContain('image/heic');
+    expect(acceptAttrs[0]).toContain('.heic');
+  });
+});
+
+describe('/api/valuation payload is unchanged', () => {
+  it('still builds the payload from name, answers, attribution and photos, unchanged by the dropped estimate card', () => {
+    const payloadIdx = html.indexOf('const payload={');
+    expect(payloadIdx).toBeGreaterThan(-1);
+    const payloadBlock = html.slice(payloadIdx, html.indexOf('};', payloadIdx) + 2);
+    for (const key of [
+      '_subject:', 'name, email, phone, ...answers, ...attribution', 'submitted_at:',
+      'sms_opt_in:', 'sms_consent_version:', 'faq_question:', 'faq_consent:', 'faq_consent_version:',
+      'photos: shots.map(sh => ({ filename: sh.filename, content: sh.b64 }))',
+    ]) {
+      expect(payloadBlock, `payload missing ${key}`).toContain(key);
+    }
+    expect(payloadBlock).not.toMatch(/est(Low|High|Median|Range|Ymm|Location)/);
+  });
+
+  it('reports the accepted valuation conversion with the same send_to id', () => {
+    expect(html).toContain("gtag('event', 'conversion', {send_to:'AW-18507545875/g7QOCIjdrZ4dEJP6ivlE'});");
+    expect(html).toContain('function reportAcceptedValuation()');
   });
 });
 
