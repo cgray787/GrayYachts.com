@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { VALUATION_LIMIT } from "@/lib/rate-limit";
 import { fakeLimiterNamespace } from "@/test/limiter-namespace";
 import { storageConfigured, insertLead, attachPhotos } from "@/lib/valuation-store";
+import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
+import { FAQ_CONSENT_VERSION } from "@/lib/lead-consent";
 import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
@@ -13,6 +15,7 @@ vi.mock("@/lib/valuation-store", () => ({
   uploadPhoto: vi.fn(),
   attachPhotos: vi.fn(),
 }));
+vi.mock("@/lib/website-questions-store", () => ({ insertWebsiteQuestion: vi.fn() }));
 vi.mock("@/lib/sell-engine-forward", () => ({ forwardToSellEngine: vi.fn() }));
 
 const url = "https://grayyachts.com/api/valuation";
@@ -31,6 +34,7 @@ beforeEach(() => {
   // without any email or storage side effect.
   vi.stubEnv("RESEND_API_KEY", "");
   vi.mocked(storageConfigured).mockReturnValue(false);
+  vi.mocked(insertWebsiteQuestion).mockResolvedValue(true);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
@@ -136,4 +140,88 @@ it("accepts up to 10 photos and ignores the 11th", async () => {
   const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
   const sentBody = JSON.parse(init.body as string);
   expect(sentBody.attachments).toHaveLength(10);
+});
+
+it("saves a typed question with faq_consent=false when the box is left unticked, and still emails", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-200");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post({ ...lead, faq_question: "How long does it usually take to sell?" }, { "cf-connecting-ip": "203.0.113.60" });
+
+  expect(res.status).toBe(200);
+  expect(insertWebsiteQuestion).toHaveBeenCalledTimes(1);
+  const call = vi.mocked(insertWebsiteQuestion).mock.calls[0][0];
+  expect(call.question).toBe("How long does it usually take to sell?");
+  expect(call.consent.faq_consent).toBe(false);
+  expect(call.source).toBe("sell_quiz");
+  expect(call.valuationLeadId).toBe("lead-200");
+  expect(fetchSpy).toHaveBeenCalledTimes(1); // email still sent
+
+  const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+  const sentBody = JSON.parse(init.body as string);
+  expect(sentBody.html).toContain("How long does it usually take to sell?");
+});
+
+it("saves a typed question with faq_consent=true when ticked with the current version", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-201");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(
+    { ...lead, faq_question: "Do you handle paperwork?", faq_consent: true, faq_consent_version: FAQ_CONSENT_VERSION },
+    { "cf-connecting-ip": "203.0.113.61" },
+  );
+
+  expect(res.status).toBe(200);
+  const call = vi.mocked(insertWebsiteQuestion).mock.calls[0][0];
+  expect(call.consent.faq_consent).toBe(true);
+});
+
+it("does not insert a website question when no question was typed", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-202");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.62" });
+
+  expect(res.status).toBe(200);
+  expect(insertWebsiteQuestion).not.toHaveBeenCalled();
+});
+
+it("still returns success and still emails when the question store fails", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-203");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.mocked(insertWebsiteQuestion).mockRejectedValue(new Error("boom"));
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post({ ...lead, faq_question: "Still works?" }, { "cf-connecting-ip": "203.0.113.63" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, lead_id: "lead-203" });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+
+it("never includes name/email/phone in the website-question insert, and never adds faq_* to the lead insert", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-204");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  await post({ ...lead, faq_question: "Any discounts?" }, { "cf-connecting-ip": "203.0.113.64" });
+
+  const questionCall = vi.mocked(insertWebsiteQuestion).mock.calls[0][0];
+  for (const pii of ["name", "email", "phone"]) expect(Object.keys(questionCall)).not.toContain(pii);
+
+  const leadInsertArg = vi.mocked(insertLead).mock.calls[0][0] as { attribution: Record<string, unknown> };
+  expect(Object.keys(leadInsertArg.attribution).some((k) => k.startsWith("faq_"))).toBe(false);
 });

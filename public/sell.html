@@ -333,6 +333,15 @@
   .err{display:none;color:var(--err);font-size:13px;margin-top:6px}
   .err.on{display:block}
   .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
+  textarea{width:100%;background:var(--card);border:1px solid rgba(255,255,255,.11);border-radius:11px;
+    padding:15px 16px;color:var(--text);font:inherit;font-size:16px;height:104px;resize:none;transition:border-color .18s}
+  textarea:focus{outline:none;border-color:var(--gold)}
+  textarea::placeholder{color:#5d6d84}
+  .count{font-size:12px;color:var(--muted);text-align:right;margin-top:5px}
+  .consent{display:flex;gap:11px;align-items:flex-start;margin:16px 0;padding:13px 14px;border-radius:12px;
+    background:rgba(201,169,110,.07);border:1px solid rgba(201,169,110,.45);font-size:13.5px;color:var(--text)}
+  .consent input{width:20px;height:20px;flex:none;margin-top:1px}
+  .consent small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
 
   /* ---------- PHOTO UPLOAD ---------- */
   .drop{background:var(--card);border:1px dashed rgba(201,169,110,.38);border-radius:12px;
@@ -407,6 +416,8 @@
     #form>#f-location{order:7;margin-top:22px}
     #form>#f-listing{order:8}
     #form>#f-photos{order:9}
+    #form>#f-faq-question{order:10}
+    #form>#f-faq-consent{order:11}
   }
 
   /* ---------- HOW TO USE / instant range + bottom photo upload ---------- */
@@ -736,6 +747,16 @@ source: Client
         <label class="trust" id="f-sms" style="display:flex;gap:10px;align-items:flex-start;text-align:left;margin:16px 0">
           <input id="sms-opt-in" type="checkbox" style="width:18px;height:18px;flex:none;margin-top:3px">
           <span>Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.</span>
+        </label>
+        <div class="field" id="f-faq-question">
+          <label for="faq_question">Anything you&#8217;d like to ask us? <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+          <textarea id="faq_question" maxlength="1000" placeholder="Ask away"></textarea>
+          <div class="count" id="faqCount">0 / 1,000</div>
+        </div>
+        <label class="consent" id="f-faq-consent" for="faq-consent">
+          <input id="faq-consent" type="checkbox">
+          <span>Yes, you may use my question to help future clients.
+          <small>Optional. Your name and details are never shown.</small></span>
         </label>
         <input class="hp" id="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
         <button class="btn" id="submit" type="submit">Send My Valuation <span aria-hidden="true">→</span></button>
@@ -1459,6 +1480,9 @@ function syncEstimateFromAnswers(){
   scheduleEstimate();
 }
 
+$('faq_question').addEventListener('input', () => {
+  $('faqCount').textContent = `${$('faq_question').value.length} / 1,000`;
+});
 $('estYmm').addEventListener('input', scheduleEstimate);
 $('estYmm').addEventListener('change', scheduleEstimate);
 $('estYmm').addEventListener('blur', scheduleEstimate);
@@ -1520,6 +1544,9 @@ $('form').addEventListener('submit', async e=>{
   answers.location=locationVal; answers.existing_listing_url=listingVal;
   if($('hp').value) return;
 
+  const faqQuestion = $('faq_question').value.trim().slice(0,1000);
+  const faqConsent = Boolean($('faq-consent').checked && faqQuestion);
+
   const btn=$('submit'); btn.disabled=true;
   btn.textContent = shots.length ? 'Uploading photos…' : 'Sending…';
   $('e-form').classList.remove('on');
@@ -1527,6 +1554,7 @@ $('form').addEventListener('submit', async e=>{
     _subject:`New Gray Yachts valuation lead — ${name} (${answers.year_make_model||answers.brand||'vessel'})`,
     name, email, phone, ...answers, ...attribution, submitted_at:new Date().toISOString(),
     sms_opt_in:$('sms-opt-in').checked, sms_consent_version:'valuation-inquiry-sms-2026-10-18',
+    faq_question: faqQuestion, faq_consent: faqConsent, faq_consent_version:'faq-question-2026-12-09',
     photos: shots.map(sh => ({ filename: sh.filename, content: sh.b64 }))
   };
   try{
