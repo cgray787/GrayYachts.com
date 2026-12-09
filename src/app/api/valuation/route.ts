@@ -1,5 +1,5 @@
 import {listingUrl} from "@/lib/valuation-details";
-import {contactConsent} from "@/lib/lead-consent";
+import {contactConsent, faqConsent} from "@/lib/lead-consent";
 import { NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, VALUATION_LIMIT } from "@/lib/rate-limit";
 import {
@@ -9,6 +9,7 @@ import {
   uploadPhoto,
   type StoredPhoto,
 } from "@/lib/valuation-store";
+import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 
 export const dynamic = "force-dynamic";
@@ -107,6 +108,8 @@ export async function POST(req: Request) {
 
   try { body.existing_listing_url=listingUrl(body.existing_listing_url)??''; } catch { return NextResponse.json({ok:false,error:'invalid_listing_url'},{status:400}); }
   body.location=String(body.location??'').trim().slice(0,200);
+  const faqQuestion = String(body.faq_question ?? "").trim().slice(0, 1000);
+  body.faq_question = faqQuestion;
 
   // Every accepted lead is a Supabase insert, up to three photo uploads and an
   // email: per-IP limit after the honeypot and validation (so a bot cannot
@@ -188,6 +191,18 @@ export async function POST(req: Request) {
         void Promise.resolve(forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel })).catch((err) => {
           console.error("[valuation] sell-engine forward failed unexpectedly", err);
         });
+        if (faqQuestion) {
+          try {
+            await insertWebsiteQuestion({
+              source: "sell_quiz",
+              valuationLeadId: leadId,
+              question: faqQuestion,
+              consent: faqConsent(body, "sell_quiz"),
+            });
+          } catch (err) {
+            console.error("[valuation] website question insert failed unexpectedly", err);
+          }
+        }
       }
     } catch (err) {
       console.error("[valuation] storage failed (email still goes out)", err);
@@ -225,6 +240,12 @@ export async function POST(req: Request) {
              <strong>${attachments.length} photo${attachments.length === 1 ? "" : "s"} attached</strong>
              &mdash; they asked for a full market comp.
            </p>`
+        : ""
+    }
+
+    ${
+      faqQuestion
+        ? `<p style="margin:0 0 18px;font-size:14px;color:#0f172a"><strong>Question:</strong> ${esc(faqQuestion)}</p>`
         : ""
     }
 

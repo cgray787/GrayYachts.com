@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Send, Check, AlertCircle } from "lucide-react";
+import { FAQ_CONSENT_VERSION } from "@/lib/lead-consent";
 
 type State = "idle" | "sending" | "sent" | "error";
 
@@ -35,6 +36,8 @@ export function InquiryForm({ vessel }: { vessel?: string }) {
           message: data.get("message"),
           company: data.get("company"), // honeypot
           vessel: vessel ?? "",
+          faq_consent: data.get("faq_consent") === "true",
+          faq_consent_version: FAQ_CONSENT_VERSION,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -140,6 +143,26 @@ export function InquiryForm({ vessel }: { vessel?: string }) {
           className={field + " resize-y"}
         />
       </div>
+
+      <label
+        htmlFor="iq-faq-consent"
+        className="flex items-start gap-2.5 rounded-lg border border-gold/40 bg-gold/5 p-3 text-xs text-text-secondary"
+      >
+        <input
+          id="iq-faq-consent"
+          name="faq_consent"
+          type="checkbox"
+          value="true"
+          disabled={state === "sending"}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-gold outline-none focus-visible:ring-2 focus-visible:ring-gold"
+        />
+        <span>
+          Yes, you may use my question to help future clients.
+          <small className="mt-1 block text-text-secondary">
+            Optional. Your name and details are never shown.
+          </small>
+        </span>
+      </label>
 
       <button
         type="submit"

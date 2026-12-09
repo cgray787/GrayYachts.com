@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { clientIp, rateLimited, INQUIRY_LIMIT } from "@/lib/rate-limit";
+import { faqConsent } from "@/lib/lead-consent";
+import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +18,8 @@ type Body = {
   vessel?: string;
   /** Honeypot — real users never fill this; bots do. */
   company?: string;
+  faq_consent?: boolean;
+  faq_consent_version?: string;
 };
 
 function esc(s: string) {
@@ -67,6 +71,21 @@ export async function POST(req: Request) {
       { ok: false, error: "Too many messages — please try again shortly.", fallbackEmail: PUBLIC_CONTACT },
       { status: 429 },
     );
+  }
+
+  // Durable copy for the Stage 7 FAQ agent — never blocks or alters the
+  // email/response below, win or lose.
+  if (message) {
+    try {
+      await insertWebsiteQuestion({
+        source: "contact_form",
+        valuationLeadId: null,
+        question: message,
+        consent: faqConsent(body as Record<string, unknown>, "contact_form"),
+      });
+    } catch (err) {
+      console.error("[inquiry] website question insert failed unexpectedly", err);
+    }
   }
 
   const key = process.env.RESEND_API_KEY;

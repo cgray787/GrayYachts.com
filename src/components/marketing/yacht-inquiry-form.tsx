@@ -2,6 +2,7 @@
 
 import {useId, useState} from "react";
 import {ArrowRight, Check} from "lucide-react";
+import {FAQ_CONSENT_VERSION} from "@/lib/lead-consent";
 
 export default function YachtInquiryForm({yacht}:{yacht:string}) {
  const id=useId();
@@ -14,7 +15,7 @@ export default function YachtInquiryForm({yacht}:{yacht:string}) {
   const data=new FormData(form);
   setStatus("sending");setError("");
   try{
-   const response=await fetch("/api/inquiry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:data.get("name"),email:data.get("email"),phone:data.get("phone"),message:data.get("message"),company:data.get("company"),vessel:yacht})});
+   const response=await fetch("/api/inquiry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:data.get("name"),email:data.get("email"),phone:data.get("phone"),message:data.get("message"),company:data.get("company"),vessel:yacht,faq_consent:data.get("faq_consent")==="true",faq_consent_version:FAQ_CONSENT_VERSION})});
    const result=await response.json();
    if(!response.ok || !result.ok) throw new Error(response.status===429?"Please wait a moment before trying again.":"Your inquiry couldn’t be sent. Please try again or contact Connor directly below.");
    setStatus("sent");form.reset();
@@ -33,6 +34,10 @@ export default function YachtInquiryForm({yacht}:{yacht:string}) {
    </div>
    <div><label htmlFor={`${id}-phone`} className={label}>Phone (optional)</label><input id={`${id}-phone`} name="phone" type="tel" autoComplete="tel" maxLength={60} className={field} placeholder="Your phone number"/></div>
    <div><label htmlFor={`${id}-message`} className={label}>What would you like to know? (optional)</label><textarea id={`${id}-message`} name="message" maxLength={5000} rows={3} className={field+" resize-y"} placeholder="Pricing, a viewing, or a good time for a call…"/></div>
+   <label htmlFor={`${id}-faq-consent`} className="flex items-start gap-2.5 border border-gold/40 bg-gold/5 p-3 text-xs text-text-secondary">
+    <input id={`${id}-faq-consent`} name="faq_consent" type="checkbox" value="true" className="mt-0.5 h-4 w-4 shrink-0 accent-gold outline-none focus-visible:ring-2 focus-visible:ring-gold"/>
+    <span>Yes, you may use my question to help future clients.<small className="mt-1 block text-text-secondary">Optional. Your name and details are never shown.</small></span>
+   </label>
    <button type="submit" className="flex min-h-12 w-full items-center justify-center gap-3 bg-gold px-6 py-4 text-xs font-semibold uppercase tracking-[0.16em] text-bg-primary transition-colors hover:bg-gold-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold">{status==="sending"?"Sending…":"Send inquiry"}<ArrowRight size={16}/></button>
   </fieldset>
   {status==="error" && <p role="alert" className="text-sm leading-6 text-text-primary">{error} <a href="mailto:connor@grayyachts.com" className="text-gold underline">Email Connor</a> or <a href="tel:+14256718474" className="text-gold underline">call 425-671-8474</a>.</p>}
