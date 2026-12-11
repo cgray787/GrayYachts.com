@@ -68,10 +68,10 @@ describe('buildPriceGoal', () => {
     expect(badDate?.price_goal.asked_at).not.toBe('not-a-date');
   });
 
-  it('slices an oversized answer to 200 characters before storing it', () => {
-    const long = 'x'.repeat(500);
+  it('stores the server-formatted answer for a typed amount, never the client free text', () => {
+    const long = '<b>x</b>'.repeat(100);
     const result = buildPriceGoal({ price_goal: long, price_goal_kind: 'typed', price_goal_amount: 285000 });
-    expect(result?.price_goal.answer).toHaveLength(200);
+    expect(result?.price_goal.answer).toBe('$285,000');
     expect(result?.price_goal.kind).toBe('typed');
   });
 

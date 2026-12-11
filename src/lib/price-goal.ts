@@ -23,7 +23,7 @@ const BANDS: readonly string[] = [
 ];
 
 export function buildPriceGoal(body: Record<string, unknown>): PriceGoalParsed {
-  const answer = String(body.price_goal ?? "").slice(0, 200).trim();
+  let answer = String(body.price_goal ?? "").slice(0, 200).trim();
   if (!answer) return null;
 
   const typedAmount = Number(body.price_goal_amount);
@@ -41,6 +41,8 @@ export function buildPriceGoal(body: Record<string, unknown>): PriceGoalParsed {
   } else if (validTyped) {
     kind = "typed";
     amount = typedAmount;
+    // Store the server's own formatting, never the client's free text.
+    answer = "$" + typedAmount.toLocaleString("en-US");
   } else if (BANDS.includes(answer)) {
     kind = "band";
   }
