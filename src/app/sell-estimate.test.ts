@@ -61,7 +61,7 @@ describe('#how-to-use bottom section', () => {
     const htu = section('how-to-use');
     const steps = [...htu.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]);
     expect(steps).toHaveLength(3);
-    expect(steps[0]).toBe('Answer the <a href="#quizWrap">6 quick questions</a> above &#8212; about 60 seconds.');
+    expect(steps[0]).toBe('Answer the <a href="#quizWrap">7 quick questions</a> above &#8212; about 60 seconds.');
     expect(steps[1]).toBe(
       'On the last step, add your contact details so I know where to send your valuation. You can add photos of your yacht there too (optional).',
     );

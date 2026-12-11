@@ -37,15 +37,31 @@ const ORDER: readonly [string, string][] = vm.runInNewContext(
   `(${extractArrayLiteral(routeSrc, 'const ORDER = [')})`,
 );
 
-describe('/sell quiz is really 6 steps', () => {
-  it('QUESTIONS has exactly 6 entries', () => {
-    expect(QUESTIONS.length).toBe(6);
+describe('/sell quiz is really 7 steps', () => {
+  it('QUESTIONS has exactly 7 entries', () => {
+    expect(QUESTIONS.length).toBe(7);
   });
 
   it('every "N quick questions" claim in the page matches QUESTIONS.length', () => {
     const matches = [...html.matchAll(/(\d+)\s+quick questions/gi)].map((m) => Number(m[1]));
     expect(matches.length).toBeGreaterThanOrEqual(3);
     for (const n of matches) expect(n).toBe(QUESTIONS.length);
+  });
+
+  it('the last step is the price-goal question, with its exact 7 options', () => {
+    const last = QUESTIONS[QUESTIONS.length - 1] as SimpleQuestion & { priceGoal?: true };
+    expect(last.key).toBe('price_goal');
+    expect(last.q).toBe('What price are you hoping to get?');
+    expect(last.priceGoal).toBe(true);
+    expect(last.opts).toEqual([
+      'Under $100,000',
+      '$100,000 – $250,000',
+      '$250,000 – $500,000',
+      '$500,000 – $1 million',
+      '$1 million – $2.5 million',
+      '$2.5 million and up',
+      'Not sure yet',
+    ]);
   });
 
   it('collects every /api/valuation payload field, expanding the combined step', () => {

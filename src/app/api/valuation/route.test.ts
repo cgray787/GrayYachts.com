@@ -225,3 +225,93 @@ it("never includes name/email/phone in the website-question insert, and never ad
   const leadInsertArg = vi.mocked(insertLead).mock.calls[0][0] as { attribution: Record<string, unknown> };
   expect(Object.keys(leadInsertArg.attribution).some((k) => k.startsWith("faq_"))).toBe(false);
 });
+
+it("includes Price goal in ORDER so it is length-clamped and reaches the notification email", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post({ ...lead, price_goal: "$250,000 – $500,000" }, { "cf-connecting-ip": "203.0.113.70" });
+
+  expect(res.status).toBe(200);
+  const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+  const sentBody = JSON.parse(init.body as string);
+  expect(sentBody.html).toContain("Price goal");
+  expect(sentBody.html).toContain("$250,000 – $500,000");
+});
+
+it("builds parsed.price_goal for a band answer and passes it to insertLead", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-300");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  await post(
+    { ...lead, price_goal: "$250,000 – $500,000", price_goal_kind: "band", submitted_at: "2026-12-01T00:00:00.000Z" },
+    { "cf-connecting-ip": "203.0.113.71" },
+  );
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { parsed: unknown };
+  expect(arg.parsed).toEqual({
+    price_goal: { answer: "$250,000 – $500,000", kind: "band", amount: null, asked_at: "2026-12-01T00:00:00.000Z" },
+  });
+});
+
+it("builds parsed.price_goal for a typed amount and passes it to insertLead", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-301");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  await post(
+    { ...lead, price_goal: "$285,000", price_goal_kind: "typed", price_goal_amount: 285000 },
+    { "cf-connecting-ip": "203.0.113.72" },
+  );
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as unknown as { parsed: { price_goal: { kind: string; amount: number | null } } };
+  expect(arg.parsed.price_goal.kind).toBe("typed");
+  expect(arg.parsed.price_goal.amount).toBe(285000);
+});
+
+it("builds parsed.price_goal with kind not_sure for \"Not sure yet\"", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-302");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  await post({ ...lead, price_goal: "Not sure yet" }, { "cf-connecting-ip": "203.0.113.73" });
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as unknown as { parsed: { price_goal: { kind: string; amount: number | null } } };
+  expect(arg.parsed.price_goal).toMatchObject({ kind: "not_sure", amount: null });
+});
+
+it("drops the price goal (parsed: null) when price_goal_kind is typed but the amount is garbage and the answer matches no band", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-303");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  await post(
+    { ...lead, price_goal: "$285,000", price_goal_kind: "typed", price_goal_amount: "not-a-number" },
+    { "cf-connecting-ip": "203.0.113.74" },
+  );
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { parsed: unknown };
+  expect(arg.parsed).toBeNull();
+});
+
+it("passes parsed: null when no price_goal answer was submitted at all", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-key");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-304");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  await post(lead, { "cf-connecting-ip": "203.0.113.75" });
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { parsed: unknown };
+  expect(arg.parsed).toBeNull();
+});
