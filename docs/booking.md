@@ -98,9 +98,6 @@ the source of truth — but the insert fails and is logged.
   check and the `PUT`. Two people confirming the same slot within the same
   second can both succeed. At this volume the window is tiny and the cost is a
   double-booked half hour, so it is accepted rather than solved with a lock.
-- **All-day events are ignored.** An all-day "Out of office" does not block
-  slots; it would otherwise wipe whole days that Connor may still take calls on.
-  Block time with a timed event to make it count as busy.
 - **Cancelled and transparent events are ignored**, matching how calendars
   treat them: `STATUS:CANCELLED` and `TRANSP:TRANSPARENT` do not hold time.
 
@@ -119,6 +116,16 @@ the source of truth — but the insert fails and is logged.
 - An **unknown or malformed `TZID`** also falls back to Pacific. That keeps the
   block roughly where the event really is; dropping it would open a slot that is
   genuinely busy.
+- `DTSTART;VALUE=DATE:20261026` — an **all-day** event (a bare 8-digit date
+  counts too). It is busy for the whole Pacific day, from that day's Pacific
+  midnight to `DTEND`'s Pacific midnight. `DTEND` is exclusive (RFC 5545
+  3.6.1), so `DTSTART 20261026` / `DTEND 20261027` is the 26th only; with no
+  `DTEND` and no `DURATION` the event is one day. Midnight-to-midnight is 23 or
+  25 hours on a DST-change day, and the bounds are computed that way rather
+  than by adding 24 hours. So an all-day "Out of office" or a boat-show entry
+  closes those days to bookings — the same reading `gy-sell-engine` uses, so
+  the two systems agree on which days are busy. To mark a day without closing
+  it, make the all-day event `TRANSP:TRANSPARENT`.
 - **CalDAV behaviour is unverified against live iCloud.** Everything here is
   tested against a mocked server; no iCloud credentials existed when it was
   written. The discovery shape (principal → calendar-home-set → calendars, with

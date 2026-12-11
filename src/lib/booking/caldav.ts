@@ -11,7 +11,13 @@
  * value — only into the Authorization header.
  */
 
-import { SLOT_MINUTES, TZ as PACIFIC_TZ, type BusyInterval } from "./slots";
+import {
+  SLOT_MINUTES,
+  TZ as PACIFIC_TZ,
+  addDays,
+  pacificWallClockToUtc,
+  type BusyInterval,
+} from "./slots";
 
 export class CalDavConfigError extends Error {
   constructor(message: string) {
@@ -64,6 +70,7 @@ export type BookingEventInput = {
 const ROOT = "https://caldav.icloud.com/";
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
 const MS_PER_MINUTE = 60_000;
+const MS_PER_DAY = 86_400_000;
 
 /** Just the variables this module reads, so tests can pass a bare object. */
 export type CalDavEnv = Record<string, string | undefined>;
@@ -370,10 +377,54 @@ function splitLine(line: string): { name: string; params: Record<string, string>
   return { name, params, value };
 }
 
+/** The "YYYY-MM-DD" a DATE value encodes (parseIcsDate stores it at UTC midnight). */
+function dateStringOf(ms: number): string {
+  const d = new Date(ms);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
 /**
- * Busy intervals from an iCalendar document. Ignores all-day events (they are
- * markers like "Out of office", not calls), cancelled events and anything
- * marked TRANSP:TRANSPARENT, which by definition does not block time.
+ * The instant interval an all-day event covers.
+ *
+ * An all-day event is a run of calendar days, so it holds Pacific midnight to
+ * Pacific midnight — 23 or 25 hours on a DST-change day, which is why the
+ * bounds go through `pacificWallClockToUtc` rather than adding 86,400,000 ms.
+ * DTEND is exclusive (RFC 5545 3.6.1): DTSTART 20261026 / DTEND 20261027 is the
+ * 26th only. With no DTEND and no DURATION the event is one day.
+ */
+function allDayInterval(
+  startMs: number,
+  end: { ms: number; allDay: boolean } | null,
+  duration: number | null,
+): { start: number; end: number } {
+  const startDate = dateStringOf(startMs);
+  const startInstant = pacificWallClockToUtc(startDate, 0).getTime();
+
+  // A DATE-TIME DTEND on an all-day DTSTART is malformed but unambiguous.
+  if (end && !end.allDay) return { start: startInstant, end: end.ms };
+
+  let endDate: string;
+  if (end) endDate = dateStringOf(end.ms);
+  else if (duration !== null) endDate = addDays(startDate, Math.max(1, Math.round(duration / MS_PER_DAY)));
+  else endDate = addDays(startDate, 1);
+
+  const endInstant = pacificWallClockToUtc(endDate, 0).getTime();
+  // A DTEND at or before DTSTART still covers the start day.
+  if (endInstant <= startInstant) return { start: startInstant, end: pacificWallClockToUtc(addDays(startDate, 1), 0).getTime() };
+  return { start: startInstant, end: endInstant };
+}
+
+/**
+ * Busy intervals from an iCalendar document.
+ *
+ * All-day events (`VALUE=DATE`, or a bare 8-digit date) are busy for the whole
+ * Pacific day or days they cover — a day Connor blocks out with an all-day
+ * "Out of office" or a boat-show entry is not bookable. This matches
+ * gy-sell-engine's reader, so both systems see the same busy days.
+ *
+ * Cancelled events and anything marked `TRANSP:TRANSPARENT` are skipped,
+ * all-day or not: by definition they do not hold time.
  */
 export function parseBusyFromIcs(ics: string): BusyInterval[] {
   const out: BusyInterval[] = [];
@@ -393,10 +444,15 @@ export function parseBusyFromIcs(ics: string): BusyInterval[] {
       continue;
     }
     if (/^END:VEVENT$/i.test(trimmed)) {
-      if (inEvent && !skip && start && !start.allDay) {
-        const endMs = end && !end.allDay ? end.ms : duration !== null ? start.ms + duration : null;
-        if (endMs !== null && endMs > start.ms) {
-          out.push({ start: new Date(start.ms).toISOString(), end: new Date(endMs).toISOString() });
+      if (inEvent && !skip && start) {
+        const span = start.allDay
+          ? allDayInterval(start.ms, end, duration)
+          : {
+              start: start.ms,
+              end: end && !end.allDay ? end.ms : duration !== null ? start.ms + duration : NaN,
+            };
+        if (Number.isFinite(span.end) && span.end > span.start) {
+          out.push({ start: new Date(span.start).toISOString(), end: new Date(span.end).toISOString() });
         }
       }
       inEvent = false;

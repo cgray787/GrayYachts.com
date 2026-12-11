@@ -18,6 +18,7 @@ import {
   unfoldIcs,
   type FetchLike,
 } from "./caldav";
+import { generateOpenSlots, isSlotBookable } from "./slots";
 
 const creds = { username: "broker@example.com", password: "app-specific", bookingCalendar: "Bookings" };
 
@@ -262,13 +263,89 @@ describe("ICS parsing", () => {
     expect(parseIcsDuration("nonsense")).toBeNull();
   });
 
-  it("ignores all-day events", () => {
+  it("treats a one day all-day event as busy for that whole Pacific day", () => {
+    // 2026-10-26 is PDT (UTC-7): Pacific midnight is 07:00Z, and DTEND is
+    // exclusive, so the block ends at the 27th's Pacific midnight.
+    const expected = [{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-27T07:00:00.000Z" }];
     expect(
       parseBusyFromIcs(
         ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261027", "END:VEVENT"].join("\r\n"),
       ),
+    ).toEqual(expected);
+    // A bare 8-digit date is a DATE value even without VALUE=DATE.
+    expect(
+      parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026", "DTEND:20261027", "END:VEVENT"].join("\r\n")),
+    ).toEqual(expected);
+  });
+
+  it("treats an all-day event with no DTEND as one day", () => {
+    expect(
+      parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "END:VEVENT"].join("\r\n")),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-27T07:00:00.000Z" }]);
+    // P1D says the same thing the other way round.
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DURATION:P1D", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-27T07:00:00.000Z" }]);
+  });
+
+  it("covers every day of a multi-day all-day event, DTEND exclusive", () => {
+    // A three day block: the 26th, 27th and 28th. DTEND 20261029 is not busy.
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261029", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-29T07:00:00.000Z" }]);
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DURATION:P3D", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-29T07:00:00.000Z" }]);
+  });
+
+  it("spans the real 23 or 25 hours across a DST change", () => {
+    // 2026-11-01 is the PDT -> PST change. Pacific midnight on the 1st is
+    // 07:00Z (PDT) and on the 2nd is 08:00Z (PST): 25 hours, not 24.
+    const fallBack = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261101", "DTEND;VALUE=DATE:20261102", "END:VEVENT"].join("\r\n"),
+    );
+    expect(fallBack).toEqual([{ start: "2026-11-01T07:00:00.000Z", end: "2026-11-02T08:00:00.000Z" }]);
+    expect(Date.parse(fallBack[0].end) - Date.parse(fallBack[0].start)).toBe(25 * 3_600_000);
+
+    // 2027-03-14 is the PST -> PDT change: midnight to midnight is 23 hours.
+    const springForward = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20270314", "DTEND;VALUE=DATE:20270315", "END:VEVENT"].join("\r\n"),
+    );
+    expect(springForward).toEqual([{ start: "2027-03-14T08:00:00.000Z", end: "2027-03-15T07:00:00.000Z" }]);
+    expect(Date.parse(springForward[0].end) - Date.parse(springForward[0].start)).toBe(23 * 3_600_000);
+  });
+
+  it("skips a transparent or cancelled all-day event", () => {
+    // An all-day event that does not hold time stays ignored, so Connor can
+    // still mark a day without closing it.
+    expect(
+      parseBusyFromIcs(
+        [
+          "BEGIN:VEVENT",
+          "DTSTART;VALUE=DATE:20261026",
+          "DTEND;VALUE=DATE:20261027",
+          "TRANSP:TRANSPARENT",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
     ).toEqual([]);
-    expect(parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026", "DTEND:20261027", "END:VEVENT"].join("\r\n"))).toEqual([]);
+    expect(
+      parseBusyFromIcs(
+        [
+          "BEGIN:VEVENT",
+          "DTSTART;VALUE=DATE:20261026",
+          "DTEND;VALUE=DATE:20261027",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+    ).toEqual([]);
   });
 
   it("ignores cancelled and transparent events", () => {
@@ -324,6 +401,33 @@ describe("ICS parsing", () => {
       { start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:30:00.000Z" },
       { start: "2026-10-26T20:00:00.000Z", end: "2026-10-26T21:00:00.000Z" },
     ]);
+  });
+});
+
+describe("all-day events against the slot rules", () => {
+  it("offers no slot on a day covered by an all-day event", () => {
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261027", "END:VEVENT"].join("\r\n"),
+    );
+    const now = new Date("2026-10-20T12:00:00Z");
+
+    const slots = generateOpenSlots({ fromDate: "2026-10-26", toDate: "2026-10-26", now, busy });
+    expect(slots).toEqual([]);
+    // And the exact instant cannot be booked either: 16:00Z is 9 AM PDT.
+    expect(isSlotBookable("2026-10-26T16:00:00.000Z", now, busy)).toBe(false);
+  });
+
+  it("leaves the neighbouring days open", () => {
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261027", "DTEND;VALUE=DATE:20261028", "END:VEVENT"].join("\r\n"),
+    );
+    const now = new Date("2026-10-20T12:00:00Z");
+    const dates = new Set(
+      generateOpenSlots({ fromDate: "2026-10-26", toDate: "2026-10-28", now, busy }).map(s => s.date),
+    );
+    expect(dates.has("2026-10-27")).toBe(false);
+    expect(dates.has("2026-10-26")).toBe(true);
+    expect(dates.has("2026-10-28")).toBe(true);
   });
 });
 
