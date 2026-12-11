@@ -507,6 +507,8 @@ export const vessels: Vessel[] = [
     // 10364502. The listing agreement figure is unchanged at $299,999 —
     // 2026-11-12: Connor approved lowering only the public advertised price
     // to match the live YachtWorld ask, $275,000.
+    // 2026-12-11: Connor approved lowering the public advertised price
+    // further to $200,000. Listing agreement figure remains $299,999.
     // Engines are the 2023 Volvo Penta D4-300 repower, 300hp each, on Volvo
     // duoprop outdrives, 853 hours each. The 2016 Marine Consultants survey
     // (P301216H) predates the repower; its D4-260 reading and hours are not used.
@@ -516,7 +518,7 @@ export const vessels: Vessel[] = [
     make: "SeaSport Voyager 3000",
     length: "31'",
     location: "Anacortes, WA",
-    price: "$275,000",
+    price: "$200,000",
     image: "/listings/journey/hero.jpg",
     href: "/listings/journey.pdf",
     gallery: [
