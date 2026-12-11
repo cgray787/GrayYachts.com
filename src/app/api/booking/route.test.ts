@@ -1,6 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeLimiterNamespace } from "@/test/limiter-namespace";
+import { claimOnlyBrokenNamespace, fakeLimiterNamespace } from "@/test/limiter-namespace";
 import { clearDiscoveryCache } from "@/lib/booking/caldav";
 import { insertBookedCall } from "@/lib/booking/store";
 import { sendOwnerAlert } from "@/lib/booking/notify";
@@ -80,10 +80,20 @@ function post(body: unknown, headers: Record<string, string> = {}) {
   return POST(
     new Request("https://grayyachts.com/api/booking", {
       method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.20", ...headers },
+      headers: {
+        "content-type": "application/json",
+        origin: "https://grayyachts.com",
+        "cf-connecting-ip": "203.0.113.20",
+        ...headers,
+      },
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
+}
+
+/** A POST with full control of the headers, for the 415/403 gates. */
+function rawPost(headers: Record<string, string>, body = JSON.stringify(valid)) {
+  return POST(new Request("https://grayyachts.com/api/booking", { method: "POST", headers, body }));
 }
 
 let ns: ReturnType<typeof fakeLimiterNamespace>;
@@ -95,9 +105,9 @@ beforeEach(() => {
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
   vi.mocked(insertBookedCall).mockResolvedValue("row-1");
   vi.mocked(sendOwnerAlert).mockResolvedValue(true);
-  vi.stubEnv("ICLOUD_USERNAME", "broker@example.com");
-  vi.stubEnv("ICLOUD_APP_PASSWORD", "app-specific");
-  vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+  vi.stubEnv("ICLOUD_CALDAV_USER", "broker@example.com");
+  vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "app-specific");
+  vi.stubEnv("ICLOUD_CALENDAR_NAME", "Bookings");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -105,6 +115,185 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   clearDiscoveryCache();
+});
+
+describe("content type gate", () => {
+  const ip = { "cf-connecting-ip": "203.0.113.30" };
+  const origin = { origin: "https://grayyachts.com" };
+
+  it.each([
+    ["text/plain", "text/plain"],
+    ["text/plain with charset", "text/plain;charset=UTF-8"],
+    ["form-encoded", "application/x-www-form-urlencoded"],
+    ["multipart", "multipart/form-data; boundary=x"],
+    ["a JSON-ish type that is not JSON", "application/jsonx"],
+  ])("returns 415 for %s", async (_label, contentType) => {
+    const { spy } = stubServer();
+
+    const res = await rawPost({ "content-type": contentType, ...origin, ...ip });
+
+    expect(res.status).toBe(415);
+    expect(await res.json()).toMatchObject({ ok: false, code: "unsupported_media_type" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(insertBookedCall).not.toHaveBeenCalled();
+  });
+
+  it("returns 415 when Content-Type is missing", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({ ...origin, ...ip });
+    expect(res.status).toBe(415);
+    expect((await res.json()).code).toBe("unsupported_media_type");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["application/json", "application/json"],
+    ["with a charset parameter", "application/json; charset=utf-8"],
+    ["in mixed case", "Application/JSON"],
+    ["with stray whitespace", "  application/json  "],
+  ])("accepts %s", async (_label, contentType) => {
+    stubServer();
+    const res = await rawPost({ "content-type": contentType, ...origin, ...ip });
+    expect(res.status).toBe(200);
+  });
+
+  it("checks the type before spending rate-limit quota", async () => {
+    stubServer();
+    const before = ns.fetches;
+    await rawPost({ "content-type": "text/plain", ...origin, ...ip });
+    // A cross-site probe must not use up the real visitor's 5 per hour.
+    expect(ns.fetches).toBe(before);
+  });
+});
+
+describe("origin gate", () => {
+  const json = { "content-type": "application/json" };
+  const ip = { "cf-connecting-ip": "203.0.113.31" };
+
+  it.each([
+    ["grayyachts.com", "https://grayyachts.com"],
+    ["www.grayyachts.com", "https://www.grayyachts.com"],
+  ])("accepts %s", async (_label, origin) => {
+    stubServer();
+    expect((await rawPost({ ...json, origin, ...ip })).status).toBe(200);
+  });
+
+  it.each([
+    ["a foreign origin", "https://evil.example.com"],
+    ["a lookalike subdomain", "https://grayyachts.com.evil.example.com"],
+    ["a lookalike suffix", "https://notgrayyachts.com"],
+    ["http instead of https", "http://grayyachts.com"],
+    ["the literal null origin", "null"],
+  ])("returns 403 for %s", async (_label, origin) => {
+    const { spy } = stubServer();
+
+    const res = await rawPost({ ...json, origin, ...ip });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ ok: false, code: "forbidden_origin" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when both Origin and Referer are missing", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({ ...json, ...ip });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("forbidden_origin");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the Referer's origin when Origin is absent", async () => {
+    // Some privacy settings strip Origin from same-site POSTs.
+    stubServer();
+    const res = await rawPost({ ...json, referer: "https://grayyachts.com/book", ...ip });
+    expect(res.status).toBe(200);
+  });
+
+  it("returns 403 for a foreign Referer when Origin is absent", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({ ...json, referer: "https://evil.example.com/attack.html", ...ip });
+    expect(res.status).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("prefers Origin over Referer, so a good Referer cannot rescue a bad Origin", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({
+      ...json,
+      origin: "https://evil.example.com",
+      referer: "https://grayyachts.com/book",
+      ...ip,
+    });
+    expect(res.status).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for an unparseable Referer when Origin is absent", async () => {
+    const res = await rawPost({ ...json, referer: "not a url", ...ip });
+    expect(res.status).toBe(403);
+  });
+
+  it("accepts localhost outside production, and rejects it in production", async () => {
+    stubServer();
+    // Different slots, because a successful booking holds its slot's claim and
+    // the second request would otherwise be refused as a double booking.
+    const slotA = JSON.stringify({ ...valid, slot_start: "2026-10-26T16:00:00.000Z" }); // 9:00 PDT
+    const slotB = JSON.stringify({ ...valid, slot_start: "2026-10-26T18:00:00.000Z" }); // 11:00 PDT
+
+    vi.stubEnv("NODE_ENV", "development");
+    expect((await rawPost({ ...json, origin: "http://localhost:3000", ...ip }, slotA)).status).toBe(200);
+    expect((await rawPost({ ...json, origin: "http://127.0.0.1:8787", ...ip }, slotB)).status).toBe(200);
+
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await rawPost({ ...json, origin: "http://localhost:3000", ...ip })).status).toBe(403);
+    expect((await rawPost({ ...json, origin: "http://127.0.0.1:8787", ...ip })).status).toBe(403);
+  });
+
+  it("checks the origin before spending rate-limit quota", async () => {
+    stubServer();
+    const before = ns.fetches;
+    await rawPost({ ...json, origin: "https://evil.example.com", ...ip });
+    expect(ns.fetches).toBe(before);
+  });
+});
+
+describe("injection through to the ICS", () => {
+  it("produces clean values and a clean ICS for separator-laden input", async () => {
+    const L = "\u2028";
+    const P = "\u2029";
+    const N = "\u0085";
+    const SEP_RE = /[\u2028\u2029\u0085]/;
+    const { calls } = stubServer();
+
+    const res = await post({
+      ...valid,
+      name: `Test${L}Visitor`,
+      boat: `2018 Boston${P}Whaler 280`,
+      location: `Pier 9${N}Seattle`,
+    });
+
+    expect(res.status).toBe(200);
+
+    const put = calls.find(c => c.method === "PUT");
+    expect(SEP_RE.test(String(put?.body))).toBe(false);
+    const unfolded = String(put?.body).replace(/\r\n /g, "");
+    expect(unfolded).toContain("Test Visitor");
+    expect(unfolded).toContain("2018 Boston Whaler 280");
+    expect(unfolded).toContain("Pier 9 Seattle");
+
+    const stored = vi.mocked(insertBookedCall).mock.calls[0][0];
+    expect(stored.name).toBe("Test Visitor");
+    expect(stored.boat).toBe("2018 Boston Whaler 280");
+    expect(stored.location).toBe("Pier 9 Seattle");
+    for (const value of Object.values(stored)) {
+      if (typeof value === "string") expect(SEP_RE.test(value)).toBe(false);
+    }
+
+    const alerted = vi.mocked(sendOwnerAlert).mock.calls[0][0];
+    expect(alerted.name).toBe("Test Visitor");
+  });
 });
 
 describe("honeypot", () => {
@@ -154,8 +343,8 @@ describe("validation", () => {
 });
 
 describe("configuration", () => {
-  it("returns 503 with the phone fallback when ICLOUD_ env is missing", async () => {
-    vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "");
+  it("returns 503 with the phone fallback when a booking secret is missing", async () => {
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "");
     const { spy } = stubServer();
 
     const res = await post(valid);
@@ -187,6 +376,31 @@ describe("slot conflicts", () => {
     expect(calls.some(c => c.method === "PUT")).toBe(false);
     expect(insertBookedCall).not.toHaveBeenCalled();
     expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 when a 15 minute engine call sits inside the buffer", async () => {
+    // A 15 minute engine-booked call at 8:45-9:00 AM PDT (15:45-16:00Z) only
+    // touches the 9:00 slot, but the buffer extends it to 9:15, so the slot is
+    // no longer bookable and no event is written.
+    const { calls } = stubServer({
+      busyIcs: ["BEGIN:VEVENT", "DTSTART:20261026T154500Z", "DTEND:20261026T160000Z", "END:VEVENT"].join("\r\n"),
+    });
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("slot_taken");
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+  });
+
+  it("books a slot that clears the buffer", async () => {
+    // Busy 8:00-8:45 AM PDT (15:00-15:45Z): buffered it ends at 9:00, exactly
+    // where the slot starts, so they only touch and the booking goes through.
+    stubServer({
+      busyIcs: ["BEGIN:VEVENT", "DTSTART:20261026T150000Z", "DTEND:20261026T154500Z", "END:VEVENT"].join("\r\n"),
+    });
+
+    expect((await post(valid)).status).toBe(200);
   });
 
   it("returns 409 for a slot before opening", async () => {
@@ -236,6 +450,51 @@ describe("upstream failures", () => {
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 
+  it("refuses to book when discovery finds zero calendars", async () => {
+    // Fail closed: an empty calendar list used to read as "nothing is booked",
+    // so the slot looked free and the booking went through.
+    const calls: { method: string }[] = [];
+    vi.spyOn(global, "fetch").mockImplementation((async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push({ method });
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") return dav(PRINCIPAL_XML, url);
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1/principal/");
+      }
+      return dav(
+        `<multistatus xmlns="DAV:"><response><href>/1/calendars/</href>
+           <propstat><prop><resourcetype><collection/></resourcetype></prop></propstat>
+         </response></multistatus>`,
+        "https://p42-caldav.icloud.com/1/calendars/",
+      );
+    }) as unknown as typeof fetch);
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({
+      ok: false,
+      code: "booking_upstream",
+      error: "Booking is temporarily unavailable, please call (425) 671-8474.",
+    });
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("refuses to book when the configured calendar is not among the discovered ones", async () => {
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "Not The Calendar");
+    const { calls } = stubServer();
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe("booking_upstream");
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
   it("returns 502 and writes nothing else when the PUT fails", async () => {
     stubServer({ putStatus: 507 });
 
@@ -249,6 +508,175 @@ describe("upstream failures", () => {
     });
     expect(insertBookedCall).not.toHaveBeenCalled();
     expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe("concurrent bookings for one slot", () => {
+  it("lets exactly one of two simultaneous POSTs win, with one PUT", async () => {
+    // The original bug: both requests passed the free/busy re-check and both
+    // wrote an event, because CalDAV has no compare-and-set. The Durable
+    // Object claim is taken before the re-read, so only one gets that far.
+    const { calls } = stubServer();
+
+    const [a, b] = await Promise.all([
+      post(valid, { "cf-connecting-ip": "203.0.113.40" }),
+      post(valid, { "cf-connecting-ip": "203.0.113.41" }),
+    ]);
+
+    const statuses = [a.status, b.status].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const loser = a.status === 409 ? a : b;
+    expect((await loser.json()).code).toBe("slot_taken");
+
+    // One calendar write, one row, one alert — not two of each.
+    expect(calls.filter(c => c.method === "PUT")).toHaveLength(1);
+    expect(insertBookedCall).toHaveBeenCalledTimes(1);
+    expect(sendOwnerAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets exactly one of five simultaneous POSTs win", async () => {
+    const { calls } = stubServer();
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => post(valid, { "cf-connecting-ip": `203.0.113.5${i}` })),
+    );
+
+    expect(responses.filter(r => r.status === 200)).toHaveLength(1);
+    expect(responses.filter(r => r.status === 409)).toHaveLength(4);
+    expect(calls.filter(c => c.method === "PUT")).toHaveLength(1);
+  });
+
+  it("blocks a POST for the adjacent slot while a claim is held", async () => {
+    // The claim covers the slot plus the 15 minute buffer, so an adjacent
+    // booking conflicts here too — a race the deterministic UID alone cannot
+    // catch, because the two slots have different UIDs.
+    const { calls } = stubServer();
+    const adjacent = { ...valid, slot_start: "2026-10-26T16:30:00.000Z" };
+
+    const [a, b] = await Promise.all([
+      post(valid, { "cf-connecting-ip": "203.0.113.60" }),
+      post(adjacent, { "cf-connecting-ip": "203.0.113.61" }),
+    ]);
+
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(calls.filter(c => c.method === "PUT")).toHaveLength(1);
+  });
+
+  it("uses the deterministic per-slot UID so a second PUT collides", async () => {
+    const { calls } = stubServer();
+    await post(valid);
+    const slotMs = Date.parse(SLOT);
+    const put = calls.find(c => c.method === "PUT");
+    expect(put?.url).toContain(encodeURIComponent(`gy-book-${slotMs}@grayyachts.com`));
+    expect(vi.mocked(insertBookedCall).mock.calls[0][0].calendar_event_uid).toBe(
+      `gy-book-${slotMs}@grayyachts.com`,
+    );
+  });
+
+  it("maps a 412 from the PUT to 409 slot_taken", async () => {
+    // iCloud answers 412 when If-None-Match: * finds the per-slot resource
+    // already there. That is a conflict, not an outage — the backstop for a
+    // race the claim missed, e.g. across a TTL or against an engine booking.
+    stubServer({ putStatus: 412 });
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      code: "slot_taken",
+      error: "That time was just taken. Please choose another time.",
+    });
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("releases the claim after a 412, so the slot is not stuck", async () => {
+    stubServer({ putStatus: 412 });
+    expect((await post(valid)).status).toBe(409);
+    // The claim was released, so a retry gets as far as the PUT again rather
+    // than being turned away by its own stale claim.
+    expect((await post(valid)).status).toBe(409);
+  });
+
+  it("releases the claim when the free/busy re-check fails", async () => {
+    const failing = stubServer({ reportStatus: 503 });
+    expect((await post(valid)).status).toBe(502);
+    expect(failing.calls.some(c => c.method === "PUT")).toBe(false);
+    vi.restoreAllMocks();
+
+    // With the calendar healthy again the slot is bookable, which it would not
+    // be if the failed attempt had left its claim behind.
+    vi.mocked(insertBookedCall).mockResolvedValue("row-1");
+    vi.mocked(sendOwnerAlert).mockResolvedValue(true);
+    clearDiscoveryCache();
+    stubServer();
+    expect((await post(valid)).status).toBe(200);
+  });
+
+  it("releases the claim when the slot turns out to be taken", async () => {
+    const busy = ["BEGIN:VEVENT", "DTSTART:20261026T160000Z", "DTEND:20261026T163000Z", "END:VEVENT"].join("\r\n");
+    stubServer({ busyIcs: busy });
+    expect((await post(valid)).status).toBe(409);
+    vi.restoreAllMocks();
+
+    vi.mocked(insertBookedCall).mockResolvedValue("row-1");
+    vi.mocked(sendOwnerAlert).mockResolvedValue(true);
+    clearDiscoveryCache();
+    stubServer(); // the conflicting event is gone
+    expect((await post(valid)).status).toBe(200);
+  });
+
+  it("keeps the claim after a successful booking", async () => {
+    // Deliberately not released: iCloud is not read-your-writes consistent, so
+    // the claim has to keep covering the slot until the event is certainly
+    // visible to the next free/busy read.
+    stubServer();
+    expect((await post(valid)).status).toBe(200);
+    // A second attempt is refused by the claim even though the stubbed
+    // calendar still reports the slot as free.
+    const second = await post(valid, { "cf-connecting-ip": "203.0.113.70" });
+    expect(second.status).toBe(409);
+    expect((await second.json()).code).toBe("slot_taken");
+  });
+});
+
+describe("the claim backend is unavailable", () => {
+  it("returns 503 and writes nothing when the claim store is down", async () => {
+    // Fail closed: a lock we cannot take is not permission to skip it.
+    const { spy } = stubServer();
+    vi.mocked(getCloudflareContext).mockResolvedValue(
+      { env: { RATE_LIMITER: claimOnlyBrokenNamespace({ mode: "throw" }) } } as never,
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      ok: false,
+      code: "booking_unavailable",
+      error: "Booking is temporarily unavailable, please call (425) 671-8474.",
+    });
+    // No calendar read and no calendar write at all.
+    expect(spy).not.toHaveBeenCalled();
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when the claim store answers with an error status", async () => {
+    const { spy } = stubServer();
+    vi.mocked(getCloudflareContext).mockResolvedValue(
+      { env: { RATE_LIMITER: claimOnlyBrokenNamespace({ mode: "error" }) } } as never,
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("booking_unavailable");
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 
@@ -374,10 +802,16 @@ describe("rate limiting", () => {
   it("allows the fifth booking and blocks the sixth", async () => {
     stubServer();
     const ip = "203.0.113.98";
-    for (let i = 0; i < BOOKING_LIMIT.limit; i++) {
-      const res = await post(valid, { "cf-connecting-ip": ip });
+    // One slot per booking, an hour apart so each clears the previous one's
+    // claim and its 15 minute buffer: 9:00, 10:00, 11:00, 12:00, 1:00 PDT.
+    const slots = Array.from({ length: BOOKING_LIMIT.limit }, (_, i) =>
+      new Date(Date.parse(SLOT) + i * 3_600_000).toISOString(),
+    );
+    for (const slot_start of slots) {
+      const res = await post({ ...valid, slot_start }, { "cf-connecting-ip": ip });
       expect(res.status).toBe(200);
     }
+    // The sixth is turned away by the rate limiter, before the claim.
     expect((await post(valid, { "cf-connecting-ip": ip })).status).toBe(429);
   });
 });

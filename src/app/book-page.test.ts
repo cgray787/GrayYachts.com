@@ -78,6 +78,21 @@ describe("wiring", () => {
     expect(html).toContain("res.status === 503");
   });
 
+  it("shows the call-to-book fallback on a 502 from either route", () => {
+    // Both routes fail closed with 502 booking_upstream when the calendar
+    // cannot be read, when discovery returns no calendars, or when the
+    // configured calendar is missing. The page must not render that as "no
+    // times available" — it has to send the visitor to the phone.
+    const branches = html.match(/res\.status === 502/g) ?? [];
+    expect(branches).toHaveLength(2); // the availability fetch and the booking POST
+    for (const line of html.split("\n")) {
+      if (!line.includes("res.status === 502")) continue;
+      expect(line).toContain("showUnavailable()");
+    }
+    // showUnavailable() is what reveals the panel carrying the phone sentence.
+    expect(html).toMatch(/function showUnavailable\(\)/);
+  });
+
   it("formats times in Pacific with Intl", () => {
     expect(html).toContain('timeZone:TZ');
     expect(html).toContain('"America/Los_Angeles"');

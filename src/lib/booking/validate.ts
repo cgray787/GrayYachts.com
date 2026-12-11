@@ -36,11 +36,28 @@ const EMAIL_MAX = 200;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-/** Drop C0/C1 control characters (including newlines) and collapse whitespace runs. */
+/**
+ * Line separators that are not plain C0 controls but still end a line for
+ * some readers: U+2028 LINE SEPARATOR, U+2029 PARAGRAPH SEPARATOR and
+ * U+0085 NEXT LINE.
+ *
+ * U+0085 already fell inside the C1 range below, and U+2028/U+2029 were
+ * already collapsed by the whitespace rule that follows, so all three were
+ * being neutralized incidentally. Naming them makes the guarantee explicit
+ * and testable rather than a side effect of two other rules. `escapeIcsText`
+ * in caldav.ts strips the same three again on the way into the ICS.
+ */
+export const LINE_SEPARATORS = /[\u0085\u2028\u2029]/g;
+
+/**
+ * Drop C0/C1 control characters (including newlines), the three line
+ * separators above, and collapse whitespace runs.
+ */
 function clean(value: unknown): string {
   if (typeof value !== "string") return "";
   return value
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(LINE_SEPARATORS, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

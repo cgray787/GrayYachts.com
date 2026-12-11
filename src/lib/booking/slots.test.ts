@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BUFFER_MINUTES,
   MAX_DAYS_AHEAD,
   NOTICE_MINUTES,
   SLOT_MINUTES,
@@ -28,6 +29,7 @@ describe("constants", () => {
     expect(SLOT_MINUTES).toBe(30);
     expect(NOTICE_MINUTES).toBe(120);
     expect(MAX_DAYS_AHEAD).toBe(60);
+    expect(BUFFER_MINUTES).toBe(15);
     expect(TZ).toBe("America/Los_Angeles");
   });
 });
@@ -121,14 +123,21 @@ describe("60 day cap", () => {
 describe("busy overlap", () => {
   const nowISO = "2026-10-20T12:00:00Z";
 
-  it("removes a slot fully covered by a busy block", () => {
-    // 10:00-10:30 PDT === 17:00-17:30Z
+  it("removes a slot fully covered by a busy block, and its buffered neighbours", () => {
+    // 10:00-10:30 PDT === 17:00-17:30Z; buffered it holds 9:45-10:45.
+    //   09:00 slot [9:00,9:30)   — clear of 9:45  -> open
+    //   09:30 slot [9:30,10:00)  — 9:45 inside it -> gone
+    //   10:00 slot               — the block      -> gone
+    //   10:30 slot [10:30,11:00) — 10:45 inside   -> gone
+    //   11:00 slot [11:00,11:30) — clear          -> open
     const times = timesOn(PDT_MONDAY, nowISO, [
       { start: "2026-10-26T17:00:00Z", end: "2026-10-26T17:30:00Z" },
     ]);
+    expect(times).toContain("09:00");
+    expect(times).not.toContain("09:30");
     expect(times).not.toContain("10:00");
-    expect(times).toContain("09:30");
-    expect(times).toContain("10:30");
+    expect(times).not.toContain("10:30");
+    expect(times).toContain("11:00");
   });
 
   it("removes both slots a partial overlap touches", () => {
@@ -142,16 +151,60 @@ describe("busy overlap", () => {
     expect(times).toContain("11:00");
   });
 
-  it("does not treat a touching edge as an overlap", () => {
-    // A block ending exactly at 10:00 and one starting exactly at 10:30 leave
-    // the 10:00 slot bookable.
+  it("withholds a slot that only touches a busy block, because of the buffer", () => {
+    // Busy 9:30-10:00 Pacific (16:30-17:00Z); buffered it holds 9:15-10:15.
+    // The 10:00 slot used to be bookable because the edges only touched.
+    //   09:00 slot [9:00,10:00... no: [9:00,9:30) — 9:15 is inside it   -> gone
+    //   09:30 slot [9:30,10:00) — inside the block itself               -> gone
+    //   10:00 slot [10:00,10:30) — 10:00 < 10:15                        -> gone
+    //   10:30 slot [10:30,11:00) — starts at the buffer end             -> open
     const times = timesOn(PDT_MONDAY, nowISO, [
       { start: "2026-10-26T16:30:00Z", end: "2026-10-26T17:00:00Z" },
-      { start: "2026-10-26T17:30:00Z", end: "2026-10-26T18:00:00Z" },
+    ]);
+    expect(times).not.toContain("09:00");
+    expect(times).not.toContain("09:30");
+    expect(times).not.toContain("10:00");
+    expect(times).toContain("10:30");
+  });
+
+  it("blocks the slots on both sides of a short engine-style call", () => {
+    // A 15 minute engine call at 10:00-10:15 Pacific (17:00-17:15Z). Buffered
+    // it holds 9:45-10:30, so:
+    //   09:30 slot [9:30,10:00) — 9:45 is inside it      -> gone
+    //   10:00 slot [10:00,10:30) — the call itself       -> gone
+    //   10:30 slot [10:30,11:00) — starts at 10:30, the
+    //     buffer end, so it only touches                -> open
+    const times = timesOn(PDT_MONDAY, nowISO, [
+      { start: "2026-10-26T17:00:00Z", end: "2026-10-26T17:15:00Z" },
+    ]);
+    expect(times).toContain("09:00");
+    expect(times).not.toContain("09:30");
+    expect(times).not.toContain("10:00");
+    expect(times).toContain("10:30");
+  });
+
+  it("blocks the slot before a busy block as well as the ones over it", () => {
+    // Busy 11:00-11:30 Pacific (18:00-18:30Z); buffered 10:45-11:45.
+    //   10:00 slot [10:00,10:30) — ends before 10:45  -> open
+    //   10:30 slot [10:30,11:00) — 10:45 is inside it -> gone
+    //   11:00 slot — the block itself                 -> gone
+    //   11:30 slot [11:30,12:00) — 11:30 < 11:45      -> gone
+    //   12:00 slot [12:00,12:30) — clear of 11:45     -> open
+    const times = timesOn(PDT_MONDAY, nowISO, [
+      { start: "2026-10-26T18:00:00Z", end: "2026-10-26T18:30:00Z" },
     ]);
     expect(times).toContain("10:00");
-    expect(times).not.toContain("09:30");
     expect(times).not.toContain("10:30");
+    expect(times).not.toContain("11:00");
+    expect(times).not.toContain("11:30");
+    expect(times).toContain("12:00");
+  });
+
+  it("applies the buffer to calendar events only, not to the notice window", () => {
+    // 16:00Z is 9:00 AM PDT. "Now" is exactly 120 minutes earlier, so the
+    // notice rule allows it; there is no extra 15 minutes on top of the notice.
+    expect(timesOn(PDT_MONDAY, "2026-10-26T14:00:00Z")).toContain("09:00");
+    expect(isSlotBookable("2026-10-26T16:00:00.000Z", now("2026-10-26T14:00:00Z"))).toBe(true);
   });
 
   it("clears a whole day when a block spans business hours", () => {
@@ -169,15 +222,32 @@ describe("busy overlap", () => {
   });
 
   it("blocks the exact start through isSlotBookable", () => {
+    // The 10:00-10:30 Pacific slot, i.e. 17:00-17:30Z.
     const start = "2026-10-26T17:00:00.000Z";
     expect(isSlotBookable(start, now(nowISO))).toBe(true);
     expect(
       isSlotBookable(start, now(nowISO), [{ start: "2026-10-26T17:15:00Z", end: "2026-10-26T18:00:00Z" }]),
     ).toBe(false);
-    // Touching the end of the slot is not a conflict.
+  });
+
+  it("applies the same buffer through isSlotBookable", () => {
+    const start = "2026-10-26T17:00:00.000Z"; // 10:00-10:30 Pacific
+    // A block starting at 17:30Z only touches the slot, but buffered it starts
+    // at 17:15Z, inside it.
     expect(
       isSlotBookable(start, now(nowISO), [{ start: "2026-10-26T17:30:00Z", end: "2026-10-26T18:00:00Z" }]),
+    ).toBe(false);
+    // 15 minutes of clearance after the slot end is enough.
+    expect(
+      isSlotBookable(start, now(nowISO), [{ start: "2026-10-26T17:45:00Z", end: "2026-10-26T18:00:00Z" }]),
     ).toBe(true);
+    // And 15 minutes before the slot start.
+    expect(
+      isSlotBookable(start, now(nowISO), [{ start: "2026-10-26T16:00:00Z", end: "2026-10-26T16:45:00Z" }]),
+    ).toBe(true);
+    expect(
+      isSlotBookable(start, now(nowISO), [{ start: "2026-10-26T16:00:00Z", end: "2026-10-26T16:46:00Z" }]),
+    ).toBe(false);
   });
 });
 

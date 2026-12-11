@@ -46,6 +46,18 @@
     "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimiterDO" }]
   },
   "migrations": [{ "tag": "v1-rate-limiter", "new_sqlite_classes": ["RateLimiterDO"] }],
+  // /book (src/lib/booking/*) needs these secrets. They are NOT vars and never
+  // appear here as values — bind each one with `npx wrangler secret put <NAME>`:
+  //   ICLOUD_CALDAV_USER          Apple ID whose calendars are read and written
+  //   ICLOUD_CALDAV_APP_PASSWORD  app-specific password from appleid.apple.com
+  //   ICLOUD_CALENDAR_NAME        display name of the calendar events go to (e.g. "Work")
+  //   RESEND_API_KEY              owner alert (already bound for the lead forms)
+  //   SUPABASE_SERVICE_ROLE_KEY   booked_calls insert (already bound)
+  // The same three ICLOUD_ names are the canonical ones in Infisical /cloudflare,
+  // so the engine and /book share one credential. Missing any of them makes both
+  // booking routes answer 503 and the page show the phone fallback.
+  // The booking slot lock reuses the RATE_LIMITER namespace above (object name
+  // "booking-claims"); no extra binding or migration tag is needed for it.
   "unsafe": {
     "bindings": [
       {

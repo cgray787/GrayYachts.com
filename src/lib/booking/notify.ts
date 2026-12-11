@@ -9,7 +9,7 @@
  */
 
 import { TZ } from "./slots";
-import type { BookingInput } from "./validate";
+import { LINE_SEPARATORS, type BookingInput } from "./validate";
 
 const TO = "connor@grayyachts.com";
 const FROM = "Gray Yachts Website <onboarding@resend.dev>";
@@ -25,6 +25,19 @@ const whenFormatter = new Intl.DateTimeFormat("en-US", {
 
 function esc(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * U+2028, U+2029 and U+0085 out of the subject line.
+ *
+ * validate.ts already strips them from every field, and Resend takes the
+ * subject as JSON rather than as a raw mail header, so this is belt and
+ * braces: the subject is the one place a visitor-supplied name goes out
+ * unescaped, and a line separator there would be a header-injection shape if
+ * anything downstream ever serialized it into a real header.
+ */
+function singleLine(s: string) {
+  return s.replace(LINE_SEPARATORS, " ").replace(/\s+/g, " ").trim();
 }
 
 /** "Monday, January 5 at 9:30 AM" in Pacific. */
@@ -45,7 +58,9 @@ export async function sendOwnerAlert(
   }
 
   const when = pacificWhen(booking.slot_start);
-  const subject = `New booked call: ${booking.name}, ${booking.intent} (${when} Pacific)`;
+  const subject = singleLine(
+    `New booked call: ${booking.name}, ${booking.intent} (${when} Pacific)`,
+  );
   const html = [
     `<p><strong>When:</strong> ${esc(when)} Pacific</p>`,
     `<p><strong>Name:</strong> ${esc(booking.name)}</p>`,

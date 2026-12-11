@@ -7,10 +7,10 @@ import {
   clearDiscoveryCache,
   createEvent,
   escapeIcsText,
+  eventUidForSlot,
   fetchBusy,
   foldIcsLine,
   mergeBusy,
-  newEventUid,
   parseBusyFromIcs,
   parseIcsDuration,
   readCredentials,
@@ -18,6 +18,7 @@ import {
   unfoldIcs,
   type FetchLike,
 } from "./caldav";
+import { generateOpenSlots, isSlotBookable } from "./slots";
 
 const creds = { username: "broker@example.com", password: "app-specific", bookingCalendar: "Bookings" };
 
@@ -126,39 +127,52 @@ describe("credentials", () => {
       readCredentials({});
     } catch (e) {
       const message = (e as Error).message;
-      expect(message).toContain("ICLOUD_USERNAME");
-      expect(message).toContain("ICLOUD_APP_PASSWORD");
-      expect(message).toContain("ICLOUD_BOOKING_CALENDAR");
+      expect(message).toContain("ICLOUD_CALDAV_USER");
+      expect(message).toContain("ICLOUD_CALDAV_APP_PASSWORD");
+      expect(message).toContain("ICLOUD_CALENDAR_NAME");
     }
   });
 
   it("throws when only the password is missing, and never echoes a value", () => {
-    const env = { ICLOUD_USERNAME: "u@example.com", ICLOUD_BOOKING_CALENDAR: "Bookings" };
+    const env = { ICLOUD_CALDAV_USER: "u@example.com", ICLOUD_CALENDAR_NAME: "Bookings" };
     try {
       readCredentials(env);
       throw new Error("expected a throw");
     } catch (e) {
       expect(e).toBeInstanceOf(CalDavConfigError);
-      expect((e as Error).message).toContain("ICLOUD_APP_PASSWORD");
+      expect((e as Error).message).toContain("ICLOUD_CALDAV_APP_PASSWORD");
       expect((e as Error).message).not.toContain("u@example.com");
     }
   });
 
   it("treats blank values as missing", () => {
     expect(
-      bookingConfigured({ ICLOUD_USERNAME: " ", ICLOUD_APP_PASSWORD: "p", ICLOUD_BOOKING_CALENDAR: "c" }),
+      bookingConfigured({ ICLOUD_CALDAV_USER: " ", ICLOUD_CALDAV_APP_PASSWORD: "p", ICLOUD_CALENDAR_NAME: "c" }),
     ).toBe(false);
     expect(
-      bookingConfigured({ ICLOUD_USERNAME: "u", ICLOUD_APP_PASSWORD: "p", ICLOUD_BOOKING_CALENDAR: "c" }),
+      bookingConfigured({ ICLOUD_CALDAV_USER: "u", ICLOUD_CALDAV_APP_PASSWORD: "p", ICLOUD_CALENDAR_NAME: "c" }),
     ).toBe(true);
   });
 
   it("reads from process.env by default", () => {
-    vi.stubEnv("ICLOUD_USERNAME", "u@example.com");
-    vi.stubEnv("ICLOUD_APP_PASSWORD", "secret");
-    vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+    vi.stubEnv("ICLOUD_CALDAV_USER", "u@example.com");
+    vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "secret");
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "Bookings");
     expect(bookingConfigured()).toBe(true);
     expect(readCredentials().bookingCalendar).toBe("Bookings");
+  });
+
+  it("does not fall back to the old ICLOUD_USERNAME/_APP_PASSWORD/_BOOKING_CALENDAR names", () => {
+    // These three names were never bound; the canonical ones in Infisical
+    // /cloudflare are ICLOUD_CALDAV_USER/_CALDAV_APP_PASSWORD/_CALENDAR_NAME,
+    // shared with the engine. Reading both would duplicate the credential.
+    const legacy = {
+      ICLOUD_USERNAME: "u@example.com",
+      ICLOUD_APP_PASSWORD: "p",
+      ICLOUD_BOOKING_CALENDAR: "Work",
+    };
+    expect(bookingConfigured(legacy)).toBe(false);
+    expect(() => readCredentials(legacy)).toThrow(CalDavConfigError);
   });
 });
 
@@ -183,6 +197,54 @@ describe("ICS parsing", () => {
     expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
   });
 
+  it("reads a floating time (no Z, no TZID) as Pacific, under PDT and PST", () => {
+    // A floating 10:00-11:00 is 10:00-11:00 Pacific. Under PDT (UTC-7) that is
+    // 17:00-18:00Z; under PST (UTC-8) it is 18:00-19:00Z. Read as UTC it would
+    // have landed at 2:00-3:00 AM Pacific and blocked nothing.
+    const pdt = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261026T100000", "DTEND:20261026T110000", "END:VEVENT"].join("\r\n"),
+    );
+    expect(pdt).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:00:00.000Z" }]);
+
+    const pst = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261102T100000", "DTEND:20261102T110000", "END:VEVENT"].join("\r\n"),
+    );
+    expect(pst).toEqual([{ start: "2026-11-02T18:00:00.000Z", end: "2026-11-02T19:00:00.000Z" }]);
+  });
+
+  it("falls back to Pacific for an unknown or malformed TZID", () => {
+    // Intl rejects the zone; Pacific is the safe read because it is the only
+    // zone that puts the block where Connor's calendar really shows it.
+    // Dropping the event instead would open a slot that is actually busy.
+    const unknown = parseBusyFromIcs(
+      [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=Mars/Olympus_Mons:20261026T100000",
+        "DTEND;TZID=Mars/Olympus_Mons:20261026T110000",
+        "END:VEVENT",
+      ].join("\r\n"),
+    );
+    expect(unknown).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:00:00.000Z" }]);
+  });
+
+  it("leaves the Z and TZID forms untouched", () => {
+    // Z stays UTC: 17:00Z is 10:00 AM PDT, not 10:00 AM read as Pacific.
+    expect(
+      parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "DTEND:20261026T173000Z", "END:VEVENT"].join("\r\n")),
+    ).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+    // An explicit non-Pacific TZID is converted through that zone, not Pacific.
+    expect(
+      parseBusyFromIcs(
+        [
+          "BEGIN:VEVENT",
+          "DTSTART;TZID=America/New_York:20261026T130000",
+          "DTEND;TZID=America/New_York:20261026T133000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+  });
+
   it("unfolds a folded line before parsing it", () => {
     expect(unfoldIcs("DTSTART:2026102\r\n 6T170000Z")).toEqual(["DTSTART:20261026T170000Z"]);
     const busy = parseBusyFromIcs(
@@ -201,13 +263,89 @@ describe("ICS parsing", () => {
     expect(parseIcsDuration("nonsense")).toBeNull();
   });
 
-  it("ignores all-day events", () => {
+  it("treats a one day all-day event as busy for that whole Pacific day", () => {
+    // 2026-10-26 is PDT (UTC-7): Pacific midnight is 07:00Z, and DTEND is
+    // exclusive, so the block ends at the 27th's Pacific midnight.
+    const expected = [{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-27T07:00:00.000Z" }];
     expect(
       parseBusyFromIcs(
         ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261027", "END:VEVENT"].join("\r\n"),
       ),
+    ).toEqual(expected);
+    // A bare 8-digit date is a DATE value even without VALUE=DATE.
+    expect(
+      parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026", "DTEND:20261027", "END:VEVENT"].join("\r\n")),
+    ).toEqual(expected);
+  });
+
+  it("treats an all-day event with no DTEND as one day", () => {
+    expect(
+      parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "END:VEVENT"].join("\r\n")),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-27T07:00:00.000Z" }]);
+    // P1D says the same thing the other way round.
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DURATION:P1D", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-27T07:00:00.000Z" }]);
+  });
+
+  it("covers every day of a multi-day all-day event, DTEND exclusive", () => {
+    // A three day block: the 26th, 27th and 28th. DTEND 20261029 is not busy.
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261029", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-29T07:00:00.000Z" }]);
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DURATION:P3D", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T07:00:00.000Z", end: "2026-10-29T07:00:00.000Z" }]);
+  });
+
+  it("spans the real 23 or 25 hours across a DST change", () => {
+    // 2026-11-01 is the PDT -> PST change. Pacific midnight on the 1st is
+    // 07:00Z (PDT) and on the 2nd is 08:00Z (PST): 25 hours, not 24.
+    const fallBack = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261101", "DTEND;VALUE=DATE:20261102", "END:VEVENT"].join("\r\n"),
+    );
+    expect(fallBack).toEqual([{ start: "2026-11-01T07:00:00.000Z", end: "2026-11-02T08:00:00.000Z" }]);
+    expect(Date.parse(fallBack[0].end) - Date.parse(fallBack[0].start)).toBe(25 * 3_600_000);
+
+    // 2027-03-14 is the PST -> PDT change: midnight to midnight is 23 hours.
+    const springForward = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20270314", "DTEND;VALUE=DATE:20270315", "END:VEVENT"].join("\r\n"),
+    );
+    expect(springForward).toEqual([{ start: "2027-03-14T08:00:00.000Z", end: "2027-03-15T07:00:00.000Z" }]);
+    expect(Date.parse(springForward[0].end) - Date.parse(springForward[0].start)).toBe(23 * 3_600_000);
+  });
+
+  it("skips a transparent or cancelled all-day event", () => {
+    // An all-day event that does not hold time stays ignored, so Connor can
+    // still mark a day without closing it.
+    expect(
+      parseBusyFromIcs(
+        [
+          "BEGIN:VEVENT",
+          "DTSTART;VALUE=DATE:20261026",
+          "DTEND;VALUE=DATE:20261027",
+          "TRANSP:TRANSPARENT",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
     ).toEqual([]);
-    expect(parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026", "DTEND:20261027", "END:VEVENT"].join("\r\n"))).toEqual([]);
+    expect(
+      parseBusyFromIcs(
+        [
+          "BEGIN:VEVENT",
+          "DTSTART;VALUE=DATE:20261026",
+          "DTEND;VALUE=DATE:20261027",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+    ).toEqual([]);
   });
 
   it("ignores cancelled and transparent events", () => {
@@ -263,6 +401,33 @@ describe("ICS parsing", () => {
       { start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:30:00.000Z" },
       { start: "2026-10-26T20:00:00.000Z", end: "2026-10-26T21:00:00.000Z" },
     ]);
+  });
+});
+
+describe("all-day events against the slot rules", () => {
+  it("offers no slot on a day covered by an all-day event", () => {
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261027", "END:VEVENT"].join("\r\n"),
+    );
+    const now = new Date("2026-10-20T12:00:00Z");
+
+    const slots = generateOpenSlots({ fromDate: "2026-10-26", toDate: "2026-10-26", now, busy });
+    expect(slots).toEqual([]);
+    // And the exact instant cannot be booked either: 16:00Z is 9 AM PDT.
+    expect(isSlotBookable("2026-10-26T16:00:00.000Z", now, busy)).toBe(false);
+  });
+
+  it("leaves the neighbouring days open", () => {
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261027", "DTEND;VALUE=DATE:20261028", "END:VEVENT"].join("\r\n"),
+    );
+    const now = new Date("2026-10-20T12:00:00Z");
+    const dates = new Set(
+      generateOpenSlots({ fromDate: "2026-10-26", toDate: "2026-10-28", now, busy }).map(s => s.date),
+    );
+    expect(dates.has("2026-10-27")).toBe(false);
+    expect(dates.has("2026-10-26")).toBe(true);
+    expect(dates.has("2026-10-28")).toBe(true);
   });
 });
 
@@ -328,6 +493,35 @@ describe("buildEventIcs", () => {
     expect(ics.split("\r\n").some(l => l === "Seattle")).toBe(false);
   });
 
+  it("keeps U+2028, U+2029 and U+0085 out of the ICS entirely", () => {
+    const L = "\u2028";
+    const P = "\u2029";
+    const N = "\u0085";
+    const SEP_RE = /[\u2028\u2029\u0085]/;
+
+    expect(escapeIcsText(`a${L}b`)).toBe("a b");
+    expect(escapeIcsText(`a${P}b`)).toBe("a b");
+    expect(escapeIcsText(`a${N}b`)).toBe("a b");
+
+    // Even if a caller skips validate.ts, nothing reaches the body.
+    const ics = buildEventIcs({
+      ...input,
+      name: `Test${L}Visitor`,
+      boat: `2018 Boston${P}Whaler`,
+      location: `Pier 9${N}Seattle`,
+    });
+    expect(SEP_RE.test(ics)).toBe(false);
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain("Test Visitor");
+    expect(unfolded).toContain("2018 Boston Whaler");
+    expect(unfolded).toContain("Pier 9 Seattle");
+    // And no line of the result is anything but a real folded content line.
+    for (const line of ics.split("\r\n")) {
+      expect(line).not.toBe("Visitor");
+      expect(line).not.toBe("Seattle");
+    }
+  });
+
   it("folds lines to 75 octets with a single leading space", () => {
     const ics = buildEventIcs({ ...input, boat: "A very long boat description ".repeat(5).trim() });
     for (const line of ics.split("\r\n")) {
@@ -351,10 +545,17 @@ describe("buildEventIcs", () => {
     expect(foldIcsLine("SUMMARY:short")).toBe("SUMMARY:short");
   });
 
-  it("mints a UID on the grayyachts.com domain", () => {
-    const uid = newEventUid();
+  it("derives one deterministic UID per slot", () => {
+    // Deterministic on purpose: If-None-Match: * only stops a second PUT to the
+    // same resource, so a random UID per request let two bookings for one slot
+    // write two files and double-book the half hour.
+    const slotMs = Date.parse("2026-10-26T17:00:00.000Z");
+    const uid = eventUidForSlot(slotMs);
+    expect(uid).toBe(`gy-book-${slotMs}@grayyachts.com`);
     expect(uid.endsWith("@grayyachts.com")).toBe(true);
-    expect(uid).not.toBe(newEventUid());
+    // Same slot, same UID; a different slot, a different one.
+    expect(eventUidForSlot(slotMs)).toBe(uid);
+    expect(eventUidForSlot(slotMs + 30 * 60_000)).not.toBe(uid);
   });
 });
 
@@ -369,12 +570,29 @@ describe("resolveBookingCalendar", () => {
     expect(resolveBookingCalendar(calendars, "BOOKINGS")?.url).toBe(calendars[0].url);
   });
 
-  it("matches a full calendar URL", () => {
+  it("matches a full calendar URL that is one of the discovered calendars", () => {
     expect(resolveBookingCalendar(calendars, calendars[1].url)?.displayName).toBe("Personal");
+    // A trailing-slash difference still resolves to the same calendar.
+    expect(resolveBookingCalendar(calendars, calendars[1].url.replace(/\/$/, ""))?.displayName).toBe("Personal");
   });
 
   it("returns null when the name is not found", () => {
     expect(resolveBookingCalendar(calendars, "Nope")).toBeNull();
+  });
+
+  it("rejects a URL that is not one of the discovered calendars", () => {
+    // A mistyped or tampered value must never become a write target: the lead's
+    // name, phone and email are in the body of that PUT.
+    expect(resolveBookingCalendar(calendars, "https://evil.example.com/calendars/work/")).toBeNull();
+    // Same host, different path: still not a calendar discovery returned.
+    expect(resolveBookingCalendar(calendars, "https://p42-caldav.icloud.com/1234567/calendars/other/")).toBeNull();
+    // The calendar home itself is not a calendar.
+    expect(resolveBookingCalendar(calendars, "https://p42-caldav.icloud.com/1234567/calendars/")).toBeNull();
+  });
+
+  it("returns null for any value when discovery found no calendars", () => {
+    expect(resolveBookingCalendar([], "https://p42-caldav.icloud.com/1234567/calendars/work/")).toBeNull();
+    expect(resolveBookingCalendar([], "Work")).toBeNull();
   });
 });
 
@@ -454,6 +672,104 @@ describe("fetchBusy", () => {
   it("throws CalDavError when discovery returns no principal", async () => {
     const impl: FetchLike = async url => dav("<multistatus xmlns='DAV:'></multistatus>", url);
     await expect(fetchBusy(from, to, creds, impl)).rejects.toThrow(CalDavError);
+  });
+
+  it("fails closed when discovery returns zero calendars", async () => {
+    // This used to return [], which looks exactly like "nothing is booked" —
+    // every slot in the calendar would have been offered.
+    const impl: FetchLike = async (url, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") return dav(PRINCIPAL_XML, url);
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1234567/principal/");
+      }
+      // The home collection answers, but lists no calendars under it.
+      return dav(
+        `<?xml version="1.0"?><multistatus xmlns="DAV:"><response>
+           <href>/1234567/calendars/</href>
+           <propstat><prop><displayname></displayname><resourcetype><collection/></resourcetype></prop></propstat>
+         </response></multistatus>`,
+        "https://p42-caldav.icloud.com/1234567/calendars/",
+      );
+    };
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).toMatch(/no event calendars/i);
+  });
+
+  it("fails closed when the configured calendar is not among the discovered ones", async () => {
+    // Checked at read time, not just at write time: a name that does not
+    // resolve means the configuration is wrong, so the busy list cannot be
+    // trusted, and the visitor finds out before filling in the form.
+    const { impl } = fakeServer();
+    const error = await fetchBusy(from, to, { ...creds, bookingCalendar: "Typo" }, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).toMatch(/booking calendar was not found/i);
+  });
+
+  it("fails closed when the configured calendar is a URL outside the discovered set", async () => {
+    const { impl } = fakeServer();
+    const error = await fetchBusy(
+      from,
+      to,
+      { ...creds, bookingCalendar: "https://evil.example.com/calendars/work/" },
+      impl,
+    ).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+  });
+
+  it("expands a recurring event the server left unexpanded, in the query window", async () => {
+    const { impl } = fakeServer({
+      ics: [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:weekly@example.com",
+        "DTSTART;TZID=America/Los_Angeles:20261019T100000",
+        "DTEND;TZID=America/Los_Angeles:20261019T103000",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    });
+
+    // A three week window starting before the first occurrence in it.
+    const busy = await fetchBusy(
+      new Date("2026-10-26T00:00:00Z"),
+      new Date("2026-11-10T00:00:00Z"),
+      creds,
+      impl,
+    );
+
+    // The series started on the 19th, outside the window, so only the 26th,
+    // 2nd and 9th come back — and both calendars returned the same series, so
+    // mergeBusy collapses the duplicates.
+    expect(busy.map(i => i.start)).toEqual([
+      "2026-10-26T17:00:00.000Z",
+      "2026-11-02T18:00:00.000Z", // PST after the DST change
+      "2026-11-09T18:00:00.000Z",
+    ]);
+  });
+
+  it("fails closed on a recurrence rule it cannot expand", async () => {
+    const { impl } = fakeServer({
+      ics: [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T103000",
+        "RRULE:FREQ=MINUTELY;INTERVAL=15",
+        "END:VEVENT",
+      ].join("\r\n"),
+    });
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).toMatch(/unsupported recurrence/);
+  });
+
+  it("fails closed when a calendar REPORT fails", async () => {
+    const { impl } = fakeServer({ reportStatus: 503 });
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as CalDavError).status).toBe(503);
   });
 });
 

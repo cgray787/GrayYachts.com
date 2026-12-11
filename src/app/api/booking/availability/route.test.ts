@@ -67,9 +67,9 @@ beforeEach(() => {
   clearDiscoveryCache();
   ns = fakeLimiterNamespace();
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
-  vi.stubEnv("ICLOUD_USERNAME", "broker@example.com");
-  vi.stubEnv("ICLOUD_APP_PASSWORD", "app-specific");
-  vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+  vi.stubEnv("ICLOUD_CALDAV_USER", "broker@example.com");
+  vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "app-specific");
+  vi.stubEnv("ICLOUD_CALENDAR_NAME", "Bookings");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -79,8 +79,8 @@ afterEach(() => {
 });
 
 describe("configuration", () => {
-  it("returns 503 with the phone fallback when ICLOUD_ env is missing", async () => {
-    vi.stubEnv("ICLOUD_APP_PASSWORD", "");
+  it("returns 503 with the phone fallback when a booking secret is missing", async () => {
+    vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "");
     const fetchSpy = stubCalDav();
 
     const res = await get(DAY, DAY);
@@ -145,10 +145,14 @@ describe("success", () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ ok: true, timezone: "America/Los_Angeles", slotMinutes: 30 });
     const times = body.slots.map((s: { time: string }) => s.time);
+    // The 15 minute buffer widens the busy block to 9:45-10:45, so 9:30, 10:00
+    // and 10:30 all go; 9:00 and 11:00 are clear of it.
+    expect(times).not.toContain("09:30");
     expect(times).not.toContain("10:00");
+    expect(times).not.toContain("10:30");
     expect(times).toContain("09:00");
-    expect(times).toContain("10:30");
-    expect(times).toHaveLength(15); // 16 weekday slots less the busy one
+    expect(times).toContain("11:00");
+    expect(times).toHaveLength(13); // 16 weekday slots less the busy one and its two buffered neighbours
     expect(body.slots[0]).toEqual({
       start: "2026-10-26T16:00:00.000Z",
       date: "2026-10-26",
@@ -215,6 +219,97 @@ describe("upstream failure", () => {
     const res = await get(DAY, DAY);
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe("booking_upstream");
+  });
+
+  it("returns 502 and no slots for a recurring event it cannot expand", async () => {
+    // Fail closed: a rule we do not understand used to be ignored, so only the
+    // first occurrence of a standing call blocked anything.
+    stubCalDav({
+      ics: [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T103000",
+        "RRULE:FREQ=YEARLY;BYWEEKNO=44",
+        "END:VEVENT",
+      ].join("\r\n"),
+    });
+
+    const res = await get(DAY, DAY);
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body.code).toBe("booking_upstream");
+    expect(body.slots).toBeUndefined();
+  });
+
+  it("blocks every occurrence of a weekly series the server did not expand", async () => {
+    // The server ignored <c:expand> and returned the bare recurring VEVENT.
+    // All four Mondays must lose their 10:00 slot, not just the first.
+    stubCalDav({
+      ics: [
+        "BEGIN:VEVENT",
+        "UID:weekly-call@example.com",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T110000",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        "END:VEVENT",
+      ].join("\r\n"),
+    });
+
+    const body = await (await get("2026-10-26", "2026-11-17")).json();
+
+    expect(body.ok).toBe(true);
+    const mondays = ["2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16"];
+    for (const date of mondays) {
+      const times = body.slots.filter((s: { date: string }) => s.date === date).map((s: { time: string }) => s.time);
+      expect(times).not.toContain("10:00");
+      expect(times).not.toContain("10:30"); // inside the 11:00 end plus buffer
+    }
+    // A Tuesday is untouched.
+    const tuesday = body.slots.filter((s: { date: string }) => s.date === "2026-10-27").map((s: { time: string }) => s.time);
+    expect(tuesday).toContain("10:00");
+  });
+
+  it("returns 502 and no slots when discovery finds zero calendars", async () => {
+    // Fail closed: an empty calendar list used to read as "nothing is booked"
+    // and every slot of the day was offered.
+    vi.spyOn(global, "fetch").mockImplementation((async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") return dav(PRINCIPAL_XML, url);
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1/principal/");
+      }
+      return dav(
+        `<multistatus xmlns="DAV:"><response><href>/1/calendars/</href>
+           <propstat><prop><resourcetype><collection/></resourcetype></prop></propstat>
+         </response></multistatus>`,
+        "https://p42-caldav.icloud.com/1/calendars/",
+      );
+    }) as unknown as typeof fetch);
+
+    const res = await get(DAY, DAY);
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body).toEqual({
+      ok: false,
+      code: "booking_upstream",
+      error: "Booking is temporarily unavailable, please call (425) 671-8474.",
+    });
+    expect(body.slots).toBeUndefined();
+  });
+
+  it("returns 502 and no slots when the configured calendar is not among the discovered ones", async () => {
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "Not The Calendar");
+    stubCalDav();
+
+    const res = await get(DAY, DAY);
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body.code).toBe("booking_upstream");
+    expect(body.error).toBe("Booking is temporarily unavailable, please call (425) 671-8474.");
+    expect(body.slots).toBeUndefined();
   });
 });
 

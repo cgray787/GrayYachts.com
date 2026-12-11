@@ -25,6 +25,18 @@ export function fakeState({ serialize = true } = {}): RateLimiterState & { data:
     storage: {
       async get<T>(key: string) { await tick(); await tick(); return data.get(key) as T | undefined; },
       async put<T>(key: string, value: T) { await tick(); data.set(key, structuredClone(value)); },
+      async delete(key: string) { await tick(); return data.delete(key); },
+      // Two ticks, like get: reading a whole prefix to check for an overlapping
+      // claim is exactly where a non-atomic implementation would interleave.
+      async list<T>(options?: { prefix?: string }) {
+        await tick();
+        await tick();
+        const out = new Map<string, T>();
+        for (const [key, value] of data) {
+          if (!options?.prefix || key.startsWith(options.prefix)) out.set(key, structuredClone(value) as T);
+        }
+        return out;
+      },
       async deleteAll() { await tick(); data.clear(); },
       async setAlarm(t: number) { await tick(); state.alarmAt = t; },
     },
@@ -56,4 +68,49 @@ export function fakeLimiterNamespace() {
     },
   };
   return ns;
+}
+
+/**
+ * A namespace whose every call fails, for the fail-closed paths.
+ *
+ * `mode: "throw"` is a binding that blows up (a Worker-level error);
+ * `mode: "error"` is one that answers with an HTTP error, which the helpers
+ * have to notice rather than read as a decision.
+ */
+export function brokenLimiterNamespace({ mode = "throw" as "throw" | "error" } = {}) {
+  let calls = 0;
+  return {
+    get calls() { return calls; },
+    idFromName: (name: string) => ({ name }),
+    get: () => ({
+      fetch: async () => {
+        calls++;
+        if (mode === "throw") throw new Error("durable object unreachable");
+        return new Response("upstream exploded", { status: 500 });
+      },
+    }),
+  };
+}
+
+/**
+ * A namespace where rate-limit reservations work but slot claims fail.
+ *
+ * Both features share the RATE_LIMITER binding, and the rate limiter runs
+ * first, so a wholly broken namespace produces a 429 and never reaches the
+ * claim. This isolates a claim-store outage.
+ */
+export function claimOnlyBrokenNamespace({ mode = "throw" as "throw" | "error" } = {}) {
+  const working = fakeLimiterNamespace();
+  return {
+    idFromName: (name: string) => working.idFromName(name),
+    get: (id: unknown) => ({
+      fetch: async (input: string, init?: RequestInit) => {
+        if (new URL(input).pathname === "/claim") {
+          if (mode === "throw") throw new Error("durable object unreachable");
+          return new Response("upstream exploded", { status: 500 });
+        }
+        return working.get(id).fetch(input, init);
+      },
+    }),
+  };
 }
