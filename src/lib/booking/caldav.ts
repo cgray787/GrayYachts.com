@@ -236,7 +236,10 @@ export async function discover(
     const components = tagContents(block, "supported-calendar-component-set").join("");
     // A calendar with no component set advertised still accepts events; only
     // skip when it advertises components and VEVENT is not among them.
-    if (components && !/name="VEVENT"/i.test(components)) continue;
+    // iCloud quotes this attribute with single quotes
+    // (<comp name='VEVENT'/>), not just the double quotes RFC 4791's own
+    // examples use, so both must match or every real calendar gets skipped.
+    if (components && !/name\s*=\s*["']VEVENT["']/i.test(components)) continue;
     const url = resolveHref(href, listRes.res.url || calendarHome);
     if (url.replace(/\/$/, "") === calendarHome.replace(/\/$/, "")) continue;
     const displayName = decodeXml(tagContents(block, "displayname")[0] ?? "").trim();
