@@ -145,10 +145,14 @@ describe("success", () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ ok: true, timezone: "America/Los_Angeles", slotMinutes: 30 });
     const times = body.slots.map((s: { time: string }) => s.time);
+    // The 15 minute buffer widens the busy block to 9:45-10:45, so 9:30, 10:00
+    // and 10:30 all go; 9:00 and 11:00 are clear of it.
+    expect(times).not.toContain("09:30");
     expect(times).not.toContain("10:00");
+    expect(times).not.toContain("10:30");
     expect(times).toContain("09:00");
-    expect(times).toContain("10:30");
-    expect(times).toHaveLength(15); // 16 weekday slots less the busy one
+    expect(times).toContain("11:00");
+    expect(times).toHaveLength(13); // 16 weekday slots less the busy one and its two buffered neighbours
     expect(body.slots[0]).toEqual({
       start: "2026-10-26T16:00:00.000Z",
       date: "2026-10-26",

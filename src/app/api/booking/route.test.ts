@@ -189,6 +189,31 @@ describe("slot conflicts", () => {
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 
+  it("returns 409 when a 15 minute engine call sits inside the buffer", async () => {
+    // A 15 minute engine-booked call at 8:45-9:00 AM PDT (15:45-16:00Z) only
+    // touches the 9:00 slot, but the buffer extends it to 9:15, so the slot is
+    // no longer bookable and no event is written.
+    const { calls } = stubServer({
+      busyIcs: ["BEGIN:VEVENT", "DTSTART:20261026T154500Z", "DTEND:20261026T160000Z", "END:VEVENT"].join("\r\n"),
+    });
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("slot_taken");
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+  });
+
+  it("books a slot that clears the buffer", async () => {
+    // Busy 8:00-8:45 AM PDT (15:00-15:45Z): buffered it ends at 9:00, exactly
+    // where the slot starts, so they only touch and the booking goes through.
+    stubServer({
+      busyIcs: ["BEGIN:VEVENT", "DTSTART:20261026T150000Z", "DTEND:20261026T154500Z", "END:VEVENT"].join("\r\n"),
+    });
+
+    expect((await post(valid)).status).toBe(200);
+  });
+
   it("returns 409 for a slot before opening", async () => {
     stubServer();
     // 15:30Z is 8:30 AM PDT, half an hour before the first slot.

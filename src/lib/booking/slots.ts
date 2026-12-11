@@ -9,6 +9,15 @@
  */
 
 export const SLOT_MINUTES = 30;
+/**
+ * Travel/overrun padding around anything already on the calendar. A slot is
+ * withheld if it overlaps a busy block grown by this much at each end, so a
+ * call never starts the minute an appointment ends. Matches the engine's
+ * 15 minute buffer, which is what keeps /book from offering the slot right
+ * after an engine-booked call. Applies to calendar events only — the notice
+ * and business-hours rules are unaffected.
+ */
+export const BUFFER_MINUTES = 15;
 /** A call must start at least this far from now. */
 export const NOTICE_MINUTES = 120;
 /** How far ahead the calendar opens. */
@@ -146,14 +155,20 @@ function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: number): b
 
 type ParsedBusy = { start: number; end: number };
 
+/**
+ * Busy blocks as instants, each grown by BUFFER_MINUTES at both ends.
+ * Malformed and zero-length blocks are dropped rather than buffered: a block
+ * that is not a real interval should not close any time.
+ */
 function parseBusy(busy: BusyInterval[] | undefined): ParsedBusy[] {
   if (!busy?.length) return [];
+  const buffer = BUFFER_MINUTES * MS_PER_MINUTE;
   const out: ParsedBusy[] = [];
   for (const b of busy) {
     const start = Date.parse(b.start);
     const end = Date.parse(b.end);
     if (Number.isNaN(start) || Number.isNaN(end) || end <= start) continue;
-    out.push({ start, end });
+    out.push({ start: start - buffer, end: end + buffer });
   }
   return out;
 }
@@ -165,14 +180,18 @@ export type GenerateOpenSlotsInput = {
   toDate: string;
   /** "Now" as a UTC instant; slots are measured against it. */
   now: Date;
-  /** Busy blocks as UTC instants; a slot touching one is withheld. */
+  /**
+   * Busy blocks as UTC instants. A slot is withheld if it overlaps any of them
+   * widened by BUFFER_MINUTES at each end.
+   */
   busy?: BusyInterval[];
 };
 
 /**
  * Every bookable slot in the range: inside business hours, at least
- * NOTICE_MINUTES away, within MAX_DAYS_AHEAD, and clear of every busy block.
- * Busy slots are simply absent — the API never tells a visitor why.
+ * NOTICE_MINUTES away, within MAX_DAYS_AHEAD, and clear of every busy block
+ * plus its BUFFER_MINUTES padding. Busy slots are simply absent — the API
+ * never tells a visitor why.
  */
 export function generateOpenSlots({ fromDate, toDate, now, busy }: GenerateOpenSlotsInput): OpenSlot[] {
   const blocks = parseBusy(busy);

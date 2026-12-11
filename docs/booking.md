@@ -25,8 +25,39 @@ Availability rules live in one place, `src/lib/booking/slots.ts`:
 - Monday to Friday 9 AM to 5 PM, Saturday 9 AM to 12 PM, closed Sundays
 - 30 minute slots on the half hour (last start 4:30 PM weekdays, 11:30 AM Saturday)
 - at least 2 hours' notice, at most 60 days ahead
+- a **15 minute buffer** either side of anything on the calendar (see below)
 - all times `America/Los_Angeles`, converted through `Intl` so they stay correct
   across daylight saving changes
+
+These are Connor's rules for /book and are deliberately not identical to
+`gy-sell-engine`'s auto-booking (15 minute calls, weekdays only, 10 days
+ahead). The buffer is the one rule that was aligned, because without it /book
+offered the slot immediately after an engine-booked call.
+
+### The 15 minute buffer
+
+`BUFFER_MINUTES = 15` in `slots.ts`. A slot `[s, e)` is unavailable when it
+overlaps `[busy.start - 15min, busy.end + 15min)` for any block the calendar
+returned. It applies in both `generateOpenSlots` and `isSlotBookable`, so the
+availability list and the pre-write re-check agree.
+
+Worked example — a 15 minute engine call at 10:00–10:15 Pacific holds
+9:45–10:30 once buffered:
+
+| Slot | Covers | Verdict |
+| --- | --- | --- |
+| 9:00 | 9:00–9:30 | open, ends before 9:45 |
+| 9:30 | 9:30–10:00 | **blocked**, 9:45 falls inside it |
+| 10:00 | 10:00–10:30 | **blocked**, the call itself |
+| 10:30 | 10:30–11:00 | open, starts exactly at the buffer end |
+
+The buffer applies to **calendar events only**. The notice (2 hours) and
+business-hours rules are untouched: a slot exactly 120 minutes out is still
+offered.
+
+Side effect worth knowing: once a /book call is on the calendar it is a
+calendar event like any other, so the next read buffers it too. Two /book calls
+therefore end up with at least a 15 minute gap between them.
 
 ## Modules
 
