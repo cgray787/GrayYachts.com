@@ -1,0 +1,108 @@
+# Book a call (/book)
+
+A visitor picks a 30 minute phone call slot and Connor calls them. The page URL
+is `https://grayyachts.com/book`, which is what goes in the Google Business
+Profile "Booking URL" field.
+
+## How it works
+
+1. **`public/book.html`** is served at `/book` by the Cloudflare asset handler,
+   the same way `public/sell.html` is served at `/sell`. It is `noindex`: the
+   page is for people who already found Connor, not for search.
+2. The page asks **`GET /api/booking/availability?from=&to=`** for the visible
+   month and caches the answer per month. The API returns **only open slots** —
+   busy times never leave the Worker, so the page cannot leak what is on
+   Connor's calendar. A day is highlighted gold only if it has an open slot.
+3. **`POST /api/booking`** takes the booking. The route re-reads free/busy for
+   that day before writing, so a slot taken since page load is rejected with a
+   409 rather than double-booked.
+4. On success the route writes the event to iCloud over CalDAV, inserts a row
+   in `booked_calls`, and sends Connor one owner alert. The visitor sees the
+   confirmation panel. **No email is sent to the visitor.**
+
+Availability rules live in one place, `src/lib/booking/slots.ts`:
+
+- Monday to Friday 9 AM to 5 PM, Saturday 9 AM to 12 PM, closed Sundays
+- 30 minute slots on the half hour (last start 4:30 PM weekdays, 11:30 AM Saturday)
+- at least 2 hours' notice, at most 60 days ahead
+- all times `America/Los_Angeles`, converted through `Intl` so they stay correct
+  across daylight saving changes
+
+## Modules
+
+| File | Role |
+| --- | --- |
+| `src/lib/booking/slots.ts` | Hours, notice, DST-correct Pacific↔UTC, open-slot generation |
+| `src/lib/booking/validate.ts` | Field validation and phone normalization |
+| `src/lib/booking/caldav.ts` | iCloud CalDAV: discovery, free/busy, event write |
+| `src/lib/booking/notify.ts` | The single owner alert via Resend |
+| `src/lib/booking/store.ts` | `booked_calls` insert over Supabase REST |
+
+## Worker secrets
+
+Set with `npx wrangler secret put <NAME>` (names only here; never commit values):
+
+- `ICLOUD_USERNAME` — the Apple ID whose calendars are read and written
+- `ICLOUD_APP_PASSWORD` — an **app-specific password** from appleid.apple.com,
+  not the account password
+- `ICLOUD_BOOKING_CALENDAR` — which calendar new events go to, either a full
+  calendar URL or the calendar's display name (matched case-insensitively)
+
+Already in use elsewhere and reused here:
+
+- `RESEND_API_KEY` — sends the owner alert
+- `SUPABASE_SERVICE_ROLE_KEY` (with `NEXT_PUBLIC_SUPABASE_URL`) — writes the row
+
+If any `ICLOUD_*` secret is missing, both routes answer 503 with
+`"Booking is temporarily unavailable, please call (425) 671-8474."` and the page
+hides the calendar and shows that sentence with a `tel:` link. Nothing silently
+half-works.
+
+## Migration
+
+`supabase/migrations/009_booked_calls.sql` creates `public.booked_calls`
+(service-role only, RLS on with no policies). Apply it by pasting it into the
+Supabase SQL editor, then run the commented verification queries at the bottom
+of the file. Until it is applied, bookings still work — the calendar event is
+the source of truth — but the insert fails and is logged.
+
+## Smoke test after deploy
+
+1. `npx tsx scripts/booking-caldav-check.ts` with the three `ICLOUD_` variables
+   in the environment. Read-only: it prints the calendar names it found, whether
+   the booking calendar resolves, and the number of busy blocks in the next 7
+   days. No event details, no credentials.
+2. Open `https://grayyachts.com/book` on a phone and a desktop. The first day
+   with openings should be preselected and times should be Pacific even if your
+   device is not.
+3. `curl "https://grayyachts.com/api/booking/availability?from=<today>&to=<today+7>"`
+   and confirm `ok: true` with slots, and that no event titles appear.
+4. Book a real slot against a throwaway name. Check: the event appears on the
+   `ICLOUD_BOOKING_CALENDAR` calendar with the lead details in the description
+   and a 15 minute alert; Connor gets one email; a row appears in
+   `booked_calls`. Then delete the test event from the calendar.
+5. Try to book the same slot twice in two tabs. The second should say the time
+   was just taken and refresh that day.
+
+## Known limits
+
+- **Small race between two simultaneous bookings.** The slot is re-checked
+  immediately before the write, but CalDAV has no compare-and-set across the
+  check and the `PUT`. Two people confirming the same slot within the same
+  second can both succeed. At this volume the window is tiny and the cost is a
+  double-booked half hour, so it is accepted rather than solved with a lock.
+- **All-day events are ignored.** An all-day "Out of office" does not block
+  slots; it would otherwise wipe whole days that Connor may still take calls on.
+  Block time with a timed event to make it count as busy.
+- **Cancelled and transparent events are ignored**, matching how calendars
+  treat them: `STATUS:CANCELLED` and `TRANSP:TRANSPARENT` do not hold time.
+- **CalDAV behaviour is unverified against live iCloud.** Everything here is
+  tested against a mocked server; no iCloud credentials existed when it was
+  written. The discovery shape (principal → calendar-home-set → calendars, with
+  the home often on a `pNN-caldav.icloud.com` shard) and the `<c:expand>`
+  recurring-event expansion follow the specs and Apple's documented behaviour,
+  but the first run with real credentials should be treated as the real test —
+  start with the read-only script above.
+- **Free/busy reads every event calendar**, not just the booking one, so a
+  conflict on any calendar hides the slot. Reminder-only (VTODO) calendars are
+  skipped.

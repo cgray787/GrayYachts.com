@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Book a Call with Connor Gray | Gray Yachts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#060a12; --card:#111b2b; --card-2:#16223a;
+    --gold:#C9A96E; --gold-soft:#e0c894;
+    --text:#eef2f8; --muted:#93a3ba; --line:rgba(201,169,110,.22);
+    --err:#f87171;
+    --serif:"Cormorant Garamond",Georgia,"Times New Roman",serif;
+    --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{-webkit-text-size-adjust:100%}
+  body{background:var(--navy);color:var(--text);font-family:var(--sans);line-height:1.55;
+    overflow-x:hidden;-webkit-font-smoothing:antialiased;
+    background-image:radial-gradient(900px 420px at 50% -120px,rgba(201,169,110,.10),transparent 70%)}
+  img{display:block;max-width:100%}
+  button{font:inherit}
+  .wrap{max-width:980px;margin:0 auto;padding:0 20px}
+
+  /* header */
+  .top{padding:34px 0 26px;text-align:center}
+  .mark{width:78px;height:78px;margin:0 auto 22px}
+  .eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);font-weight:600;margin-bottom:12px}
+  h1{font-family:var(--serif);font-weight:500;font-size:clamp(34px,6.4vw,52px);line-height:1.08;letter-spacing:-.01em;margin-bottom:14px}
+  h1 em{font-style:normal;color:var(--gold)}
+  .sub{color:#c3cede;font-size:clamp(15px,2.2vw,17.5px);max-width:56ch;margin:0 auto}
+  .meta{display:flex;gap:10px 22px;flex-wrap:wrap;justify-content:center;margin-top:18px;font-size:13.5px;color:var(--muted)}
+  .meta i{color:var(--gold);font-style:normal;margin-right:7px}
+
+  /* booking card */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;
+    box-shadow:0 24px 60px -30px rgba(0,0,0,.9);margin:8px 0 44px;overflow:hidden}
+  .grid{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr)}
+  .pane{padding:26px 26px 28px}
+  .pane + .pane{border-left:1px solid rgba(255,255,255,.07)}
+  .pane-title{font-family:var(--serif);font-weight:500;font-size:24px;line-height:1.2;margin-bottom:16px}
+
+  /* calendar */
+  .cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+  .cal-month{font-family:var(--serif);font-size:24px;font-weight:500}
+  .nav{width:36px;height:36px;border-radius:10px;background:transparent;border:1px solid var(--line);
+    color:var(--gold);cursor:pointer;font-size:20px;line-height:1;display:flex;align-items:center;justify-content:center}
+  .nav:hover:not([disabled]){background:rgba(201,169,110,.08)}
+  .nav[disabled]{opacity:.3;cursor:default}
+  .dow,.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+  .dow span{text-align:center;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding-bottom:4px}
+  .day{aspect-ratio:1/1;min-height:40px;border-radius:10px;border:1px solid transparent;background:transparent;
+    color:#4a5870;font-size:15px;cursor:default;display:flex;align-items:center;justify-content:center;position:relative}
+  .day.blank{visibility:hidden}
+  .day.open{color:var(--gold-soft);background:rgba(201,169,110,.10);border-color:rgba(201,169,110,.38);cursor:pointer;font-weight:600}
+  .day.open:hover{background:rgba(201,169,110,.20)}
+  .day.open:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .day.sel{background:linear-gradient(180deg,var(--gold-soft),var(--gold));color:#10131a;border-color:var(--gold)}
+  .day.today::after{content:"";position:absolute;bottom:5px;width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.8}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:7px}
+  .sw{width:12px;height:12px;border-radius:4px;display:inline-block}
+  .sw.open{background:rgba(201,169,110,.18);border:1px solid rgba(201,169,110,.5)}
+  .sw.off{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+  .hours{margin-top:14px;font-size:12.5px;color:var(--muted);line-height:1.6}
+  .hours b{color:#c3cede;font-weight:500}
+
+  /* slots */
+  .slots-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:4px}
+  .tz{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);font-weight:600}
+  .slots-sub{font-size:13px;color:var(--muted);margin-bottom:16px}
+  .slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+  .slot{background:var(--card-2);border:1px solid rgba(255,255,255,.09);border-radius:11px;color:var(--text);
+    padding:11px 6px;font-size:14.5px;cursor:pointer;transition:border-color .18s,background .18s;min-height:46px}
+  .slot:hover{border-color:var(--gold)}
+  .slot:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .slot.sel{border-color:var(--gold);background:linear-gradient(180deg,var(--gold-soft),var(--gold));color:#10131a;font-weight:600}
+  .empty{color:var(--muted);font-size:14.5px;padding:18px;border:1px dashed rgba(255,255,255,.1);border-radius:12px;text-align:center}
+
+  /* loading + service notice */
+  .loading{color:var(--muted);font-size:14.5px;padding:18px;text-align:center}
+  .notice{display:none;margin:8px 0 44px;background:var(--card);border:1px solid var(--line);border-radius:16px;
+    padding:30px 26px;text-align:center}
+  .notice.show{display:block}
+  .notice h2{font-family:var(--serif);font-weight:500;font-size:clamp(24px,4.4vw,32px);line-height:1.2;margin-bottom:12px}
+  .notice p{color:#c3cede;font-size:15.5px;max-width:52ch;margin:0 auto}
+  .notice a{color:var(--gold);font-weight:600;text-decoration:none;white-space:nowrap}
+  .notice a:hover{text-decoration:underline;text-underline-offset:3px}
+
+  /* form */
+  .formwrap{border-top:1px solid rgba(255,255,255,.07);padding:26px;display:none}
+  .formwrap.show{display:block}
+  .chosen{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+    background:rgba(201,169,110,.08);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-bottom:20px}
+  .chosen .when{font-size:15px}
+  .chosen .when b{color:var(--gold-soft);font-weight:600}
+  .change{background:none;border:0;color:var(--gold);font-size:13.5px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .fields{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+  .field{margin-bottom:15px}
+  .field.full{grid-column:1 / -1}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:7px;font-weight:500}
+  label .req{color:var(--gold)}
+  input[type=text],input[type=tel],input[type=email]{width:100%;background:#0c1524;border:1px solid rgba(255,255,255,.11);
+    border-radius:11px;padding:14px 16px;color:var(--text);font:inherit;font-size:16px;transition:border-color .18s}
+  input:focus{outline:none;border-color:var(--gold)}
+  input::placeholder{color:#5d6d84}
+  input[aria-invalid="true"]{border-color:var(--err)}
+  .hp{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);
+    clip-path:inset(50%);white-space:nowrap;border:0}
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .seg button{background:var(--card-2);border:1px solid rgba(255,255,255,.09);border-radius:12px;color:var(--text);
+    padding:14px;font-size:15px;cursor:pointer;transition:border-color .18s}
+  .seg button:hover{border-color:var(--gold)}
+  .seg button.sel{border-color:var(--gold);color:var(--gold-soft);background:rgba(201,169,110,.10)}
+  .seg.invalid button{border-color:var(--err)}
+  .errmsg{color:var(--err);font-size:13px;margin-top:6px;display:none}
+  .btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;
+    background:linear-gradient(180deg,var(--gold-soft),var(--gold));color:#10131a;border:0;border-radius:12px;
+    padding:17px 22px;font:inherit;font-size:17px;font-weight:600;cursor:pointer;transition:filter .18s,transform .12s}
+  .btn:hover{filter:brightness(1.07)}
+  .btn:active{transform:scale(.99)}
+  .btn:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+  .btn[disabled]{opacity:.6;cursor:default}
+  .fine{font-size:12px;color:#5d6d84;text-align:center;margin-top:12px}
+
+  /* confirmation */
+  .done{display:none;padding:48px 26px 44px;text-align:center}
+  .done.show{display:block}
+  .check{width:64px;height:64px;border-radius:50%;margin:0 auto 22px;display:flex;align-items:center;justify-content:center;
+    border:1px solid var(--gold);background:rgba(201,169,110,.10);color:var(--gold)}
+  .done h2{font-family:var(--serif);font-weight:500;font-size:clamp(28px,5vw,38px);line-height:1.2;max-width:26ch;margin:0 auto 14px}
+  .done h2 b{font-weight:500;color:var(--gold)}
+  .summary{max-width:440px;margin:22px auto 0;text-align:left;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .summary div{display:flex;justify-content:space-between;gap:16px;padding:11px 16px;font-size:14px;border-top:1px solid rgba(255,255,255,.06)}
+  .summary div:first-child{border-top:0}
+  .summary span:first-child{color:var(--muted)}
+  .summary span:last-child{text-align:right}
+  .done .note{color:var(--muted);font-size:14px;margin-top:20px}
+
+  footer{text-align:center;font-size:12px;color:#5d6d84;padding:30px 20px 40px;line-height:1.7;border-top:1px solid rgba(255,255,255,.07)}
+  .footmark{width:54px;height:54px;margin:0 auto 16px;opacity:.7}
+
+  @media (max-width:820px){
+    .grid{grid-template-columns:1fr}
+    .pane + .pane{border-left:0;border-top:1px solid rgba(255,255,255,.07)}
+    .slots{grid-template-columns:repeat(3,minmax(0,1fr))}
+  }
+  @media (max-width:520px){
+    .wrap{padding:0 16px}
+    .top{padding:26px 0 20px}
+    .mark{width:64px;height:64px;margin-bottom:18px}
+    .pane{padding:20px 16px 22px}
+    .formwrap{padding:20px 16px}
+    .fields{grid-template-columns:1fr}
+    .slots{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+    .day{min-height:38px;font-size:14px}
+    .dow,.days{gap:4px}
+  }
+</style>
+</head>
+<body>
+
+<header class="top wrap">
+  <img class="mark" src="/sell/img/logo-gy.png" alt="Gray Yachts" width="78" height="78">
+  <div class="eyebrow">Book a call</div>
+  <h1>Book a call with <em>Connor Gray</em></h1>
+  <p class="sub">Choose a time for a 30 minute phone call about selling or buying a boat. Connor will call you at the number you provide.</p>
+  <div class="meta">
+    <span><i>&#10003;</i>30 minute phone call</span>
+    <span><i>&#10003;</i>Weekdays and Saturday mornings</span>
+    <span><i>&#10003;</i>No obligation</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- Shown instead of the calendar when availability cannot be read. -->
+  <section class="notice" id="notice" aria-live="polite">
+    <h2>Please call to book a time</h2>
+    <p>Booking is temporarily unavailable, please call <a href="tel:+14256718474">(425) 671-8474</a>.</p>
+  </section>
+
+  <div class="card" id="card">
+    <div id="booking">
+      <div class="grid">
+        <!-- Calendar -->
+        <section class="pane" aria-labelledby="calTitle">
+          <div class="eyebrow">Step 1</div>
+          <h2 class="pane-title" id="calTitle">Select a date</h2>
+          <div class="cal-head">
+            <button class="nav" id="prev" type="button" aria-label="Previous month">&#8249;</button>
+            <div class="cal-month" id="monthLabel" aria-live="polite"></div>
+            <button class="nav" id="next" type="button" aria-label="Next month">&#8250;</button>
+          </div>
+          <div class="dow" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+          <div class="days" id="days" role="grid" aria-label="Calendar"></div>
+          <div class="legend"><span><i class="sw open"></i>Available</span><span><i class="sw off"></i>Unavailable</span></div>
+          <p class="hours"><b>Hours (Pacific):</b><br>Monday to Friday, 9 AM to 5 PM<br>Saturday, 9 AM to 12 PM<br>Closed Sundays</p>
+        </section>
+
+        <!-- Slots -->
+        <section class="pane" aria-labelledby="slotTitle">
+          <div class="eyebrow">Step 2</div>
+          <div class="slots-head">
+            <h2 class="pane-title" id="slotTitle">Select a time</h2>
+            <span class="tz">All times Pacific</span>
+          </div>
+          <p class="slots-sub" id="slotsSub">Choose a date to see available times.</p>
+          <div class="slots" id="slots"></div>
+        </section>
+      </div>
+
+      <!-- Details form -->
+      <section class="formwrap" id="formwrap" aria-labelledby="formTitle">
+        <div class="eyebrow">Step 3</div>
+        <h2 class="pane-title" id="formTitle">Your details</h2>
+        <div class="chosen">
+          <div class="when">Phone call on <b id="chosenWhen"></b> (Pacific)</div>
+          <button class="change" type="button" id="changeTime">Change time</button>
+        </div>
+        <form id="form" novalidate>
+          <div class="fields">
+            <div class="field">
+              <label for="name">Name <span class="req">*</span></label>
+              <input type="text" id="name" name="name" autocomplete="name" placeholder="First and last name">
+            </div>
+            <div class="field">
+              <label for="phone">Phone <span class="req">*</span></label>
+              <input type="tel" id="phone" name="phone" autocomplete="tel" placeholder="(206) 555 0100">
+            </div>
+            <div class="field full">
+              <label for="email">Email <span class="req">*</span></label>
+              <input type="email" id="email" name="email" autocomplete="email" placeholder="you@example.com">
+            </div>
+            <div class="field">
+              <label for="boat">Boat year, make and model <span class="req">*</span></label>
+              <input type="text" id="boat" name="boat" placeholder="For example, 2018 Boston Whaler 280">
+            </div>
+            <div class="field">
+              <label for="location">Boat location <span class="req">*</span></label>
+              <input type="text" id="location" name="location" placeholder="Marina or city">
+            </div>
+            <div class="field full">
+              <label id="intentLabel">Are you selling or buying? <span class="req">*</span></label>
+              <div class="seg" id="intent" role="radiogroup" aria-labelledby="intentLabel">
+                <button type="button" role="radio" aria-checked="false" data-v="Selling">Selling</button>
+                <button type="button" role="radio" aria-checked="false" data-v="Buying">Buying</button>
+              </div>
+              <div class="errmsg" id="intentErr">Please choose selling or buying.</div>
+            </div>
+          </div>
+          <input class="hp" type="text" id="company" name="company" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <div class="errmsg" id="formErr" style="margin-bottom:10px">Please complete the required fields.</div>
+          <button class="btn" type="submit" id="submitBtn">Confirm call</button>
+          <p class="fine">Connor Gray will call you from Gray Yachts at the time you selected.</p>
+        </form>
+      </section>
+    </div>
+
+    <!-- Confirmation -->
+    <section class="done" id="done" aria-live="polite">
+      <div class="check" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+      </div>
+      <h2 id="doneText"></h2>
+      <div class="summary" id="summary"></div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <img class="footmark" src="/sell/img/logo-gy.png" alt="Gray Yachts" width="54" height="54">
+  Gray Yachts &nbsp;&middot;&nbsp; Seattle, Washington<br>
+  Licensed yacht brokerage &middot; Member, Northwest Yacht Brokers Association
+</footer>
+
+<script>
+(function(){
+  var TZ = "America/Los_Angeles";
+  var MAX_DAYS = 60, MONTHS_AHEAD = 2;
+  var MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  var DOW = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  var PHONE_TEXT = "(425) 671-8474";
+
+  // Current date in Pacific, regardless of the visitor's own time zone.
+  function pacificNow(){
+    var p = {};
+    new Intl.DateTimeFormat("en-US",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit",
+      hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date()).forEach(function(x){p[x.type]=x.value;});
+    return {y:+p.year, m:+p.month-1, d:+p.day};
+  }
+  var NOW = pacificNow();
+
+  // Slot start instants are rendered in Pacific too, so a visitor in another
+  // zone sees the same clock time Connor does.
+  var timeFmt = new Intl.DateTimeFormat("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit"});
+  function labelFor(slot){
+    var d = new Date(slot.start);
+    return isNaN(d.getTime()) ? slot.label : timeFmt.format(d);
+  }
+
+  function pad(n){ return String(n).padStart(2,"0"); }
+  function key(y,m,d){ return y+"-"+pad(m+1)+"-"+pad(d); }
+  function dowOf(y,m,d){ return new Date(Date.UTC(y,m,d)).getUTCDay(); }
+  function addDays(y,m,d,n){ var t=new Date(Date.UTC(y,m,d+n)); return {y:t.getUTCFullYear(),m:t.getUTCMonth(),d:t.getUTCDate()}; }
+  function dayIndex(y,m,d){ return Math.round((Date.UTC(y,m,d)-Date.UTC(NOW.y,NOW.m,NOW.d))/86400000); }
+
+  // Open slots by Pacific date, filled in from the API one month at a time.
+  var byDate = {};
+  var monthState = {};            // "YYYY-MM" -> "loading" | "ready" | "error"
+  var view = {y:NOW.y, m:NOW.m};
+  var selDay = null, selSlot = null, intent = null, submitting = false;
+
+  var daysEl = document.getElementById("days"), slotsEl = document.getElementById("slots");
+  var monthLabel = document.getElementById("monthLabel");
+  var prevBtn = document.getElementById("prev"), nextBtn = document.getElementById("next");
+  var slotsSub = document.getElementById("slotsSub");
+  var formwrap = document.getElementById("formwrap");
+  var cardEl = document.getElementById("card"), noticeEl = document.getElementById("notice");
+  var submitBtn = document.getElementById("submitBtn");
+  var formErr = document.getElementById("formErr");
+
+  function monthKey(y,m){ return y+"-"+pad(m+1); }
+  function monthDiff(v){ return (v.y-NOW.y)*12 + (v.m-NOW.m); }
+  function slotsFor(y,m,d){ return byDate[key(y,m,d)] || []; }
+  function hasOpen(y,m,d){ return slotsFor(y,m,d).length > 0; }
+
+  // Booking is off: show the phone number instead of an empty calendar.
+  function showUnavailable(){
+    noticeEl.classList.add("show");
+    cardEl.style.display = "none";
+  }
+
+  function setFormError(text){
+    formErr.textContent = text;
+    formErr.style.display = text ? "block" : "none";
+  }
+
+  /** Fetch one month of open slots, clamped to today..today+60d. */
+  function loadMonth(y,m){
+    var mk = monthKey(y,m);
+    if (monthState[mk] === "loading" || monthState[mk] === "ready") return Promise.resolve();
+    monthState[mk] = "loading";
+
+    var firstIdx = dayIndex(y,m,1);
+    var lastDay = new Date(Date.UTC(y,m+1,0)).getUTCDate();
+    var from = firstIdx < 0 ? key(NOW.y,NOW.m,NOW.d) : key(y,m,1);
+    var horizon = addDays(NOW.y,NOW.m,NOW.d,MAX_DAYS);
+    var to = key(y,m,lastDay);
+    if (dayIndex(y,m,lastDay) > MAX_DAYS) to = key(horizon.y,horizon.m,horizon.d);
+    if (dayIndex(y,m,1) > MAX_DAYS || dayIndex(y,m,lastDay) < 0){
+      monthState[mk] = "ready";
+      return Promise.resolve();
+    }
+
+    renderSlots();
+    return fetch("/api/booking/availability?from=" + from + "&to=" + to, {headers:{Accept:"application/json"}})
+      .then(function(res){
+        if (res.status === 503 || res.status === 502){ monthState[mk] = "error"; showUnavailable(); return null; }
+        if (!res.ok){ monthState[mk] = "error"; return null; }
+        return res.json();
+      })
+      .then(function(data){
+        if (!data || !data.ok || !Array.isArray(data.slots)){ if (monthState[mk] !== "error") monthState[mk] = "error"; renderCal(); renderSlots(); return; }
+        // Replace, never append: this month may be read again after a 409.
+        Object.keys(byDate).forEach(function(k){ if (k >= from && k <= to) delete byDate[k]; });
+        data.slots.forEach(function(s){
+          if (!byDate[s.date]) byDate[s.date] = [];
+          byDate[s.date].push(s);
+        });
+        monthState[mk] = "ready";
+        renderCal();
+        // Land on the first day with openings so times are visible right away.
+        if (!selDay){
+          for (var i = 0; i <= MAX_DAYS; i++){
+            var dt = addDays(NOW.y,NOW.m,NOW.d,i);
+            if (hasOpen(dt.y,dt.m,dt.d)){ selectDay(dt.y,dt.m,dt.d,false); return; }
+          }
+        }
+        renderSlots();
+      })
+      .catch(function(){
+        monthState[mk] = "error";
+        showUnavailable();
+      });
+  }
+
+  /** Read that day's month again, so a slot taken since page load disappears. */
+  function refetchDay(y,m,d){
+    delete byDate[key(y,m,d)];
+    delete monthState[monthKey(y,m)];
+    return loadMonth(y,m);
+  }
+
+  function renderCal(){
+    monthLabel.textContent = MONTHS[view.m] + " " + view.y;
+    prevBtn.disabled = monthDiff(view) <= 0;
+    nextBtn.disabled = monthDiff(view) >= MONTHS_AHEAD;
+    daysEl.innerHTML = "";
+    var first = dowOf(view.y,view.m,1);
+    var count = new Date(Date.UTC(view.y,view.m+1,0)).getUTCDate();
+    for (var b=0;b<first;b++){ var e=document.createElement("div"); e.className="day blank"; daysEl.appendChild(e); }
+    for (var d=1; d<=count; d++){
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "day";
+      btn.textContent = d;
+      var idx = dayIndex(view.y,view.m,d);
+      var open = hasOpen(view.y,view.m,d);
+      if (idx === 0) btn.classList.add("today");
+      if (open){
+        btn.classList.add("open");
+        btn.setAttribute("aria-label", DOW[dowOf(view.y,view.m,d)]+", "+MONTHS[view.m]+" "+d+", available");
+        if (selDay && selDay.y===view.y && selDay.m===view.m && selDay.d===d){ btn.classList.add("sel"); btn.setAttribute("aria-pressed","true"); }
+        (function(dd){ btn.addEventListener("click", function(){ selectDay(view.y,view.m,dd,true); }); })(d);
+      } else {
+        btn.disabled = true;
+        var why = idx < 0 ? "past" : (dowOf(view.y,view.m,d)===0 ? "closed" : "no openings");
+        btn.setAttribute("aria-label", MONTHS[view.m]+" "+d+", "+why);
+      }
+      daysEl.appendChild(btn);
+    }
+  }
+
+  function longDate(y,m,d){ return DOW[dowOf(y,m,d)] + ", " + MONTHS[m] + " " + d; }
+
+  function renderSlots(){
+    slotsEl.innerHTML = "";
+    var state = monthState[monthKey(view.y,view.m)];
+    if (!selDay){
+      if (state === "loading"){
+        slotsSub.textContent = "Loading available times.";
+        var load = document.createElement("p");
+        load.className = "loading";
+        load.textContent = "Loading available times...";
+        slotsEl.appendChild(load);
+        return;
+      }
+      slotsSub.textContent = "Choose a date to see available times.";
+      return;
+    }
+    slotsSub.textContent = longDate(selDay.y,selDay.m,selDay.d) + ". Each call is 30 minutes.";
+    var list = slotsFor(selDay.y,selDay.m,selDay.d);
+    if (!list.length){
+      var none = document.createElement("p");
+      none.className = "empty";
+      none.textContent = "No times left on this date. Please choose another day.";
+      slotsEl.appendChild(none);
+      return;
+    }
+    list.forEach(function(s){
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "slot";
+      b.textContent = labelFor(s);
+      if (selSlot && selSlot.start === s.start) b.classList.add("sel");
+      b.addEventListener("click", function(){ selectSlot(s); });
+      slotsEl.appendChild(b);
+    });
+  }
+
+  function selectDay(y,m,d,scroll){
+    selDay = {y:y,m:m,d:d}; selSlot = null;
+    formwrap.classList.remove("show");
+    renderCal(); renderSlots();
+    if (scroll && window.innerWidth <= 820){
+      document.getElementById("slotTitle").scrollIntoView({behavior:"smooth",block:"start"});
+    }
+  }
+
+  function whenText(){
+    return longDate(selDay.y,selDay.m,selDay.d) + " at " + labelFor(selSlot);
+  }
+
+  function selectSlot(s){
+    selSlot = s;
+    setFormError("");
+    renderSlots();
+    document.getElementById("chosenWhen").textContent = whenText();
+    formwrap.classList.add("show");
+    formwrap.scrollIntoView({behavior:"smooth",block:"start"});
+  }
+
+  function goToMonth(delta){
+    view.m += delta;
+    if (view.m < 0){ view.m = 11; view.y--; }
+    if (view.m > 11){ view.m = 0; view.y++; }
+    renderCal();
+    renderSlots();
+    loadMonth(view.y, view.m);
+  }
+
+  prevBtn.addEventListener("click", function(){ if (monthDiff(view) > 0) goToMonth(-1); });
+  nextBtn.addEventListener("click", function(){ if (monthDiff(view) < MONTHS_AHEAD) goToMonth(1); });
+
+  document.getElementById("changeTime").addEventListener("click", function(){
+    formwrap.classList.remove("show");
+    document.getElementById("slotTitle").scrollIntoView({behavior:"smooth",block:"center"});
+  });
+
+  var intentBox = document.getElementById("intent");
+  intentBox.addEventListener("click", function(e){
+    var b = e.target.closest("button"); if (!b) return;
+    intent = b.dataset.v;
+    intentBox.classList.remove("invalid");
+    document.getElementById("intentErr").style.display = "none";
+    Array.prototype.forEach.call(intentBox.querySelectorAll("button"), function(x){
+      var on = x === b; x.classList.toggle("sel", on); x.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  });
+
+  function fmtPhone(v){
+    var digits = v.replace(/\D/g,"");
+    if (digits.length === 11 && digits[0] === "1") digits = digits.slice(1);
+    if (digits.length === 10) return "(" + digits.slice(0,3) + ") " + digits.slice(3,6) + "-" + digits.slice(6);
+    return v.trim();
+  }
+
+  function showConfirmation(phone, when, values){
+    var h = document.getElementById("doneText");
+    h.textContent = "";
+    h.appendChild(document.createTextNode("You're booked, Connor will call you at "));
+    var bp = document.createElement("b"); bp.textContent = phone; h.appendChild(bp);
+    h.appendChild(document.createTextNode(" on "));
+    var bw = document.createElement("b"); bw.textContent = when + " Pacific"; h.appendChild(bw);
+    h.appendChild(document.createTextNode("."));
+
+    var rows = [["Name", values.name],
+                ["Phone", phone],
+                ["Email", values.email],
+                ["Boat", values.boat],
+                ["Boat location", values.location],
+                ["Selling or buying", values.intentLabel],
+                ["Call", "30 minute phone call"]];
+    var sum = document.getElementById("summary"); sum.innerHTML = "";
+    rows.forEach(function(r){
+      if (!r[1]) return;
+      var div = document.createElement("div");
+      var a = document.createElement("span"); a.textContent = r[0];
+      var b = document.createElement("span"); b.textContent = r[1];
+      div.appendChild(a); div.appendChild(b); sum.appendChild(div);
+    });
+    document.getElementById("booking").style.display = "none";
+    document.getElementById("done").classList.add("show");
+    window.scrollTo({top:0,behavior:"smooth"});
+  }
+
+  document.getElementById("form").addEventListener("submit", function(e){
+    e.preventDefault();
+    if (submitting) return;
+
+    var ok = true;
+    ["name","phone","email","boat","location"].forEach(function(id){
+      var el = document.getElementById(id);
+      var v = el.value.trim();
+      var bad = !v
+        || (id === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))
+        || (id === "phone" && el.value.replace(/\D/g,"").length < 10)
+        || (id !== "phone" && id !== "email" && v.length < 2);
+      el.setAttribute("aria-invalid", bad ? "true" : "false");
+      if (bad) ok = false;
+    });
+    if (!intent){ ok = false; intentBox.classList.add("invalid"); document.getElementById("intentErr").style.display = "block"; }
+    if (!ok){ setFormError("Please complete the required fields."); return; }
+    if (!selSlot){ setFormError("Please choose a time."); return; }
+    setFormError("");
+
+    var values = {
+      name: document.getElementById("name").value.trim(),
+      email: document.getElementById("email").value.trim(),
+      boat: document.getElementById("boat").value.trim(),
+      location: document.getElementById("location").value.trim(),
+      intentLabel: intent
+    };
+    var phone = fmtPhone(document.getElementById("phone").value);
+    var when = whenText();
+    var slot = selSlot, day = selDay;
+
+    submitting = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Booking...";
+
+    fetch("/api/booking", {
+      method: "POST",
+      headers: {"Content-Type":"application/json", Accept:"application/json"},
+      body: JSON.stringify({
+        name: values.name,
+        phone: document.getElementById("phone").value.trim(),
+        email: values.email,
+        boat: values.boat,
+        location: values.location,
+        intent: String(intent).toLowerCase(),
+        slot_start: slot.start,
+        company: document.getElementById("company").value
+      })
+    }).then(function(res){
+      if (res.status === 503 || res.status === 502){ showUnavailable(); return null; }
+      if (res.status === 409){
+        setFormError("That time was just taken. Please choose another time.");
+        formwrap.classList.remove("show");
+        selSlot = null;
+        refetchDay(day.y, day.m, day.d).then(function(){ renderCal(); renderSlots(); });
+        document.getElementById("slotTitle").scrollIntoView({behavior:"smooth",block:"center"});
+        return null;
+      }
+      if (res.status === 429){
+        setFormError("Too many booking attempts from this network. Please wait a few minutes and try again, or call " + PHONE_TEXT + ".");
+        return null;
+      }
+      if (res.status === 400){
+        return res.json().then(function(d){
+          var errors = (d && d.errors) || {};
+          Object.keys(errors).forEach(function(f){
+            var el = document.getElementById(f === "slot_start" ? "name" : f);
+            if (el) el.setAttribute("aria-invalid","true");
+          });
+          setFormError((d && d.error) || "Please check the highlighted fields.");
+          return null;
+        }).catch(function(){ setFormError("Please check the highlighted fields."); return null; });
+      }
+      if (!res.ok){ showUnavailable(); return null; }
+      return res.json();
+    }).then(function(data){
+      if (data && data.ok) showConfirmation(phone, when, values);
+    }).catch(function(){
+      showUnavailable();
+    }).then(function(){
+      submitting = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Confirm call";
+    });
+  });
+
+  renderCal();
+  renderSlots();
+  loadMonth(view.y, view.m);
+})();
+</script>
+</body>
+</html>

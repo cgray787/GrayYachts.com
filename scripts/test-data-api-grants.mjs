@@ -9,7 +9,7 @@ const source=name=>readFileSync(new URL(name,directory),'utf8');
 const clean=sql=>sql.replace(/--[^\n]*/g,'').replace(/\/\*[\s\S]*?\*\//g,'');
 const publicRead=new Set(['service_providers','seo_keywords','seo_performance']);
 const readOnly=new Set(['seo_keywords','seo_performance']);
-const serviceOnly=new Set(['seo_strategy_log','valuation_lead_messages']);
+const serviceOnly=new Set(['seo_strategy_log','valuation_lead_messages','booked_calls']);
 const stubs=['blog_posts','valuation_leads'];
 
 // Replay actual table DDL and grants, with no automatic table grants. External
@@ -37,7 +37,7 @@ test('fresh tables grant exactly the intended role/operation matrix',async()=>{
  try{
   const {rows}=await db.query(`select relname as name from pg_class c join pg_namespace n on n.oid=c.relnamespace
    where n.nspname='public' and c.relkind='r' and relname <> all($1) order by relname`,[stubs]);
-  assert.equal(rows.length,12);
+  assert.equal(rows.length,13);
   for(const {name} of rows){
    for(const role of ['anon','authenticated','service_role'])for(const operation of ['SELECT','INSERT','UPDATE','DELETE']){
     const userAllowed=name==='profiles'?['SELECT','DELETE'].includes(operation):name==='activity_log'?['SELECT','INSERT'].includes(operation):!serviceOnly.has(name)&&(!readOnly.has(name)||operation==='SELECT');
@@ -49,6 +49,7 @@ test('fresh tables grant exactly the intended role/operation matrix',async()=>{
   await db.exec('set role authenticated');
   await assert.rejects(db.query('select * from public.seo_strategy_log'),/permission denied/);
   await assert.rejects(db.query('select * from public.valuation_lead_messages'),/permission denied/);
+  await assert.rejects(db.query('select * from public.booked_calls'),/permission denied/);
   await db.exec('reset role; set role anon');
   await assert.rejects(db.query('select * from public.prospects'),/permission denied/);
   assert.equal((await db.query('select * from public.service_providers')).rows.length,0);

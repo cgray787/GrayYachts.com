@@ -1,0 +1,561 @@
+/**
+ * Minimal iCloud CalDAV client for /book: read free/busy, write one event.
+ *
+ * Plain `fetch` + regex on purpose. The Worker runtime has no XML parser and
+ * cannot run most CalDAV libraries, and the surface we need is small: three
+ * PROPFINDs to discover the calendar home, one REPORT per calendar for busy
+ * times, one PUT to create an event.
+ *
+ * Credentials are an iCloud app-specific password read from the environment.
+ * They are never interpolated into an error message, a log line or a thrown
+ * value — only into the Authorization header.
+ */
+
+import { SLOT_MINUTES, type BusyInterval } from "./slots";
+
+export class CalDavConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CalDavConfigError";
+  }
+}
+
+export class CalDavError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "CalDavError";
+    this.status = status;
+  }
+}
+
+/** The injectable fetch; tests pass a stub, the Worker passes the global. */
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export type CalDavCredentials = {
+  username: string;
+  password: string;
+  /** Full calendar URL, or a display name matched case-insensitively. */
+  bookingCalendar: string;
+};
+
+export type CalendarInfo = { url: string; displayName: string };
+
+export type DiscoveryResult = { calendarHome: string; calendars: CalendarInfo[] };
+
+export type CreatedEvent = { uid: string; url: string; calendarUrl: string };
+
+export type BookingEventInput = {
+  uid: string;
+  start: Date;
+  name: string;
+  phone: string;
+  email: string;
+  boat: string;
+  location: string;
+  intent: "selling" | "buying";
+  /** DTSTAMP; injectable so tests are deterministic. */
+  now?: Date;
+};
+
+const ROOT = "https://caldav.icloud.com/";
+const DISCOVERY_TTL_MS = 10 * 60 * 1000;
+const MS_PER_MINUTE = 60_000;
+
+/** Just the variables this module reads, so tests can pass a bare object. */
+export type CalDavEnv = Record<string, string | undefined>;
+
+/** Read credentials from the Worker environment, or explain what is missing. */
+export function readCredentials(env: CalDavEnv = process.env): CalDavCredentials {
+  const username = env.ICLOUD_USERNAME?.trim();
+  const password = env.ICLOUD_APP_PASSWORD?.trim();
+  const bookingCalendar = env.ICLOUD_BOOKING_CALENDAR?.trim();
+  const missing: string[] = [];
+  if (!username) missing.push("ICLOUD_USERNAME");
+  if (!password) missing.push("ICLOUD_APP_PASSWORD");
+  if (!bookingCalendar) missing.push("ICLOUD_BOOKING_CALENDAR");
+  if (missing.length) throw new CalDavConfigError(`Missing booking configuration: ${missing.join(", ")}`);
+  return { username: username!, password: password!, bookingCalendar: bookingCalendar! };
+}
+
+/** True when every CalDAV variable is present, without throwing. */
+export function bookingConfigured(env: CalDavEnv = process.env): boolean {
+  return Boolean(env.ICLOUD_USERNAME?.trim() && env.ICLOUD_APP_PASSWORD?.trim() && env.ICLOUD_BOOKING_CALENDAR?.trim());
+}
+
+function authHeader(creds: CalDavCredentials): string {
+  return `Basic ${btoa(`${creds.username}:${creds.password}`)}`;
+}
+
+async function dav(
+  fetchImpl: FetchLike,
+  url: string,
+  init: { method: string; body?: string; headers?: Record<string, string> },
+  creds: CalDavCredentials,
+): Promise<{ res: Response; text: string }> {
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: init.method,
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Authorization: authHeader(creds),
+        "Content-Type": "application/xml; charset=utf-8",
+        ...init.headers,
+      },
+      body: init.body,
+    });
+  } catch {
+    // Deliberately not including the caught value: it can echo the request.
+    throw new CalDavError(`Calendar request failed: ${init.method} could not reach the calendar server`);
+  }
+  const text = await res.text().catch(() => "");
+  return { res, text };
+}
+
+/** Resolve an href from a multistatus against the URL that returned it. */
+function resolveHref(href: string, base: string): string {
+  return new URL(href.trim(), base).toString();
+}
+
+function tagContents(xml: string, localName: string): string[] {
+  const re = new RegExp(`<(?:[a-zA-Z0-9_-]+:)?${localName}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[a-zA-Z0-9_-]+:)?${localName}>`, "gi");
+  const out: string[] = [];
+  for (const m of xml.matchAll(re)) out.push(m[1]);
+  return out;
+}
+
+function firstHref(xml: string): string | null {
+  const m = xml.match(/<(?:[a-zA-Z0-9_-]+:)?href(?:\s[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?href>/i);
+  return m ? m[1].trim() : null;
+}
+
+/** Split a multistatus body into its <response> elements. */
+function responses(xml: string): string[] {
+  return tagContents(xml, "response");
+}
+
+function decodeXml(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+let discoveryCache: { at: number; key: string; value: DiscoveryResult } | null = null;
+
+/** Exposed for tests; the 10 minute TTL otherwise leaks state between cases. */
+export function clearDiscoveryCache(): void {
+  discoveryCache = null;
+}
+
+/**
+ * current-user-principal -> calendar-home-set -> the VEVENT calendars under it.
+ * iCloud answers the first PROPFIND from caldav.icloud.com but puts the real
+ * home on a sharded host (pNN-caldav.icloud.com), so every href is resolved
+ * against the response URL rather than assumed to be on the same host.
+ */
+export async function discover(
+  creds: CalDavCredentials,
+  fetchImpl: FetchLike,
+  options: { force?: boolean; now?: number } = {},
+): Promise<DiscoveryResult> {
+  const nowMs = options.now ?? Date.now();
+  const key = `${creds.username}|${creds.bookingCalendar}`;
+  if (!options.force && discoveryCache && discoveryCache.key === key && nowMs - discoveryCache.at < DISCOVERY_TTL_MS) {
+    return discoveryCache.value;
+  }
+
+  const principalBody =
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    '<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>';
+  const principalRes = await dav(
+    fetchImpl,
+    ROOT,
+    { method: "PROPFIND", body: principalBody, headers: { Depth: "0" } },
+    creds,
+  );
+  if (principalRes.res.status !== 207 && !principalRes.res.ok) {
+    throw new CalDavError("Calendar discovery failed at the principal step", principalRes.res.status);
+  }
+  const principalBlock = tagContents(principalRes.text, "current-user-principal").join("");
+  const principalHref = firstHref(principalBlock) ?? firstHref(principalRes.text);
+  if (!principalHref) throw new CalDavError("Calendar discovery returned no principal");
+  const principalUrl = resolveHref(principalHref, principalRes.res.url || ROOT);
+
+  const homeBody =
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+    "<d:prop><c:calendar-home-set/></d:prop></d:propfind>";
+  const homeRes = await dav(
+    fetchImpl,
+    principalUrl,
+    { method: "PROPFIND", body: homeBody, headers: { Depth: "0" } },
+    creds,
+  );
+  if (homeRes.res.status !== 207 && !homeRes.res.ok) {
+    throw new CalDavError("Calendar discovery failed at the home-set step", homeRes.res.status);
+  }
+  const homeBlock = tagContents(homeRes.text, "calendar-home-set").join("");
+  const homeHref = firstHref(homeBlock);
+  if (!homeHref) throw new CalDavError("Calendar discovery returned no calendar home");
+  const calendarHome = resolveHref(homeHref, homeRes.res.url || principalUrl);
+
+  const listBody =
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+    "<d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/></d:prop></d:propfind>";
+  const listRes = await dav(
+    fetchImpl,
+    calendarHome,
+    { method: "PROPFIND", body: listBody, headers: { Depth: "1" } },
+    creds,
+  );
+  if (listRes.res.status !== 207 && !listRes.res.ok) {
+    throw new CalDavError("Calendar listing failed", listRes.res.status);
+  }
+
+  const calendars: CalendarInfo[] = [];
+  for (const block of responses(listRes.text)) {
+    const href = firstHref(block);
+    if (!href) continue;
+    const isCalendar = /<(?:[a-zA-Z0-9_-]+:)?calendar(?:\s[^>]*)?\/>/i.test(block);
+    if (!isCalendar) continue;
+    const components = tagContents(block, "supported-calendar-component-set").join("");
+    // A calendar with no component set advertised still accepts events; only
+    // skip when it advertises components and VEVENT is not among them.
+    if (components && !/name="VEVENT"/i.test(components)) continue;
+    const url = resolveHref(href, listRes.res.url || calendarHome);
+    if (url.replace(/\/$/, "") === calendarHome.replace(/\/$/, "")) continue;
+    const displayName = decodeXml(tagContents(block, "displayname")[0] ?? "").trim();
+    calendars.push({ url, displayName });
+  }
+
+  const value: DiscoveryResult = { calendarHome, calendars };
+  discoveryCache = { at: nowMs, key, value };
+  return value;
+}
+
+/** The calendar named by ICLOUD_BOOKING_CALENDAR: full URL or display name. */
+export function resolveBookingCalendar(
+  calendars: CalendarInfo[],
+  bookingCalendar: string,
+): CalendarInfo | null {
+  const wanted = bookingCalendar.trim();
+  if (/^https?:\/\//i.test(wanted)) {
+    const norm = (u: string) => u.replace(/\/$/, "").toLowerCase();
+    return calendars.find(c => norm(c.url) === norm(wanted)) ?? { url: wanted, displayName: wanted };
+  }
+  const lower = wanted.toLowerCase();
+  return calendars.find(c => c.displayName.toLowerCase() === lower) ?? null;
+}
+
+/* ------------------------------ iCalendar parsing ------------------------------ */
+
+/** Undo RFC 5545 line folding: a CRLF followed by a space or tab continues the line. */
+export function unfoldIcs(text: string): string[] {
+  const raw = text.replace(/\r\n/g, "\n").split("\n");
+  const lines: string[] = [];
+  for (const line of raw) {
+    if (/^[ \t]/.test(line) && lines.length) lines[lines.length - 1] += line.slice(1);
+    else lines.push(line);
+  }
+  return lines;
+}
+
+function parseIcsDate(value: string, params: Record<string, string>): { ms: number; allDay: boolean } | null {
+  const v = value.trim();
+  if ((params.VALUE ?? "").toUpperCase() === "DATE" || /^\d{8}$/.test(v)) {
+    const m = v.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (!m) return null;
+    return { ms: Date.UTC(+m[1], +m[2] - 1, +m[3]), allDay: true };
+  }
+  const m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s, z] = m;
+  if (z) return { ms: Date.UTC(+y, +mo - 1, +d, +h, +mi, +s), allDay: false };
+  // Floating or TZID form. iCloud expands instances with a TZID; convert the
+  // wall clock through that zone. An unknown zone falls back to UTC rather
+  // than dropping a block that might really be busy.
+  const tzid = params.TZID;
+  const wanted = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
+  if (!tzid) return { ms: wanted, allDay: false };
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tzid,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+    let guess = wanted;
+    for (let i = 0; i < 2; i++) {
+      const p: Record<string, string> = {};
+      for (const part of fmt.formatToParts(new Date(guess))) p[part.type] = part.value;
+      const actual = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+      const drift = wanted - actual;
+      if (drift === 0) break;
+      guess += drift;
+    }
+    return { ms: guess, allDay: false };
+  } catch {
+    return { ms: wanted, allDay: false };
+  }
+}
+
+/** ISO 8601 duration as used by DURATION, e.g. PT1H30M, P1D. */
+export function parseIcsDuration(value: string): number | null {
+  const m = value.trim().match(/^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
+  if (!m) return null;
+  const sign = m[1] === "-" ? -1 : 1;
+  const [w, d, h, mi, s] = [m[2], m[3], m[4], m[5], m[6]].map(x => (x ? Number(x) : 0));
+  const ms = ((w * 7 + d) * 86400 + h * 3600 + mi * 60 + s) * 1000;
+  if (ms === 0) return null;
+  return sign * ms;
+}
+
+function splitLine(line: string): { name: string; params: Record<string, string>; value: string } | null {
+  const colon = line.indexOf(":");
+  if (colon < 0) return null;
+  const left = line.slice(0, colon);
+  const value = line.slice(colon + 1);
+  const bits = left.split(";");
+  const name = bits[0].toUpperCase();
+  const params: Record<string, string> = {};
+  for (const bit of bits.slice(1)) {
+    const eq = bit.indexOf("=");
+    if (eq < 0) continue;
+    params[bit.slice(0, eq).toUpperCase()] = bit.slice(eq + 1).replace(/^"|"$/g, "");
+  }
+  return { name, params, value };
+}
+
+/**
+ * Busy intervals from an iCalendar document. Ignores all-day events (they are
+ * markers like "Out of office", not calls), cancelled events and anything
+ * marked TRANSP:TRANSPARENT, which by definition does not block time.
+ */
+export function parseBusyFromIcs(ics: string): BusyInterval[] {
+  const out: BusyInterval[] = [];
+  let inEvent = false;
+  let start: { ms: number; allDay: boolean } | null = null;
+  let end: { ms: number; allDay: boolean } | null = null;
+  let duration: number | null = null;
+  let skip = false;
+
+  for (const line of unfoldIcs(ics)) {
+    const trimmed = line.trim();
+    if (/^BEGIN:VEVENT$/i.test(trimmed)) {
+      inEvent = true;
+      start = end = null;
+      duration = null;
+      skip = false;
+      continue;
+    }
+    if (/^END:VEVENT$/i.test(trimmed)) {
+      if (inEvent && !skip && start && !start.allDay) {
+        const endMs = end && !end.allDay ? end.ms : duration !== null ? start.ms + duration : null;
+        if (endMs !== null && endMs > start.ms) {
+          out.push({ start: new Date(start.ms).toISOString(), end: new Date(endMs).toISOString() });
+        }
+      }
+      inEvent = false;
+      continue;
+    }
+    if (!inEvent || skip) continue;
+
+    const parsed = splitLine(trimmed);
+    if (!parsed) continue;
+    const { name, params, value } = parsed;
+    if (name === "DTSTART") start = parseIcsDate(value, params);
+    else if (name === "DTEND") end = parseIcsDate(value, params);
+    else if (name === "DURATION") duration = parseIcsDuration(value);
+    else if (name === "STATUS" && value.trim().toUpperCase() === "CANCELLED") skip = true;
+    else if (name === "TRANSP" && value.trim().toUpperCase() === "TRANSPARENT") skip = true;
+  }
+  return out;
+}
+
+/** Merge overlapping or touching intervals so the slot filter does less work. */
+export function mergeBusy(intervals: BusyInterval[]): BusyInterval[] {
+  const parsed = intervals
+    .map(i => ({ s: Date.parse(i.start), e: Date.parse(i.end) }))
+    .filter(i => !Number.isNaN(i.s) && !Number.isNaN(i.e) && i.e > i.s)
+    .sort((a, b) => a.s - b.s);
+  const out: { s: number; e: number }[] = [];
+  for (const i of parsed) {
+    const last = out[out.length - 1];
+    if (last && i.s <= last.e) last.e = Math.max(last.e, i.e);
+    else out.push({ ...i });
+  }
+  return out.map(i => ({ start: new Date(i.s).toISOString(), end: new Date(i.e).toISOString() }));
+}
+
+function icsStamp(d: Date): string {
+  return d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+}
+
+/* --------------------------------- reading --------------------------------- */
+
+/**
+ * Busy blocks across every VEVENT calendar in the window. `<c:expand>` makes
+ * the server return recurring events as concrete instances, so we never have
+ * to evaluate an RRULE ourselves.
+ */
+export async function fetchBusy(
+  from: Date,
+  to: Date,
+  creds: CalDavCredentials,
+  fetchImpl: FetchLike,
+): Promise<BusyInterval[]> {
+  const { calendars } = await discover(creds, fetchImpl);
+  const targets = calendars.length ? calendars : [];
+  if (!targets.length) return [];
+
+  const startStamp = icsStamp(from);
+  const endStamp = icsStamp(to);
+  const body =
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+    "<d:prop><d:getetag/>" +
+    `<c:calendar-data><c:expand start="${startStamp}" end="${endStamp}"/></c:calendar-data>` +
+    "</d:prop>" +
+    '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">' +
+    `<c:time-range start="${startStamp}" end="${endStamp}"/>` +
+    "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>";
+
+  const all: BusyInterval[] = [];
+  for (const cal of targets) {
+    const { res, text } = await dav(
+      fetchImpl,
+      cal.url,
+      { method: "REPORT", body, headers: { Depth: "1" } },
+      creds,
+    );
+    if (res.status !== 207 && !res.ok) {
+      throw new CalDavError("Calendar free/busy lookup failed", res.status);
+    }
+    for (const chunk of tagContents(text, "calendar-data")) {
+      all.push(...parseBusyFromIcs(decodeXml(chunk)));
+    }
+  }
+  return mergeBusy(all);
+}
+
+/* --------------------------------- writing --------------------------------- */
+
+/** RFC 5545 escaping for a TEXT value. */
+export function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\r\n|\n|\r/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+}
+
+/** Fold to 75 octets per line, continuations prefixed with one space. */
+export function foldIcsLine(line: string): string {
+  const bytes = new TextEncoder().encode(line);
+  if (bytes.length <= 75) return line;
+  const out: string[] = [];
+  let current = "";
+  let currentBytes = 0;
+  // Walk code points so a multi-byte character is never split mid-sequence.
+  for (const ch of line) {
+    const size = new TextEncoder().encode(ch).length;
+    const limit = out.length === 0 ? 75 : 74; // continuations carry a leading space
+    if (currentBytes + size > limit) {
+      out.push(current);
+      current = ch;
+      currentBytes = size;
+    } else {
+      current += ch;
+      currentBytes += size;
+    }
+  }
+  if (current) out.push(current);
+  return out.map((part, i) => (i === 0 ? part : ` ${part}`)).join("\r\n");
+}
+
+/** A complete VCALENDAR for one booked call, ready to PUT. */
+export function buildEventIcs(input: BookingEventInput): string {
+  const start = input.start;
+  const end = new Date(start.getTime() + SLOT_MINUTES * MS_PER_MINUTE);
+  const stamp = input.now ?? start;
+
+  const summary = `Call ${input.name} (${input.boat}), ${input.intent}`;
+  const description = [
+    `Name: ${input.name}`,
+    `Phone: ${input.phone}`,
+    `Email: ${input.email}`,
+    `Boat: ${input.boat}`,
+    `Location: ${input.location}`,
+    `Selling or buying: ${input.intent}`,
+    "Booked via grayyachts.com/book",
+  ].join("\n");
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Gray Yachts//Booking//EN",
+    "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:${input.uid}`,
+    `DTSTAMP:${icsStamp(stamp)}`,
+    `DTSTART:${icsStamp(start)}`,
+    `DTEND:${icsStamp(end)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(description)}`,
+    "STATUS:CONFIRMED",
+    "TRANSP:OPAQUE",
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Call in 15 minutes",
+    "TRIGGER:-PT15M",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ];
+  return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
+}
+
+/** A UID for a new event; crypto.randomUUID exists in Workers and Node 18+. */
+export function newEventUid(): string {
+  return `${crypto.randomUUID()}@grayyachts.com`;
+}
+
+/**
+ * Create the event. `If-None-Match: *` makes the PUT fail rather than
+ * overwrite if that resource somehow already exists.
+ */
+export async function createEvent(
+  input: BookingEventInput,
+  creds: CalDavCredentials,
+  fetchImpl: FetchLike,
+): Promise<CreatedEvent> {
+  const { calendars } = await discover(creds, fetchImpl);
+  const calendar = resolveBookingCalendar(calendars, creds.bookingCalendar);
+  if (!calendar) throw new CalDavError("The configured booking calendar was not found");
+
+  const base = calendar.url.endsWith("/") ? calendar.url : `${calendar.url}/`;
+  const url = `${base}${encodeURIComponent(input.uid)}.ics`;
+
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: "PUT",
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Authorization: authHeader(creds),
+        "Content-Type": "text/calendar; charset=utf-8",
+        "If-None-Match": "*",
+      },
+      body: buildEventIcs(input),
+    });
+  } catch {
+    throw new CalDavError("Could not write the booking to the calendar");
+  }
+  if (!res.ok) throw new CalDavError("Could not write the booking to the calendar", res.status);
+  return { uid: input.uid, url, calendarUrl: calendar.url };
+}

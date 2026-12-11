@@ -1,0 +1,135 @@
+import { NextResponse } from "next/server";
+import { clientIp, rateLimited, rateLimitResponse, BOOKING_LIMIT } from "@/lib/rate-limit";
+import {
+  CalDavError,
+  bookingConfigured,
+  createEvent,
+  fetchBusy,
+  newEventUid,
+  readCredentials,
+} from "@/lib/booking/caldav";
+import { sendOwnerAlert, pacificWhen } from "@/lib/booking/notify";
+import { insertBookedCall } from "@/lib/booking/store";
+import { addDays, isSlotBookable, pacificDateOf } from "@/lib/booking/slots";
+import { validateBooking } from "@/lib/booking/validate";
+
+export const dynamic = "force-dynamic";
+
+const UNAVAILABLE = "Booking is temporarily unavailable, please call (425) 671-8474.";
+const TAKEN = "That time was just taken. Please choose another time.";
+
+const noStore = { "Cache-Control": "no-store" };
+
+type Body = Record<string, unknown> & {
+  /** Honeypot — real visitors never fill this; bots do. */
+  company?: string;
+};
+
+export async function POST(req: Request) {
+  // Rate limit first: this route writes a calendar event, a row and an email.
+  const rl = await rateLimited(clientIp(req), BOOKING_LIMIT);
+  if (rl.limited) return rateLimitResponse(rl);
+
+  let body: Body;
+  try {
+    body = (await req.json()) as Body;
+  } catch {
+    return NextResponse.json(
+      { ok: false, code: "bad_request", error: "Bad request." },
+      { status: 400, headers: noStore },
+    );
+  }
+
+  // Honeypot: answer exactly like a success and do nothing, so a bot gets no
+  // signal about which field trapped it.
+  if (typeof body.company === "string" && body.company.trim()) {
+    return NextResponse.json({ ok: true }, { headers: noStore });
+  }
+
+  const parsed = validateBooking(body);
+  if (!parsed.ok) {
+    return NextResponse.json(
+      { ok: false, code: "invalid", error: "Please check the highlighted fields.", errors: parsed.errors },
+      { status: 400, headers: noStore },
+    );
+  }
+  const booking = parsed.value;
+
+  if (!bookingConfigured()) {
+    return NextResponse.json(
+      { ok: false, code: "booking_unavailable", error: UNAVAILABLE },
+      { status: 503, headers: noStore },
+    );
+  }
+
+  const now = new Date();
+  const start = new Date(Date.parse(booking.slot_start));
+  const creds = readCredentials();
+
+  // Re-read the calendar for that day: the page's slot list may be minutes old
+  // and the slot may have been taken since.
+  let busy;
+  try {
+    const day = pacificDateOf(start);
+    const busyFrom = new Date(Date.parse(`${addDays(day, -1)}T00:00:00Z`));
+    const busyTo = new Date(Date.parse(`${addDays(day, 2)}T00:00:00Z`));
+    busy = await fetchBusy(busyFrom, busyTo, creds, fetch);
+  } catch (e) {
+    console.error("[booking] free/busy re-check failed", e instanceof CalDavError ? e.status ?? "" : "");
+    return NextResponse.json(
+      { ok: false, code: "booking_upstream", error: UNAVAILABLE },
+      { status: 502, headers: noStore },
+    );
+  }
+
+  if (!isSlotBookable(booking.slot_start, now, busy)) {
+    return NextResponse.json(
+      { ok: false, code: "slot_taken", error: TAKEN },
+      { status: 409, headers: noStore },
+    );
+  }
+
+  const uid = newEventUid();
+  try {
+    await createEvent(
+      {
+        uid,
+        start,
+        name: booking.name,
+        phone: booking.phone,
+        email: booking.email,
+        boat: booking.boat,
+        location: booking.location,
+        intent: booking.intent,
+        now,
+      },
+      creds,
+      fetch,
+    );
+  } catch (e) {
+    console.error("[booking] calendar write failed", e instanceof CalDavError ? e.status ?? "" : "");
+    return NextResponse.json(
+      { ok: false, code: "booking_upstream", error: UNAVAILABLE },
+      { status: 502, headers: noStore },
+    );
+  }
+
+  // Past this point the call really is on the calendar, so neither the row nor
+  // the alert may turn the visitor's booking into a failure. Both log instead.
+  try {
+    await insertBookedCall({ ...booking, calendar_event_uid: uid, source: "grayyachts_book" });
+  } catch {
+    console.error("[booking] booked call row not written for calendar event", uid);
+  }
+
+  try {
+    await sendOwnerAlert(booking);
+  } catch {
+    console.error("[booking] owner alert not sent for calendar event", uid);
+  }
+
+  return NextResponse.json(
+    { ok: true, slot_start: booking.slot_start, label: `${pacificWhen(booking.slot_start)} Pacific` },
+    { headers: noStore },
+  );
+}

@@ -1,0 +1,504 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CalDavConfigError,
+  CalDavError,
+  bookingConfigured,
+  buildEventIcs,
+  clearDiscoveryCache,
+  createEvent,
+  escapeIcsText,
+  fetchBusy,
+  foldIcsLine,
+  mergeBusy,
+  newEventUid,
+  parseBusyFromIcs,
+  parseIcsDuration,
+  readCredentials,
+  resolveBookingCalendar,
+  unfoldIcs,
+  type FetchLike,
+} from "./caldav";
+
+const creds = { username: "broker@example.com", password: "app-specific", bookingCalendar: "Bookings" };
+
+/** iCloud answers from caldav.icloud.com, then moves the home to a shard. */
+const PRINCIPAL_XML = `<?xml version="1.0"?>
+<multistatus xmlns="DAV:"><response>
+  <href>/</href>
+  <propstat><prop><current-user-principal><href>/1234567/principal/</href></current-user-principal></prop></propstat>
+</response></multistatus>`;
+
+const HOME_XML = `<?xml version="1.0"?>
+<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><response>
+  <href>/1234567/principal/</href>
+  <propstat><prop><c:calendar-home-set><href>https://p42-caldav.icloud.com/1234567/calendars/</href></c:calendar-home-set></prop></propstat>
+</response></multistatus>`;
+
+const CALENDARS_XML = `<?xml version="1.0"?>
+<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <response>
+    <href>/1234567/calendars/</href>
+    <propstat><prop><displayname></displayname><resourcetype><collection/></resourcetype></prop></propstat>
+  </response>
+  <response>
+    <href>/1234567/calendars/work/</href>
+    <propstat><prop>
+      <displayname>Bookings</displayname>
+      <resourcetype><collection/><c:calendar/></resourcetype>
+      <c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>
+    </prop></propstat>
+  </response>
+  <response>
+    <href>/1234567/calendars/personal/</href>
+    <propstat><prop>
+      <displayname>Personal</displayname>
+      <resourcetype><collection/><c:calendar/></resourcetype>
+      <c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>
+    </prop></propstat>
+  </response>
+  <response>
+    <href>/1234567/calendars/tasks/</href>
+    <propstat><prop>
+      <displayname>Reminders</displayname>
+      <resourcetype><collection/><c:calendar/></resourcetype>
+      <c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>
+    </prop></propstat>
+  </response>
+</multistatus>`;
+
+function report(ics: string) {
+  const escaped = ics.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return `<?xml version="1.0"?>
+<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><response>
+  <href>/1234567/calendars/work/one.ics</href>
+  <propstat><prop><getetag>"1"</getetag><c:calendar-data>${escaped}</c:calendar-data></prop></propstat>
+</response></multistatus>`;
+}
+
+function dav(body: string, url: string, status = 207) {
+  const res = new Response(body, { status, headers: { "Content-Type": "application/xml" } });
+  // Response.url is read-only; discovery resolves relative hrefs against it.
+  Object.defineProperty(res, "url", { value: url });
+  return res;
+}
+
+type Call = { url: string; init?: RequestInit };
+
+/** A fetch stub that walks discovery, then answers REPORT/PUT from `opts`. */
+function fakeServer(opts: { ics?: string; reportStatus?: number; putStatus?: number } = {}) {
+  const calls: Call[] = [];
+  const impl: FetchLike = async (url, init) => {
+    calls.push({ url, init });
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "PROPFIND" && url === "https://caldav.icloud.com/") {
+      return dav(PRINCIPAL_XML, "https://caldav.icloud.com/");
+    }
+    if (method === "PROPFIND" && url.includes("/principal/")) {
+      return dav(HOME_XML, "https://caldav.icloud.com/1234567/principal/");
+    }
+    if (method === "PROPFIND") {
+      return dav(CALENDARS_XML, "https://p42-caldav.icloud.com/1234567/calendars/");
+    }
+    if (method === "REPORT") {
+      if (opts.reportStatus && opts.reportStatus >= 400) return dav("error", url, opts.reportStatus);
+      return dav(report(opts.ics ?? "BEGIN:VCALENDAR\r\nEND:VCALENDAR"), url);
+    }
+    if (method === "PUT") {
+      return new Response("", { status: opts.putStatus ?? 201 });
+    }
+    return new Response("", { status: 405 });
+  };
+  return { impl, calls };
+}
+
+beforeEach(() => {
+  clearDiscoveryCache();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  clearDiscoveryCache();
+});
+
+describe("credentials", () => {
+  it("throws CalDavConfigError naming every missing variable", () => {
+    expect(() => readCredentials({})).toThrow(CalDavConfigError);
+    try {
+      readCredentials({});
+    } catch (e) {
+      const message = (e as Error).message;
+      expect(message).toContain("ICLOUD_USERNAME");
+      expect(message).toContain("ICLOUD_APP_PASSWORD");
+      expect(message).toContain("ICLOUD_BOOKING_CALENDAR");
+    }
+  });
+
+  it("throws when only the password is missing, and never echoes a value", () => {
+    const env = { ICLOUD_USERNAME: "u@example.com", ICLOUD_BOOKING_CALENDAR: "Bookings" };
+    try {
+      readCredentials(env);
+      throw new Error("expected a throw");
+    } catch (e) {
+      expect(e).toBeInstanceOf(CalDavConfigError);
+      expect((e as Error).message).toContain("ICLOUD_APP_PASSWORD");
+      expect((e as Error).message).not.toContain("u@example.com");
+    }
+  });
+
+  it("treats blank values as missing", () => {
+    expect(
+      bookingConfigured({ ICLOUD_USERNAME: " ", ICLOUD_APP_PASSWORD: "p", ICLOUD_BOOKING_CALENDAR: "c" }),
+    ).toBe(false);
+    expect(
+      bookingConfigured({ ICLOUD_USERNAME: "u", ICLOUD_APP_PASSWORD: "p", ICLOUD_BOOKING_CALENDAR: "c" }),
+    ).toBe(true);
+  });
+
+  it("reads from process.env by default", () => {
+    vi.stubEnv("ICLOUD_USERNAME", "u@example.com");
+    vi.stubEnv("ICLOUD_APP_PASSWORD", "secret");
+    vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+    expect(bookingConfigured()).toBe(true);
+    expect(readCredentials().bookingCalendar).toBe("Bookings");
+  });
+});
+
+describe("ICS parsing", () => {
+  it("reads a UTC event", () => {
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:a", "DTSTART:20261026T170000Z", "DTEND:20261026T173000Z", "END:VEVENT", "END:VCALENDAR"].join("\r\n"),
+    );
+    expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+  });
+
+  it("reads a TZID event by converting its wall clock", () => {
+    const busy = parseBusyFromIcs(
+      [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T103000",
+        "END:VEVENT",
+      ].join("\r\n"),
+    );
+    // 10:00 Pacific on 2026-10-26 is PDT, so 17:00Z.
+    expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+  });
+
+  it("unfolds a folded line before parsing it", () => {
+    expect(unfoldIcs("DTSTART:2026102\r\n 6T170000Z")).toEqual(["DTSTART:20261026T170000Z"]);
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:2026102", " 6T170000Z", "DTEND:20261026T1", "\t73000Z", "END:VEVENT"].join("\r\n"),
+    );
+    expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+  });
+
+  it("derives the end from DURATION when DTEND is absent", () => {
+    const busy = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "DURATION:PT1H30M", "END:VEVENT"].join("\r\n"),
+    );
+    expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:30:00.000Z" }]);
+    expect(parseIcsDuration("PT30M")).toBe(1_800_000);
+    expect(parseIcsDuration("P1D")).toBe(86_400_000);
+    expect(parseIcsDuration("nonsense")).toBeNull();
+  });
+
+  it("ignores all-day events", () => {
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261026", "DTEND;VALUE=DATE:20261027", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([]);
+    expect(parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026", "DTEND:20261027", "END:VEVENT"].join("\r\n"))).toEqual([]);
+  });
+
+  it("ignores cancelled and transparent events", () => {
+    const cancelled = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "DTEND:20261026T173000Z", "STATUS:CANCELLED", "END:VEVENT"].join("\r\n"),
+    );
+    const transparent = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "DTEND:20261026T173000Z", "TRANSP:TRANSPARENT", "END:VEVENT"].join("\r\n"),
+    );
+    expect(cancelled).toEqual([]);
+    expect(transparent).toEqual([]);
+  });
+
+  it("keeps a confirmed opaque event alongside ignored ones", () => {
+    const busy = parseBusyFromIcs(
+      [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "DTSTART:20261026T170000Z",
+        "DTEND:20261026T173000Z",
+        "STATUS:CANCELLED",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "DTSTART:20261026T180000Z",
+        "DTEND:20261026T190000Z",
+        "STATUS:CONFIRMED",
+        "TRANSP:OPAQUE",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    );
+    expect(busy).toEqual([{ start: "2026-10-26T18:00:00.000Z", end: "2026-10-26T19:00:00.000Z" }]);
+  });
+
+  it("skips an event with no usable end", () => {
+    expect(parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "END:VEVENT"].join("\r\n"))).toEqual([]);
+    expect(
+      parseBusyFromIcs(
+        ["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "DTEND:20261026T170000Z", "END:VEVENT"].join("\r\n"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("merges overlapping and touching intervals", () => {
+    expect(
+      mergeBusy([
+        { start: "2026-10-26T17:00:00Z", end: "2026-10-26T17:30:00Z" },
+        { start: "2026-10-26T17:15:00Z", end: "2026-10-26T18:00:00Z" },
+        { start: "2026-10-26T18:00:00Z", end: "2026-10-26T18:30:00Z" },
+        { start: "2026-10-26T20:00:00Z", end: "2026-10-26T21:00:00Z" },
+      ]),
+    ).toEqual([
+      { start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:30:00.000Z" },
+      { start: "2026-10-26T20:00:00.000Z", end: "2026-10-26T21:00:00.000Z" },
+    ]);
+  });
+});
+
+describe("buildEventIcs", () => {
+  const input = {
+    uid: "abc-123@grayyachts.com",
+    start: new Date("2026-10-26T17:00:00Z"),
+    name: "Connor Buyer",
+    phone: "(425) 555-0100",
+    email: "buyer@example.com",
+    boat: "2018 Boston Whaler 280",
+    location: "Shilshole Bay Marina",
+    intent: "selling" as const,
+    now: new Date("2026-10-20T12:00:00Z"),
+  };
+
+  it("builds a 30 minute VEVENT with the expected fields", () => {
+    const ics = buildEventIcs(input);
+    expect(ics).toContain("BEGIN:VCALENDAR");
+    expect(ics).toContain("UID:abc-123@grayyachts.com");
+    expect(ics).toContain("DTSTAMP:20261020T120000Z");
+    expect(ics).toContain("DTSTART:20261026T170000Z");
+    expect(ics).toContain("DTEND:20261026T173000Z");
+    expect(ics).toContain("END:VCALENDAR");
+    expect(ics.endsWith("\r\n")).toBe(true);
+  });
+
+  it("writes the summary as Call <name> (<boat>), <intent>", () => {
+    expect(buildEventIcs(input)).toContain("SUMMARY:Call Connor Buyer (2018 Boston Whaler 280)\\, selling");
+    expect(buildEventIcs({ ...input, intent: "buying" })).toContain("\\, buying");
+  });
+
+  it("includes the lead details and the source line in the description", () => {
+    const ics = buildEventIcs(input).replace(/\r\n /g, "");
+    expect(ics).toContain("Name: Connor Buyer");
+    expect(ics).toContain("Phone: (425) 555-0100");
+    expect(ics).toContain("Email: buyer@example.com");
+    expect(ics).toContain("Boat: 2018 Boston Whaler 280");
+    expect(ics).toContain("Location: Shilshole Bay Marina");
+    expect(ics).toContain("Selling or buying: selling");
+    expect(ics).toContain("Booked via grayyachts.com/book");
+  });
+
+  it("includes a 15 minute alarm", () => {
+    const ics = buildEventIcs(input);
+    expect(ics).toContain("BEGIN:VALARM");
+    expect(ics).toContain("TRIGGER:-PT15M");
+    expect(ics).toContain("END:VALARM");
+  });
+
+  it("escapes backslash, comma, semicolon and newline per RFC 5545", () => {
+    expect(escapeIcsText("a\\b")).toBe("a\\\\b");
+    expect(escapeIcsText("a,b")).toBe("a\\,b");
+    expect(escapeIcsText("a;b")).toBe("a\\;b");
+    expect(escapeIcsText("a\nb")).toBe("a\\nb");
+    expect(escapeIcsText("a\r\nb")).toBe("a\\nb");
+
+    const ics = buildEventIcs({ ...input, name: "Smith; Jones, Ltd\\Co", location: "Pier 9\nSeattle" });
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain("Smith\\; Jones\\, Ltd\\\\Co");
+    expect(unfolded).toContain("Pier 9\\nSeattle");
+    // The raw newline must not survive into the body.
+    expect(ics.split("\r\n").some(l => l === "Seattle")).toBe(false);
+  });
+
+  it("folds lines to 75 octets with a single leading space", () => {
+    const ics = buildEventIcs({ ...input, boat: "A very long boat description ".repeat(5).trim() });
+    for (const line of ics.split("\r\n")) {
+      expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    }
+    expect(ics).toMatch(/\r\n /);
+    // Unfolding restores the original content.
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain("A very long boat description");
+  });
+
+  it("folds without splitting a multi-byte character", () => {
+    const folded = foldIcsLine(`SUMMARY:${"é".repeat(60)}`);
+    for (const line of folded.split("\r\n")) {
+      expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    }
+    expect(folded.replace(/\r\n /g, "")).toBe(`SUMMARY:${"é".repeat(60)}`);
+  });
+
+  it("leaves a short line unfolded", () => {
+    expect(foldIcsLine("SUMMARY:short")).toBe("SUMMARY:short");
+  });
+
+  it("mints a UID on the grayyachts.com domain", () => {
+    const uid = newEventUid();
+    expect(uid.endsWith("@grayyachts.com")).toBe(true);
+    expect(uid).not.toBe(newEventUid());
+  });
+});
+
+describe("resolveBookingCalendar", () => {
+  const calendars = [
+    { url: "https://p42-caldav.icloud.com/1234567/calendars/work/", displayName: "Bookings" },
+    { url: "https://p42-caldav.icloud.com/1234567/calendars/personal/", displayName: "Personal" },
+  ];
+
+  it("matches a display name case-insensitively", () => {
+    expect(resolveBookingCalendar(calendars, "bookings")?.url).toBe(calendars[0].url);
+    expect(resolveBookingCalendar(calendars, "BOOKINGS")?.url).toBe(calendars[0].url);
+  });
+
+  it("matches a full calendar URL", () => {
+    expect(resolveBookingCalendar(calendars, calendars[1].url)?.displayName).toBe("Personal");
+  });
+
+  it("returns null when the name is not found", () => {
+    expect(resolveBookingCalendar(calendars, "Nope")).toBeNull();
+  });
+});
+
+describe("fetchBusy", () => {
+  const from = new Date("2026-10-26T00:00:00Z");
+  const to = new Date("2026-10-27T00:00:00Z");
+
+  it("discovers the home, reports per VEVENT calendar and returns merged busy times", async () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "DTSTART:20261026T170000Z",
+      "DTEND:20261026T173000Z",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const { impl, calls } = fakeServer({ ics });
+
+    const busy = await fetchBusy(from, to, creds, impl);
+
+    const methods = calls.map(c => (c.init?.method ?? "GET").toUpperCase());
+    expect(methods.filter(m => m === "PROPFIND")).toHaveLength(3);
+    // Two VEVENT calendars; the VTODO one and the home collection are skipped.
+    expect(methods.filter(m => m === "REPORT")).toHaveLength(2);
+    // Each calendar contributed the same block, merged to one.
+    expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+  });
+
+  it("asks the server to expand recurring events inside a time range", async () => {
+    const { impl, calls } = fakeServer();
+    await fetchBusy(from, to, creds, impl);
+    const reportBody = String(calls.find(c => c.init?.method === "REPORT")?.init?.body ?? "");
+    expect(reportBody).toContain("calendar-query");
+    expect(reportBody).toContain("expand");
+    expect(reportBody).toContain('name="VEVENT"');
+    expect(reportBody).toContain("time-range");
+    expect(reportBody).toContain('start="20261026T000000Z"');
+  });
+
+  it("resolves the sharded calendar home from the response URL", async () => {
+    const { impl, calls } = fakeServer();
+    await fetchBusy(from, to, creds, impl);
+    const reports = calls.filter(c => c.init?.method === "REPORT").map(c => c.url);
+    expect(reports.every(u => u.startsWith("https://p42-caldav.icloud.com/1234567/calendars/"))).toBe(true);
+  });
+
+  it("sends Basic auth and never leaks the password into a thrown message", async () => {
+    const { impl, calls } = fakeServer({ reportStatus: 500 });
+    await expect(fetchBusy(from, to, creds, impl)).rejects.toThrow(CalDavError);
+    try {
+      await fetchBusy(from, to, creds, impl);
+    } catch (e) {
+      expect((e as Error).message).not.toContain(creds.password);
+      expect((e as Error).message).not.toContain(creds.username);
+    }
+    const auth = (calls[0].init?.headers as Record<string, string>).Authorization;
+    expect(auth).toBe(`Basic ${btoa(`${creds.username}:${creds.password}`)}`);
+  });
+
+  it("caches discovery for repeated lookups", async () => {
+    const { impl, calls } = fakeServer();
+    await fetchBusy(from, to, creds, impl);
+    await fetchBusy(from, to, creds, impl);
+    expect(calls.filter(c => (c.init?.method ?? "").toUpperCase() === "PROPFIND")).toHaveLength(3);
+    expect(calls.filter(c => c.init?.method === "REPORT")).toHaveLength(4);
+  });
+
+  it("throws CalDavError when the network call itself fails", async () => {
+    const impl: FetchLike = async () => {
+      throw new Error("socket closed: Basic c2VjcmV0");
+    };
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).not.toContain("c2VjcmV0");
+  });
+
+  it("throws CalDavError when discovery returns no principal", async () => {
+    const impl: FetchLike = async url => dav("<multistatus xmlns='DAV:'></multistatus>", url);
+    await expect(fetchBusy(from, to, creds, impl)).rejects.toThrow(CalDavError);
+  });
+});
+
+describe("createEvent", () => {
+  const input = {
+    uid: "abc-123@grayyachts.com",
+    start: new Date("2026-10-26T17:00:00Z"),
+    name: "Connor Buyer",
+    phone: "(425) 555-0100",
+    email: "buyer@example.com",
+    boat: "2018 Boston Whaler 280",
+    location: "Shilshole Bay Marina",
+    intent: "selling" as const,
+    now: new Date("2026-10-20T12:00:00Z"),
+  };
+
+  it("PUTs the event to the named calendar with If-None-Match", async () => {
+    const { impl, calls } = fakeServer();
+    const result = await createEvent(input, creds, impl);
+
+    const put = calls.find(c => c.init?.method === "PUT");
+    expect(put?.url).toBe("https://p42-caldav.icloud.com/1234567/calendars/work/abc-123%40grayyachts.com.ics");
+    const headers = put?.init?.headers as Record<string, string>;
+    expect(headers["Content-Type"]).toBe("text/calendar; charset=utf-8");
+    expect(headers["If-None-Match"]).toBe("*");
+    expect(String(put?.init?.body)).toContain("BEGIN:VEVENT");
+    expect(result).toMatchObject({ uid: input.uid, calendarUrl: "https://p42-caldav.icloud.com/1234567/calendars/work/" });
+  });
+
+  it("writes to a calendar given as a full URL", async () => {
+    const { impl, calls } = fakeServer();
+    await createEvent(input, { ...creds, bookingCalendar: "https://p42-caldav.icloud.com/1234567/calendars/personal/" }, impl);
+    expect(calls.find(c => c.init?.method === "PUT")?.url).toContain("/calendars/personal/");
+  });
+
+  it("throws CalDavError when the configured calendar is not found", async () => {
+    const { impl } = fakeServer();
+    await expect(createEvent(input, { ...creds, bookingCalendar: "Missing" }, impl)).rejects.toThrow(CalDavError);
+  });
+
+  it("throws CalDavError with the status when the PUT is rejected", async () => {
+    const { impl } = fakeServer({ putStatus: 412 });
+    const error = await createEvent(input, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as CalDavError).status).toBe(412);
+    expect((error as Error).message).not.toContain(creds.password);
+  });
+});
