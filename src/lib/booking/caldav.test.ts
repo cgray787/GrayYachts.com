@@ -126,39 +126,52 @@ describe("credentials", () => {
       readCredentials({});
     } catch (e) {
       const message = (e as Error).message;
-      expect(message).toContain("ICLOUD_USERNAME");
-      expect(message).toContain("ICLOUD_APP_PASSWORD");
-      expect(message).toContain("ICLOUD_BOOKING_CALENDAR");
+      expect(message).toContain("ICLOUD_CALDAV_USER");
+      expect(message).toContain("ICLOUD_CALDAV_APP_PASSWORD");
+      expect(message).toContain("ICLOUD_CALENDAR_NAME");
     }
   });
 
   it("throws when only the password is missing, and never echoes a value", () => {
-    const env = { ICLOUD_USERNAME: "u@example.com", ICLOUD_BOOKING_CALENDAR: "Bookings" };
+    const env = { ICLOUD_CALDAV_USER: "u@example.com", ICLOUD_CALENDAR_NAME: "Bookings" };
     try {
       readCredentials(env);
       throw new Error("expected a throw");
     } catch (e) {
       expect(e).toBeInstanceOf(CalDavConfigError);
-      expect((e as Error).message).toContain("ICLOUD_APP_PASSWORD");
+      expect((e as Error).message).toContain("ICLOUD_CALDAV_APP_PASSWORD");
       expect((e as Error).message).not.toContain("u@example.com");
     }
   });
 
   it("treats blank values as missing", () => {
     expect(
-      bookingConfigured({ ICLOUD_USERNAME: " ", ICLOUD_APP_PASSWORD: "p", ICLOUD_BOOKING_CALENDAR: "c" }),
+      bookingConfigured({ ICLOUD_CALDAV_USER: " ", ICLOUD_CALDAV_APP_PASSWORD: "p", ICLOUD_CALENDAR_NAME: "c" }),
     ).toBe(false);
     expect(
-      bookingConfigured({ ICLOUD_USERNAME: "u", ICLOUD_APP_PASSWORD: "p", ICLOUD_BOOKING_CALENDAR: "c" }),
+      bookingConfigured({ ICLOUD_CALDAV_USER: "u", ICLOUD_CALDAV_APP_PASSWORD: "p", ICLOUD_CALENDAR_NAME: "c" }),
     ).toBe(true);
   });
 
   it("reads from process.env by default", () => {
-    vi.stubEnv("ICLOUD_USERNAME", "u@example.com");
-    vi.stubEnv("ICLOUD_APP_PASSWORD", "secret");
-    vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+    vi.stubEnv("ICLOUD_CALDAV_USER", "u@example.com");
+    vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "secret");
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "Bookings");
     expect(bookingConfigured()).toBe(true);
     expect(readCredentials().bookingCalendar).toBe("Bookings");
+  });
+
+  it("does not fall back to the old ICLOUD_USERNAME/_APP_PASSWORD/_BOOKING_CALENDAR names", () => {
+    // These three names were never bound; the canonical ones in Infisical
+    // /cloudflare are ICLOUD_CALDAV_USER/_CALDAV_APP_PASSWORD/_CALENDAR_NAME,
+    // shared with the engine. Reading both would duplicate the credential.
+    const legacy = {
+      ICLOUD_USERNAME: "u@example.com",
+      ICLOUD_APP_PASSWORD: "p",
+      ICLOUD_BOOKING_CALENDAR: "Work",
+    };
+    expect(bookingConfigured(legacy)).toBe(false);
+    expect(() => readCredentials(legacy)).toThrow(CalDavConfigError);
   });
 });
 
@@ -369,12 +382,29 @@ describe("resolveBookingCalendar", () => {
     expect(resolveBookingCalendar(calendars, "BOOKINGS")?.url).toBe(calendars[0].url);
   });
 
-  it("matches a full calendar URL", () => {
+  it("matches a full calendar URL that is one of the discovered calendars", () => {
     expect(resolveBookingCalendar(calendars, calendars[1].url)?.displayName).toBe("Personal");
+    // A trailing-slash difference still resolves to the same calendar.
+    expect(resolveBookingCalendar(calendars, calendars[1].url.replace(/\/$/, ""))?.displayName).toBe("Personal");
   });
 
   it("returns null when the name is not found", () => {
     expect(resolveBookingCalendar(calendars, "Nope")).toBeNull();
+  });
+
+  it("rejects a URL that is not one of the discovered calendars", () => {
+    // A mistyped or tampered value must never become a write target: the lead's
+    // name, phone and email are in the body of that PUT.
+    expect(resolveBookingCalendar(calendars, "https://evil.example.com/calendars/work/")).toBeNull();
+    // Same host, different path: still not a calendar discovery returned.
+    expect(resolveBookingCalendar(calendars, "https://p42-caldav.icloud.com/1234567/calendars/other/")).toBeNull();
+    // The calendar home itself is not a calendar.
+    expect(resolveBookingCalendar(calendars, "https://p42-caldav.icloud.com/1234567/calendars/")).toBeNull();
+  });
+
+  it("returns null for any value when discovery found no calendars", () => {
+    expect(resolveBookingCalendar([], "https://p42-caldav.icloud.com/1234567/calendars/work/")).toBeNull();
+    expect(resolveBookingCalendar([], "Work")).toBeNull();
   });
 });
 

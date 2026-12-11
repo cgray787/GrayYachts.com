@@ -67,9 +67,9 @@ beforeEach(() => {
   clearDiscoveryCache();
   ns = fakeLimiterNamespace();
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
-  vi.stubEnv("ICLOUD_USERNAME", "broker@example.com");
-  vi.stubEnv("ICLOUD_APP_PASSWORD", "app-specific");
-  vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+  vi.stubEnv("ICLOUD_CALDAV_USER", "broker@example.com");
+  vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "app-specific");
+  vi.stubEnv("ICLOUD_CALENDAR_NAME", "Bookings");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -79,8 +79,8 @@ afterEach(() => {
 });
 
 describe("configuration", () => {
-  it("returns 503 with the phone fallback when ICLOUD_ env is missing", async () => {
-    vi.stubEnv("ICLOUD_APP_PASSWORD", "");
+  it("returns 503 with the phone fallback when a booking secret is missing", async () => {
+    vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "");
     const fetchSpy = stubCalDav();
 
     const res = await get(DAY, DAY);

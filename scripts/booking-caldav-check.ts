@@ -2,7 +2,7 @@
 /**
  * Read-only check that the /book CalDAV wiring can see Connor's calendars.
  *
- *   ICLOUD_USERNAME=... ICLOUD_APP_PASSWORD=... ICLOUD_BOOKING_CALENDAR=... \
+ *   ICLOUD_CALDAV_USER=... ICLOUD_CALDAV_APP_PASSWORD=... ICLOUD_CALENDAR_NAME=... \
  *     npx tsx scripts/booking-caldav-check.ts
  *
  * Prints calendar names, whether the configured booking calendar resolves, and
@@ -29,7 +29,7 @@ async function main() {
   } catch (e) {
     if (e instanceof CalDavConfigError) {
       console.error(`Not configured: ${e.message}`);
-      console.error("Set the three ICLOUD_ variables in the environment and run again.");
+      console.error("Set the three ICLOUD_CALDAV_/ICLOUD_CALENDAR_NAME variables in the environment and run again.");
       process.exit(2);
     }
     throw e;
@@ -45,7 +45,7 @@ async function main() {
   const target = resolveBookingCalendar(calendars, creds.bookingCalendar);
   if (!target) {
     console.error(`\nBooking calendar "${creds.bookingCalendar}" did NOT resolve.`);
-    console.error("ICLOUD_BOOKING_CALENDAR must be a full calendar URL or match a display name above.");
+    console.error("ICLOUD_CALENDAR_NAME must match a display name above, or be one of their full URLs.");
     process.exit(1);
   }
   console.log(`\nBooking calendar resolves: ${target.displayName || target.url}`);

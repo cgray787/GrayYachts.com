@@ -42,11 +42,18 @@ Availability rules live in one place, `src/lib/booking/slots.ts`:
 
 Set with `npx wrangler secret put <NAME>` (names only here; never commit values):
 
-- `ICLOUD_USERNAME` — the Apple ID whose calendars are read and written
-- `ICLOUD_APP_PASSWORD` — an **app-specific password** from appleid.apple.com,
-  not the account password
-- `ICLOUD_BOOKING_CALENDAR` — which calendar new events go to, either a full
-  calendar URL or the calendar's display name (matched case-insensitively)
+- `ICLOUD_CALDAV_USER` — the Apple ID whose calendars are read and written
+- `ICLOUD_CALDAV_APP_PASSWORD` — an **app-specific password** from
+  appleid.apple.com, not the account password
+- `ICLOUD_CALENDAR_NAME` — the **display name** of the calendar new events go
+  to, e.g. `Work`, matched case-insensitively. A full calendar URL also works,
+  but only if it is one of the URLs discovery returned for this account; any
+  other URL is rejected rather than written to.
+
+These are the same three names the `gy-sell-engine` auto-booking uses, and the
+canonical ones in Infisical `/cloudflare`, so both systems share one
+credential and a password rotation happens in one place. There is deliberately
+no fallback to any other `ICLOUD_*` name.
 
 Already in use elsewhere and reused here:
 
@@ -68,17 +75,17 @@ the source of truth — but the insert fails and is logged.
 
 ## Smoke test after deploy
 
-1. `npx tsx scripts/booking-caldav-check.ts` with the three `ICLOUD_` variables
-   in the environment. Read-only: it prints the calendar names it found, whether
-   the booking calendar resolves, and the number of busy blocks in the next 7
-   days. No event details, no credentials.
+1. `ICLOUD_CALDAV_USER=… ICLOUD_CALDAV_APP_PASSWORD=… ICLOUD_CALENDAR_NAME=… npx
+   tsx scripts/booking-caldav-check.ts`. Read-only: it prints the calendar names
+   it found, whether the booking calendar resolves, and the number of busy
+   blocks in the next 7 days. No event details, no credentials.
 2. Open `https://grayyachts.com/book` on a phone and a desktop. The first day
    with openings should be preselected and times should be Pacific even if your
    device is not.
 3. `curl "https://grayyachts.com/api/booking/availability?from=<today>&to=<today+7>"`
    and confirm `ok: true` with slots, and that no event titles appear.
 4. Book a real slot against a throwaway name. Check: the event appears on the
-   `ICLOUD_BOOKING_CALENDAR` calendar with the lead details in the description
+   `ICLOUD_CALENDAR_NAME` calendar with the lead details in the description
    and a 15 minute alert; Connor gets one email; a row appears in
    `booked_calls`. Then delete the test event from the calendar.
 5. Try to book the same slot twice in two tabs. The second should say the time

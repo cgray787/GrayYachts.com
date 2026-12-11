@@ -95,9 +95,9 @@ beforeEach(() => {
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
   vi.mocked(insertBookedCall).mockResolvedValue("row-1");
   vi.mocked(sendOwnerAlert).mockResolvedValue(true);
-  vi.stubEnv("ICLOUD_USERNAME", "broker@example.com");
-  vi.stubEnv("ICLOUD_APP_PASSWORD", "app-specific");
-  vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "Bookings");
+  vi.stubEnv("ICLOUD_CALDAV_USER", "broker@example.com");
+  vi.stubEnv("ICLOUD_CALDAV_APP_PASSWORD", "app-specific");
+  vi.stubEnv("ICLOUD_CALENDAR_NAME", "Bookings");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -154,8 +154,8 @@ describe("validation", () => {
 });
 
 describe("configuration", () => {
-  it("returns 503 with the phone fallback when ICLOUD_ env is missing", async () => {
-    vi.stubEnv("ICLOUD_BOOKING_CALENDAR", "");
+  it("returns 503 with the phone fallback when a booking secret is missing", async () => {
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "");
     const { spy } = stubServer();
 
     const res = await post(valid);

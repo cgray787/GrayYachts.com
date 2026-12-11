@@ -35,7 +35,10 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export type CalDavCredentials = {
   username: string;
   password: string;
-  /** Full calendar URL, or a display name matched case-insensitively. */
+  /**
+   * ICLOUD_CALENDAR_NAME: a calendar display name (e.g. "Work"), matched
+   * case-insensitively, or the full URL of one of the discovered calendars.
+   */
   bookingCalendar: string;
 };
 
@@ -67,20 +70,22 @@ export type CalDavEnv = Record<string, string | undefined>;
 
 /** Read credentials from the Worker environment, or explain what is missing. */
 export function readCredentials(env: CalDavEnv = process.env): CalDavCredentials {
-  const username = env.ICLOUD_USERNAME?.trim();
-  const password = env.ICLOUD_APP_PASSWORD?.trim();
-  const bookingCalendar = env.ICLOUD_BOOKING_CALENDAR?.trim();
+  const username = env.ICLOUD_CALDAV_USER?.trim();
+  const password = env.ICLOUD_CALDAV_APP_PASSWORD?.trim();
+  const bookingCalendar = env.ICLOUD_CALENDAR_NAME?.trim();
   const missing: string[] = [];
-  if (!username) missing.push("ICLOUD_USERNAME");
-  if (!password) missing.push("ICLOUD_APP_PASSWORD");
-  if (!bookingCalendar) missing.push("ICLOUD_BOOKING_CALENDAR");
+  if (!username) missing.push("ICLOUD_CALDAV_USER");
+  if (!password) missing.push("ICLOUD_CALDAV_APP_PASSWORD");
+  if (!bookingCalendar) missing.push("ICLOUD_CALENDAR_NAME");
   if (missing.length) throw new CalDavConfigError(`Missing booking configuration: ${missing.join(", ")}`);
   return { username: username!, password: password!, bookingCalendar: bookingCalendar! };
 }
 
 /** True when every CalDAV variable is present, without throwing. */
 export function bookingConfigured(env: CalDavEnv = process.env): boolean {
-  return Boolean(env.ICLOUD_USERNAME?.trim() && env.ICLOUD_APP_PASSWORD?.trim() && env.ICLOUD_BOOKING_CALENDAR?.trim());
+  return Boolean(
+    env.ICLOUD_CALDAV_USER?.trim() && env.ICLOUD_CALDAV_APP_PASSWORD?.trim() && env.ICLOUD_CALENDAR_NAME?.trim(),
+  );
 }
 
 function authHeader(creds: CalDavCredentials): string {
@@ -239,7 +244,15 @@ export async function discover(
   return value;
 }
 
-/** The calendar named by ICLOUD_BOOKING_CALENDAR: full URL or display name. */
+/**
+ * The calendar named by ICLOUD_CALENDAR_NAME — normally a display name like
+ * "Work", matched case-insensitively.
+ *
+ * A full URL is accepted only when it is one of the calendars discovery just
+ * returned. An arbitrary `https://` URL is rejected: otherwise a mistyped or
+ * tampered value would make the route PUT a lead's details to a host outside
+ * the account's own calendar home.
+ */
 export function resolveBookingCalendar(
   calendars: CalendarInfo[],
   bookingCalendar: string,
@@ -247,7 +260,7 @@ export function resolveBookingCalendar(
   const wanted = bookingCalendar.trim();
   if (/^https?:\/\//i.test(wanted)) {
     const norm = (u: string) => u.replace(/\/$/, "").toLowerCase();
-    return calendars.find(c => norm(c.url) === norm(wanted)) ?? { url: wanted, displayName: wanted };
+    return calendars.find(c => norm(c.url) === norm(wanted)) ?? null;
   }
   const lower = wanted.toLowerCase();
   return calendars.find(c => c.displayName.toLowerCase() === lower) ?? null;
