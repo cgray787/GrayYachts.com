@@ -221,6 +221,55 @@ describe("upstream failure", () => {
     expect((await res.json()).code).toBe("booking_upstream");
   });
 
+  it("returns 502 and no slots for a recurring event it cannot expand", async () => {
+    // Fail closed: a rule we do not understand used to be ignored, so only the
+    // first occurrence of a standing call blocked anything.
+    stubCalDav({
+      ics: [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T103000",
+        "RRULE:FREQ=YEARLY;BYWEEKNO=44",
+        "END:VEVENT",
+      ].join("\r\n"),
+    });
+
+    const res = await get(DAY, DAY);
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body.code).toBe("booking_upstream");
+    expect(body.slots).toBeUndefined();
+  });
+
+  it("blocks every occurrence of a weekly series the server did not expand", async () => {
+    // The server ignored <c:expand> and returned the bare recurring VEVENT.
+    // All four Mondays must lose their 10:00 slot, not just the first.
+    stubCalDav({
+      ics: [
+        "BEGIN:VEVENT",
+        "UID:weekly-call@example.com",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T110000",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        "END:VEVENT",
+      ].join("\r\n"),
+    });
+
+    const body = await (await get("2026-10-26", "2026-11-17")).json();
+
+    expect(body.ok).toBe(true);
+    const mondays = ["2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16"];
+    for (const date of mondays) {
+      const times = body.slots.filter((s: { date: string }) => s.date === date).map((s: { time: string }) => s.time);
+      expect(times).not.toContain("10:00");
+      expect(times).not.toContain("10:30"); // inside the 11:00 end plus buffer
+    }
+    // A Tuesday is untouched.
+    const tuesday = body.slots.filter((s: { date: string }) => s.date === "2026-10-27").map((s: { time: string }) => s.time);
+    expect(tuesday).toContain("10:00");
+  });
+
   it("returns 502 and no slots when discovery finds zero calendars", async () => {
     // Fail closed: an empty calendar list used to read as "nothing is booked"
     // and every slot of the day was offered.

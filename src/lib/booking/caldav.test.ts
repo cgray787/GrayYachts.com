@@ -711,6 +711,53 @@ describe("fetchBusy", () => {
     expect(error).toBeInstanceOf(CalDavError);
   });
 
+  it("expands a recurring event the server left unexpanded, in the query window", async () => {
+    const { impl } = fakeServer({
+      ics: [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:weekly@example.com",
+        "DTSTART;TZID=America/Los_Angeles:20261019T100000",
+        "DTEND;TZID=America/Los_Angeles:20261019T103000",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    });
+
+    // A three week window starting before the first occurrence in it.
+    const busy = await fetchBusy(
+      new Date("2026-10-26T00:00:00Z"),
+      new Date("2026-11-10T00:00:00Z"),
+      creds,
+      impl,
+    );
+
+    // The series started on the 19th, outside the window, so only the 26th,
+    // 2nd and 9th come back — and both calendars returned the same series, so
+    // mergeBusy collapses the duplicates.
+    expect(busy.map(i => i.start)).toEqual([
+      "2026-10-26T17:00:00.000Z",
+      "2026-11-02T18:00:00.000Z", // PST after the DST change
+      "2026-11-09T18:00:00.000Z",
+    ]);
+  });
+
+  it("fails closed on a recurrence rule it cannot expand", async () => {
+    const { impl } = fakeServer({
+      ics: [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=America/Los_Angeles:20261026T100000",
+        "DTEND;TZID=America/Los_Angeles:20261026T103000",
+        "RRULE:FREQ=MINUTELY;INTERVAL=15",
+        "END:VEVENT",
+      ].join("\r\n"),
+    });
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).toMatch(/unsupported recurrence/);
+  });
+
   it("fails closed when a calendar REPORT fails", async () => {
     const { impl } = fakeServer({ reportStatus: 503 });
     const error = await fetchBusy(from, to, creds, impl).catch(e => e);

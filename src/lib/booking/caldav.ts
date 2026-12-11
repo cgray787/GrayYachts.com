@@ -18,22 +18,19 @@ import {
   pacificWallClockToUtc,
   type BusyInterval,
 } from "./slots";
+import { CalDavConfigError, CalDavError } from "./caldav-error";
+import {
+  expandRecurrence,
+  parseRrule,
+  seriesEndedBefore,
+  type RecurringEvent,
+} from "./recurrence";
+import { wallClockToUtc, type CivilDate } from "./ical-time";
 
-export class CalDavConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CalDavConfigError";
-  }
-}
-
-export class CalDavError extends Error {
-  readonly status?: number;
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "CalDavError";
-    this.status = status;
-  }
-}
+// The error classes live in their own module so recurrence.ts can throw a
+// CalDavError without a circular import; re-exported because caldav.ts is the
+// entry point every caller already imports from.
+export { CalDavConfigError, CalDavError };
 
 /** The injectable fetch; tests pass a stub, the Worker passes the global. */
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -287,67 +284,73 @@ export function unfoldIcs(text: string): string[] {
 }
 
 /**
- * A wall clock in a named zone, as the UTC instant it names.
- *
- * Guess with the wall clock read as UTC, read that guess back in the zone, and
- * correct by the error. Two passes converge even across a DST boundary. Same
- * technique as `pacificWallClockToUtc` in slots.ts, but for an arbitrary zone.
+ * An iCalendar date or date-time, resolved to an instant and tagged with the
+ * wall clock it named, which the recurrence expander needs to generate later
+ * occurrences in the same local time.
  */
-function wallClockToUtc(
-  y: number, mo: number, d: number, h: number, mi: number, s: number,
-  zone: string,
-): number | null {
-  const wanted = Date.UTC(y, mo - 1, d, h, mi, s);
-  let fmt: Intl.DateTimeFormat;
-  try {
-    fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    });
-  } catch {
-    return null; // Not a zone this runtime knows.
-  }
-  let guess = wanted;
-  for (let i = 0; i < 2; i++) {
-    const p: Record<string, string> = {};
-    for (const part of fmt.formatToParts(new Date(guess))) p[part.type] = part.value;
-    const actual = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
-    const drift = wanted - actual;
-    if (drift === 0) break;
-    guess += drift;
-  }
-  return guess;
-}
+type IcsMoment = {
+  ms: number;
+  allDay: boolean;
+  /** Civil date parts as written in the value. */
+  date: CivilDate;
+  hour: number;
+  minute: number;
+  second: number;
+  /**
+   * The zone the wall clock belongs to: the TZID when it was usable, `"UTC"`
+   * for a `Z` value, Pacific for a floating or unknown-TZID one, and null for
+   * an all-day value, which has no wall clock at all.
+   */
+  zone: string | null;
+};
 
-function parseIcsDate(value: string, params: Record<string, string>): { ms: number; allDay: boolean } | null {
+/**
+ * The zone a floating or unknown-TZID value is read in.
+ *
+ * RFC 5545 says a floating time is whatever local time the reader is in; the
+ * reader of this calendar is Connor, so it is Pacific. Reading it as UTC put
+ * every floating event eight hours early — a floating 10:00 AM call was
+ * recorded as 2:00 AM and blocked nothing. An unknown or malformed TZID falls
+ * back to the same zone for the same reason: it keeps the block near where the
+ * event really is, whereas dropping it would open a slot that is busy.
+ */
+function parseIcsDate(value: string, params: Record<string, string>): IcsMoment | null {
   const v = value.trim();
   if ((params.VALUE ?? "").toUpperCase() === "DATE" || /^\d{8}$/.test(v)) {
     const m = v.match(/^(\d{4})(\d{2})(\d{2})$/);
     if (!m) return null;
-    // An all-day date names a Pacific calendar day; the interval it covers is
-    // worked out in parseBusyFromIcs, which needs the date parts, not an
-    // instant, so keep the midnight-UTC encoding of the date itself here.
-    return { ms: Date.UTC(+m[1], +m[2] - 1, +m[3]), allDay: true };
+    const date = { year: +m[1], month: +m[2], day: +m[3] };
+    // An all-day value names a calendar day, not an instant. The interval it
+    // covers is worked out by allDayInterval; `ms` keeps the midnight-UTC
+    // encoding of the date itself so callers can still compare and sort.
+    return { ms: Date.UTC(date.year, date.month - 1, date.day), allDay: true, date, hour: 0, minute: 0, second: 0, zone: null };
   }
   const m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/);
   if (!m) return null;
   const [, y, mo, d, h, mi, s, z] = m;
-  if (z) return { ms: Date.UTC(+y, +mo - 1, +d, +h, +mi, +s), allDay: false };
+  const date = { year: +y, month: +mo, day: +d };
+  const clock = { hour: +h, minute: +mi, second: +s };
+  if (z) {
+    // A UTC DTSTART recurs at the same UTC time (RFC 5545 3.8.5.3), so its own
+    // wall clock is UTC. Its local time therefore shifts by an hour across a
+    // DST change — that is the spec's answer, not a bug, and it is the one
+    // reading that does not invent a zone the event never named.
+    return { ms: Date.UTC(date.year, date.month - 1, date.day, +h, +mi, +s), allDay: false, date, ...clock, zone: "UTC" };
+  }
 
-  // Floating (no Z, no TZID) or a TZID form. RFC 5545 says a floating time is
-  // whatever local time the reader is in; for this calendar the reader is
-  // Connor, so it is Pacific. Reading it as UTC put every floating event eight
-  // hours early — a floating 10:00 AM call showed up as 2:00 AM and blocked
-  // nothing. An unparseable or unknown TZID falls back to Pacific for the same
-  // reason: Connor's zone is the only one that makes a block land where the
-  // event really is, and dropping the block would open a busy slot.
-  const zone = params.TZID?.trim();
-  const inZone = zone ? wallClockToUtc(+y, +mo, +d, +h, +mi, +s, zone) : null;
-  if (inZone !== null) return { ms: inZone, allDay: false };
-  const pacific = wallClockToUtc(+y, +mo, +d, +h, +mi, +s, PACIFIC_TZ);
-  // Intl always knows America/Los_Angeles; the ?? keeps the type honest.
-  return { ms: pacific ?? Date.UTC(+y, +mo - 1, +d, +h, +mi, +s), allDay: false };
+  const tzid = params.TZID?.trim();
+  const inZone = tzid ? wallClockToUtc(date, +h, +mi, +s, tzid) : null;
+  if (inZone !== null) {
+    return { ms: inZone, allDay: false, date, ...clock, zone: tzid! };
+  }
+  const pacific = wallClockToUtc(date, +h, +mi, +s, PACIFIC_TZ);
+  return {
+    ms: pacific ?? Date.UTC(date.year, date.month - 1, date.day, +h, +mi, +s),
+    allDay: false,
+    date,
+    ...clock,
+    zone: PACIFIC_TZ,
+  };
 }
 
 /** ISO 8601 duration as used by DURATION, e.g. PT1H30M, P1D. */
@@ -395,7 +398,7 @@ function dateStringOf(ms: number): string {
  */
 function allDayInterval(
   startMs: number,
-  end: { ms: number; allDay: boolean } | null,
+  end: IcsMoment | null,
   duration: number | null,
 ): { start: number; end: number } {
   const startDate = dateStringOf(startMs);
@@ -415,6 +418,130 @@ function allDayInterval(
   return { start: startInstant, end: endInstant };
 }
 
+/** Whole days an all-day event spans, DTEND exclusive, at least one. */
+function allDayLength(startMs: number, end: IcsMoment | null, duration: number | null): number {
+  if (end?.allDay) {
+    const days = Math.round((end.ms - startMs) / MS_PER_DAY);
+    return Math.max(1, days);
+  }
+  if (duration !== null) return Math.max(1, Math.round(duration / MS_PER_DAY));
+  return 1;
+}
+
+/** One VEVENT's properties as collected while walking the document. */
+type RawEvent = {
+  start: IcsMoment | null;
+  end: IcsMoment | null;
+  duration: number | null;
+  rrule: string | null;
+  /** RECURRENCE-ID: this VEVENT replaces the instance at that original start. */
+  recurrenceId: IcsMoment | null;
+  exDates: number[];
+  rDates: number[];
+  cancelled: boolean;
+  transparent: boolean;
+  uid: string | null;
+};
+
+function emptyEvent(): RawEvent {
+  return {
+    start: null, end: null, duration: null, rrule: null, recurrenceId: null,
+    exDates: [], rDates: [], cancelled: false, transparent: false, uid: null,
+  };
+}
+
+/** The interval a single (non-recurring) VEVENT occupies, or null. */
+function intervalOf(event: RawEvent): { start: number; end: number } | null {
+  const { start, end, duration } = event;
+  if (!start) return null;
+  const span = start.allDay
+    ? allDayInterval(start.ms, end, duration)
+    : {
+        start: start.ms,
+        end: end && !end.allDay ? end.ms : duration !== null ? start.ms + duration : NaN,
+      };
+  if (!Number.isFinite(span.end) || span.end <= span.start) return null;
+  return span;
+}
+
+/** Collect the VEVENTs of a document, keeping their order. */
+function collectEvents(ics: string): RawEvent[] {
+  const events: RawEvent[] = [];
+  let current: RawEvent | null = null;
+  let depth = 0; // VALARM and friends nest inside a VEVENT.
+
+  for (const line of unfoldIcs(ics)) {
+    const trimmed = line.trim();
+    if (/^BEGIN:VEVENT$/i.test(trimmed)) {
+      current = emptyEvent();
+      depth = 0;
+      continue;
+    }
+    if (/^END:VEVENT$/i.test(trimmed)) {
+      if (current) events.push(current);
+      current = null;
+      continue;
+    }
+    if (!current) continue;
+    // Skip the contents of a nested component (an alarm's own TRIGGER,
+    // DURATION and so on are not the event's).
+    if (/^BEGIN:/i.test(trimmed)) { depth++; continue; }
+    if (/^END:/i.test(trimmed)) { depth = Math.max(0, depth - 1); continue; }
+    if (depth > 0) continue;
+
+    const parsed = splitLine(trimmed);
+    if (!parsed) continue;
+    const { name, params, value } = parsed;
+    switch (name) {
+      case "DTSTART": current.start = parseIcsDate(value, params); break;
+      case "DTEND": current.end = parseIcsDate(value, params); break;
+      case "DURATION": current.duration = parseIcsDuration(value); break;
+      case "RRULE": current.rrule = value.trim(); break;
+      case "RECURRENCE-ID": current.recurrenceId = parseIcsDate(value, params); break;
+      case "UID": current.uid = value.trim(); break;
+      case "EXDATE":
+      case "RDATE": {
+        // Both are comma-separated lists and may repeat, with their own TZID
+        // or VALUE=DATE. An all-day value is normalized to the instant the
+        // generated occurrence would have, i.e. Pacific midnight of that day.
+        const target = name === "EXDATE" ? current.exDates : current.rDates;
+        for (const piece of value.split(",")) {
+          const moment = parseIcsDate(piece, params);
+          if (!moment) continue;
+          target.push(moment.allDay ? pacificWallClockToUtc(dateStringOf(moment.ms), 0).getTime() : moment.ms);
+        }
+        break;
+      }
+      case "STATUS":
+        if (value.trim().toUpperCase() === "CANCELLED") current.cancelled = true;
+        break;
+      case "TRANSP":
+        if (value.trim().toUpperCase() === "TRANSPARENT") current.transparent = true;
+        break;
+    }
+  }
+  return events;
+}
+
+/** The window the expander generates occurrences for. */
+export type ParseBusyOptions = {
+  from: Date;
+  to: Date;
+};
+
+/**
+ * A very wide default window, used when a caller does not pass one.
+ *
+ * Only reached by tests and by callers that have no window in hand; `fetchBusy`
+ * always passes the real one. It is bounded rather than infinite so a badly
+ * behaved series still terminates.
+ */
+function defaultWindow(events: RawEvent[]): ParseBusyOptions {
+  const starts = events.map(e => e.start?.ms).filter((n): n is number => typeof n === "number");
+  const base = starts.length ? Math.min(...starts) : Date.now();
+  return { from: new Date(base - 366 * MS_PER_DAY), to: new Date(base + 366 * MS_PER_DAY) };
+}
+
 /**
  * Busy intervals from an iCalendar document.
  *
@@ -425,51 +552,94 @@ function allDayInterval(
  *
  * Cancelled events and anything marked `TRANSP:TRANSPARENT` are skipped,
  * all-day or not: by definition they do not hold time.
+ *
+ * A VEVENT that still carries an `RRULE` — because the server ignored our
+ * `<c:expand>`, or the event was synced from another client — is expanded
+ * locally within `options`. A rule the expander does not understand throws
+ * `CalDavError`, so the route fails closed rather than recording only the first
+ * occurrence and leaving every later one bookable. VEVENTs with a
+ * `RECURRENCE-ID` override the generated instance at that original start, and a
+ * cancelled override removes it.
  */
-export function parseBusyFromIcs(ics: string): BusyInterval[] {
-  const out: BusyInterval[] = [];
-  let inEvent = false;
-  let start: { ms: number; allDay: boolean } | null = null;
-  let end: { ms: number; allDay: boolean } | null = null;
-  let duration: number | null = null;
-  let skip = false;
+export function parseBusyFromIcs(ics: string, options?: ParseBusyOptions): BusyInterval[] {
+  const events = collectEvents(ics);
+  const window = options ?? defaultWindow(events);
+  const fromMs = window.from.getTime();
+  const toMs = window.to.getTime();
 
-  for (const line of unfoldIcs(ics)) {
-    const trimmed = line.trim();
-    if (/^BEGIN:VEVENT$/i.test(trimmed)) {
-      inEvent = true;
-      start = end = null;
-      duration = null;
-      skip = false;
-      continue;
-    }
-    if (/^END:VEVENT$/i.test(trimmed)) {
-      if (inEvent && !skip && start) {
-        const span = start.allDay
-          ? allDayInterval(start.ms, end, duration)
-          : {
-              start: start.ms,
-              end: end && !end.allDay ? end.ms : duration !== null ? start.ms + duration : NaN,
-            };
-        if (Number.isFinite(span.end) && span.end > span.start) {
-          out.push({ start: new Date(span.start).toISOString(), end: new Date(span.end).toISOString() });
-        }
-      }
-      inEvent = false;
-      continue;
-    }
-    if (!inEvent || skip) continue;
-
-    const parsed = splitLine(trimmed);
-    if (!parsed) continue;
-    const { name, params, value } = parsed;
-    if (name === "DTSTART") start = parseIcsDate(value, params);
-    else if (name === "DTEND") end = parseIcsDate(value, params);
-    else if (name === "DURATION") duration = parseIcsDuration(value);
-    else if (name === "STATUS" && value.trim().toUpperCase() === "CANCELLED") skip = true;
-    else if (name === "TRANSP" && value.trim().toUpperCase() === "TRANSPARENT") skip = true;
+  // Overrides are keyed by the original start they replace, so a series can be
+  // expanded first and then patched.
+  const overrides = new Map<string, Map<number, RawEvent>>();
+  for (const event of events) {
+    if (!event.recurrenceId) continue;
+    const key = event.uid ?? "";
+    const byStart = overrides.get(key) ?? new Map<number, RawEvent>();
+    const originalStart = event.recurrenceId.allDay
+      ? pacificWallClockToUtc(dateStringOf(event.recurrenceId.ms), 0).getTime()
+      : event.recurrenceId.ms;
+    byStart.set(originalStart, event);
+    overrides.set(key, byStart);
   }
-  return out;
+
+  const spans: { start: number; end: number }[] = [];
+
+  for (const event of events) {
+    if (event.cancelled || event.transparent) continue;
+    if (!event.start) continue;
+
+    // An override is applied through its series below, not on its own, so the
+    // moved instance is not also counted at its original time.
+    if (event.recurrenceId) continue;
+
+    if (!event.rrule) {
+      const span = intervalOf(event);
+      if (span && span.end > fromMs && span.start < toMs) spans.push(span);
+      continue;
+    }
+
+    const base = intervalOf(event);
+    const durationMs = base ? base.end - base.start : 0;
+    // A series that already finished cannot touch this window, so skip it
+    // without judging its rule: an old FREQ=HOURLY experiment from last year
+    // must not close the whole calendar.
+    if (seriesEndedBefore(event.rrule, event.start.ms, durationMs, fromMs)) continue;
+
+    const recurring: RecurringEvent = {
+      start: {
+        date: event.start.date,
+        hour: event.start.hour,
+        minute: event.start.minute,
+        second: event.start.second,
+      },
+      durationMs,
+      // An all-day DTSTART has no zone of its own, and its occurrences are
+      // whole Pacific days (see allDayInterval), so Pacific is the right zone
+      // for it. Everything else already carries the zone its wall clock is in.
+      zone: event.start.zone ?? PACIFIC_TZ,
+      allDay: event.start.allDay,
+      allDayDays: allDayLength(event.start.ms, event.end, event.duration),
+      rrule: parseRrule(event.rrule),
+      exDates: event.exDates,
+      rDates: event.rDates,
+    };
+
+    const byStart = overrides.get(event.uid ?? "");
+    for (const occurrence of expandRecurrence(recurring, window.from, window.to)) {
+      const override = byStart?.get(occurrence.start);
+      if (override) {
+        // A cancelled override deletes the instance; any other override
+        // replaces it with its own DTSTART/DTEND, which may be outside the
+        // original time entirely.
+        if (override.cancelled || override.transparent) continue;
+        const moved = intervalOf(override);
+        if (moved && moved.end > fromMs && moved.start < toMs) spans.push(moved);
+        continue;
+      }
+      if (occurrence.end > fromMs && occurrence.start < toMs) spans.push(occurrence);
+    }
+  }
+
+  return spans.map(s => ({ start: new Date(s.start).toISOString(), end: new Date(s.end).toISOString() }));
 }
 
 /** Merge overlapping or touching intervals so the slot filter does less work. */
@@ -547,7 +717,9 @@ export async function fetchBusy(
       throw new CalDavError("Calendar free/busy lookup failed", res.status);
     }
     for (const chunk of tagContents(text, "calendar-data")) {
-      all.push(...parseBusyFromIcs(decodeXml(chunk)));
+      // The same window the REPORT asked for, so a locally expanded series
+      // generates exactly the occurrences the server should have returned.
+      all.push(...parseBusyFromIcs(decodeXml(chunk), { from, to }));
     }
   }
   return mergeBusy(all);

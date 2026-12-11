@@ -66,6 +66,9 @@ therefore end up with at least a 15 minute gap between them.
 | `src/lib/booking/slots.ts` | Hours, notice, DST-correct Pacific↔UTC, open-slot generation |
 | `src/lib/booking/validate.ts` | Field validation and phone normalization |
 | `src/lib/booking/caldav.ts` | iCloud CalDAV: discovery, free/busy, event write |
+| `src/lib/booking/caldav-error.ts` | `CalDavError` / `CalDavConfigError`, split out to break an import cycle |
+| `src/lib/booking/recurrence.ts` | Local RRULE expansion; throws on a rule it cannot expand |
+| `src/lib/booking/ical-time.ts` | Civil-date arithmetic and zone-aware wall-clock → instant |
 | `src/lib/booking/notify.ts` | The single owner alert via Resend |
 | `src/lib/booking/store.ts` | `booked_calls` insert over Supabase REST |
 
@@ -111,11 +114,48 @@ A calendar read that cannot be trusted must not look like an empty calendar.
   configuration is wrong, so the busy list is not trustworthy either, and the
   visitor learns this before filling in the form rather than after;
 - a recurring event uses a rule the local expander does not support (see
-  below).
+  [Recurring events](#recurring-events)).
 
 On a 502 the availability route returns **no slots at all** (not an empty
 list — an error body), `POST /api/booking` refuses to book, and `public/book.html`
 shows its "please call (425) 671-8474" panel.
+
+## Recurring events
+
+`fetchBusy` asks for `<c:expand>`, which should make iCloud return a recurring
+event as concrete instances. When that works, none of the code below runs.
+
+But a server that ignores `expand`, or an event synced in from another client,
+can return a bare VEVENT still carrying its `RRULE`. The reader used to record
+only `DTSTART`, so **every later occurrence of a standing weekly call looked
+like an open slot**. `recurrence.ts` now expands such an event locally, inside
+the same window the `REPORT` asked for.
+
+Supported: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY` with `INTERVAL`, `COUNT`,
+`UNTIL` (DATE, UTC and floating forms), `BYDAY` (plain, plus ordinals like
+`2MO` / `-1FR` for `MONTHLY` and `YEARLY`+`BYMONTH`), `BYMONTHDAY` (including
+negatives), `BYMONTH`, `BYSETPOS` (`MONTHLY`), `WKST`; `EXDATE` (repeated
+lines, comma lists, `TZID` and `VALUE=DATE` variants), `RDATE`; and
+`RECURRENCE-ID` overrides, which replace the generated instance with the
+override's own `DTSTART`/`DTEND` — or delete it when the override is cancelled
+or transparent.
+
+**Anything else throws `CalDavError`** → 502, no slots. That covers
+`FREQ=HOURLY|MINUTELY|SECONDLY`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`/`BYMINUTE`/
+`BYSECOND`, and any rule that will not parse. Silently ignoring a rule is a
+fail-open, and this is a booking calendar.
+
+One exception, so an old experiment cannot close the calendar: a series whose
+`UNTIL` or `COUNT=1` puts its last possible occurrence **before** the query
+window is skipped without its rule being judged at all.
+
+Occurrences are generated in the event's own wall clock and only then converted
+to instants, so a 10 AM weekly call stays at 10 AM across a DST change instead
+of drifting an hour. A floating or unknown-`TZID` series uses Pacific; a `Z`
+`DTSTART` recurs at the same **UTC** time, per RFC 5545 3.8.5.3, so its Pacific
+wall clock does shift by an hour at the change — that is the spec's answer, not
+a bug. All-day recurring series follow the all-day rule above, each occurrence
+covering whole Pacific days. Iteration is capped defensively.
 
 ## Request hardening on POST /api/booking
 
