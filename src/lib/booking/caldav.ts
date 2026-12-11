@@ -555,9 +555,18 @@ export async function fetchBusy(
 
 /* --------------------------------- writing --------------------------------- */
 
-/** RFC 5545 escaping for a TEXT value. */
+/**
+ * RFC 5545 escaping for a TEXT value.
+ *
+ * U+2028, U+2029 and U+0085 are folded to a space first. iCloud splits
+ * content lines only on CRLF, so they are not an injection vector there, but
+ * they do end a line for other readers of the same ICS. validate.ts already
+ * strips them from visitor input; doing it here as well means no caller can
+ * get one into the iCalendar body by going round that.
+ */
 export function escapeIcsText(value: string): string {
   return value
+    .replace(/[\u0085\u2028\u2029]/g, " ")
     .replace(/\\/g, "\\\\")
     .replace(/\r\n|\n|\r/g, "\\n")
     .replace(/;/g, "\\;")

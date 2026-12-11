@@ -117,6 +117,46 @@ On a 502 the availability route returns **no slots at all** (not an empty
 list — an error body), `POST /api/booking` refuses to book, and `public/book.html`
 shows its "please call (425) 671-8474" panel.
 
+## Request hardening on POST /api/booking
+
+Both checks are header-only and run **before** the rate limiter and before the
+body is parsed, so a cross-site or malformed request costs nothing and cannot
+burn a real visitor's 5-per-hour quota for their IP.
+
+1. **`Content-Type` must be `application/json`** (a `charset` parameter is
+   fine, matching is case-insensitive). Anything else is
+   `415 {ok:false, code:"unsupported_media_type"}`. A cross-site HTML form can
+   only send `text/plain`, `application/x-www-form-urlencoded` or
+   `multipart/form-data`, and `req.json()` used to parse a JSON-shaped
+   `text/plain` body happily — which is exactly the CSRF shape. Requiring JSON
+   removes that path.
+2. **`Origin` must be `https://grayyachts.com` or
+   `https://www.grayyachts.com`.** `http://localhost:*` and
+   `http://127.0.0.1:*` are also accepted when `NODE_ENV !== "production"`, for
+   `next dev` and `wrangler preview`. A missing `Origin` falls back to the
+   origin of `Referer`, because some privacy settings strip `Origin` from
+   same-site POSTs. Neither header, a foreign origin, or the literal `null`
+   origin is `403 {ok:false, code:"forbidden_origin"}`. `Origin` wins when both
+   are present, so a friendly `Referer` cannot rescue a foreign `Origin`.
+
+### Line separators
+
+U+2028 LINE SEPARATOR, U+2029 PARAGRAPH SEPARATOR and U+0085 NEXT LINE are
+stripped in three places:
+
+- `validate.ts` `clean()` — named in `LINE_SEPARATORS` and applied to every
+  text field. U+0085 was already inside the C0/C1 range and U+2028/U+2029 were
+  already collapsed by the whitespace rule, so this was already happening; it
+  is now explicit and tested rather than incidental.
+- `escapeIcsText` in `caldav.ts` — folded to a space before RFC 5545 escaping,
+  so no caller can get one into the iCalendar body by going round validation.
+- the owner-alert subject in `notify.ts` — the one place a visitor-supplied
+  name goes out unescaped.
+
+iCloud splits content lines only on CRLF, so these were never an injection
+vector against it; the point is that they do end a line for other readers of
+the same ICS.
+
 ## Migration
 
 `supabase/migrations/009_booked_calls.sql` creates `public.booked_calls`

@@ -99,3 +99,36 @@ describe("sendOwnerAlert", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe("subject line separators", () => {
+  it("keeps U+2028, U+2029 and U+0085 out of the subject", async () => {
+    const L = "\u2028";
+    const P = "\u2029";
+    const N = "\u0085";
+    const SEP_RE = /[\u2028\u2029\u0085]/;
+
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    let sent: Record<string, unknown> = {};
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await sendOwnerAlert(
+      {
+        name: `Test${L}Visitor${P}X${N}Y`,
+        phone: "(425) 555-0102",
+        email: "test@example.com",
+        boat: "2018 Boston Whaler 280",
+        location: "Shilshole Bay Marina",
+        intent: "selling",
+        slot_start: "2026-10-26T16:00:00.000Z",
+      },
+      fetchImpl,
+    );
+
+    expect(SEP_RE.test(String(sent.subject))).toBe(false);
+    expect(String(sent.subject)).toContain("Test Visitor X Y");
+    expect(String(sent.subject)).toContain("New booked call");
+  });
+});

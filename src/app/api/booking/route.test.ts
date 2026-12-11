@@ -80,10 +80,20 @@ function post(body: unknown, headers: Record<string, string> = {}) {
   return POST(
     new Request("https://grayyachts.com/api/booking", {
       method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.20", ...headers },
+      headers: {
+        "content-type": "application/json",
+        origin: "https://grayyachts.com",
+        "cf-connecting-ip": "203.0.113.20",
+        ...headers,
+      },
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
+}
+
+/** A POST with full control of the headers, for the 415/403 gates. */
+function rawPost(headers: Record<string, string>, body = JSON.stringify(valid)) {
+  return POST(new Request("https://grayyachts.com/api/booking", { method: "POST", headers, body }));
 }
 
 let ns: ReturnType<typeof fakeLimiterNamespace>;
@@ -105,6 +115,180 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   clearDiscoveryCache();
+});
+
+describe("content type gate", () => {
+  const ip = { "cf-connecting-ip": "203.0.113.30" };
+  const origin = { origin: "https://grayyachts.com" };
+
+  it.each([
+    ["text/plain", "text/plain"],
+    ["text/plain with charset", "text/plain;charset=UTF-8"],
+    ["form-encoded", "application/x-www-form-urlencoded"],
+    ["multipart", "multipart/form-data; boundary=x"],
+    ["a JSON-ish type that is not JSON", "application/jsonx"],
+  ])("returns 415 for %s", async (_label, contentType) => {
+    const { spy } = stubServer();
+
+    const res = await rawPost({ "content-type": contentType, ...origin, ...ip });
+
+    expect(res.status).toBe(415);
+    expect(await res.json()).toMatchObject({ ok: false, code: "unsupported_media_type" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(insertBookedCall).not.toHaveBeenCalled();
+  });
+
+  it("returns 415 when Content-Type is missing", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({ ...origin, ...ip });
+    expect(res.status).toBe(415);
+    expect((await res.json()).code).toBe("unsupported_media_type");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["application/json", "application/json"],
+    ["with a charset parameter", "application/json; charset=utf-8"],
+    ["in mixed case", "Application/JSON"],
+    ["with stray whitespace", "  application/json  "],
+  ])("accepts %s", async (_label, contentType) => {
+    stubServer();
+    const res = await rawPost({ "content-type": contentType, ...origin, ...ip });
+    expect(res.status).toBe(200);
+  });
+
+  it("checks the type before spending rate-limit quota", async () => {
+    stubServer();
+    const before = ns.fetches;
+    await rawPost({ "content-type": "text/plain", ...origin, ...ip });
+    // A cross-site probe must not use up the real visitor's 5 per hour.
+    expect(ns.fetches).toBe(before);
+  });
+});
+
+describe("origin gate", () => {
+  const json = { "content-type": "application/json" };
+  const ip = { "cf-connecting-ip": "203.0.113.31" };
+
+  it.each([
+    ["grayyachts.com", "https://grayyachts.com"],
+    ["www.grayyachts.com", "https://www.grayyachts.com"],
+  ])("accepts %s", async (_label, origin) => {
+    stubServer();
+    expect((await rawPost({ ...json, origin, ...ip })).status).toBe(200);
+  });
+
+  it.each([
+    ["a foreign origin", "https://evil.example.com"],
+    ["a lookalike subdomain", "https://grayyachts.com.evil.example.com"],
+    ["a lookalike suffix", "https://notgrayyachts.com"],
+    ["http instead of https", "http://grayyachts.com"],
+    ["the literal null origin", "null"],
+  ])("returns 403 for %s", async (_label, origin) => {
+    const { spy } = stubServer();
+
+    const res = await rawPost({ ...json, origin, ...ip });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ ok: false, code: "forbidden_origin" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when both Origin and Referer are missing", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({ ...json, ...ip });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("forbidden_origin");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the Referer's origin when Origin is absent", async () => {
+    // Some privacy settings strip Origin from same-site POSTs.
+    stubServer();
+    const res = await rawPost({ ...json, referer: "https://grayyachts.com/book", ...ip });
+    expect(res.status).toBe(200);
+  });
+
+  it("returns 403 for a foreign Referer when Origin is absent", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({ ...json, referer: "https://evil.example.com/attack.html", ...ip });
+    expect(res.status).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("prefers Origin over Referer, so a good Referer cannot rescue a bad Origin", async () => {
+    const { spy } = stubServer();
+    const res = await rawPost({
+      ...json,
+      origin: "https://evil.example.com",
+      referer: "https://grayyachts.com/book",
+      ...ip,
+    });
+    expect(res.status).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for an unparseable Referer when Origin is absent", async () => {
+    const res = await rawPost({ ...json, referer: "not a url", ...ip });
+    expect(res.status).toBe(403);
+  });
+
+  it("accepts localhost outside production, and rejects it in production", async () => {
+    stubServer();
+    vi.stubEnv("NODE_ENV", "development");
+    expect((await rawPost({ ...json, origin: "http://localhost:3000", ...ip })).status).toBe(200);
+    expect((await rawPost({ ...json, origin: "http://127.0.0.1:8787", ...ip })).status).toBe(200);
+
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await rawPost({ ...json, origin: "http://localhost:3000", ...ip })).status).toBe(403);
+    expect((await rawPost({ ...json, origin: "http://127.0.0.1:8787", ...ip })).status).toBe(403);
+  });
+
+  it("checks the origin before spending rate-limit quota", async () => {
+    stubServer();
+    const before = ns.fetches;
+    await rawPost({ ...json, origin: "https://evil.example.com", ...ip });
+    expect(ns.fetches).toBe(before);
+  });
+});
+
+describe("injection through to the ICS", () => {
+  it("produces clean values and a clean ICS for separator-laden input", async () => {
+    const L = "\u2028";
+    const P = "\u2029";
+    const N = "\u0085";
+    const SEP_RE = /[\u2028\u2029\u0085]/;
+    const { calls } = stubServer();
+
+    const res = await post({
+      ...valid,
+      name: `Test${L}Visitor`,
+      boat: `2018 Boston${P}Whaler 280`,
+      location: `Pier 9${N}Seattle`,
+    });
+
+    expect(res.status).toBe(200);
+
+    const put = calls.find(c => c.method === "PUT");
+    expect(SEP_RE.test(String(put?.body))).toBe(false);
+    const unfolded = String(put?.body).replace(/\r\n /g, "");
+    expect(unfolded).toContain("Test Visitor");
+    expect(unfolded).toContain("2018 Boston Whaler 280");
+    expect(unfolded).toContain("Pier 9 Seattle");
+
+    const stored = vi.mocked(insertBookedCall).mock.calls[0][0];
+    expect(stored.name).toBe("Test Visitor");
+    expect(stored.boat).toBe("2018 Boston Whaler 280");
+    expect(stored.location).toBe("Pier 9 Seattle");
+    for (const value of Object.values(stored)) {
+      if (typeof value === "string") expect(SEP_RE.test(value)).toBe(false);
+    }
+
+    const alerted = vi.mocked(sendOwnerAlert).mock.calls[0][0];
+    expect(alerted.name).toBe("Test Visitor");
+  });
 });
 
 describe("honeypot", () => {

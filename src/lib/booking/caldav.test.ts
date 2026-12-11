@@ -493,6 +493,35 @@ describe("buildEventIcs", () => {
     expect(ics.split("\r\n").some(l => l === "Seattle")).toBe(false);
   });
 
+  it("keeps U+2028, U+2029 and U+0085 out of the ICS entirely", () => {
+    const L = "\u2028";
+    const P = "\u2029";
+    const N = "\u0085";
+    const SEP_RE = /[\u2028\u2029\u0085]/;
+
+    expect(escapeIcsText(`a${L}b`)).toBe("a b");
+    expect(escapeIcsText(`a${P}b`)).toBe("a b");
+    expect(escapeIcsText(`a${N}b`)).toBe("a b");
+
+    // Even if a caller skips validate.ts, nothing reaches the body.
+    const ics = buildEventIcs({
+      ...input,
+      name: `Test${L}Visitor`,
+      boat: `2018 Boston${P}Whaler`,
+      location: `Pier 9${N}Seattle`,
+    });
+    expect(SEP_RE.test(ics)).toBe(false);
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain("Test Visitor");
+    expect(unfolded).toContain("2018 Boston Whaler");
+    expect(unfolded).toContain("Pier 9 Seattle");
+    // And no line of the result is anything but a real folded content line.
+    for (const line of ics.split("\r\n")) {
+      expect(line).not.toBe("Visitor");
+      expect(line).not.toBe("Seattle");
+    }
+  });
+
   it("folds lines to 75 octets with a single leading space", () => {
     const ics = buildEventIcs({ ...input, boat: "A very long boat description ".repeat(5).trim() });
     for (const line of ics.split("\r\n")) {
