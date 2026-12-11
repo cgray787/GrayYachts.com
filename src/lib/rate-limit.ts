@@ -63,6 +63,14 @@ export const PHOTO_UPLOAD_LIMIT: RateLimitPolicy = { prefix: "upload", limit: 20
 export const VALUATION_LIMIT: RateLimitPolicy = { prefix: "valuation", limit: 5, windowS: 3600, onError: "open" };
 /** Instant asking-range estimate: proxies a paid upstream lookup per call. */
 export const VALUATION_ESTIMATE_LIMIT: RateLimitPolicy = { prefix: "estimate", limit: 20, windowS: 3600, onError: "closed" };
+/**
+ * /book availability: a CalDAV round trip per uncached month, but read-only
+ * and the page needs several as the visitor pages through months, so the limit
+ * is generous and a limiter outage must not hide the calendar.
+ */
+export const AVAILABILITY_LIMIT: RateLimitPolicy = { prefix: "avail", limit: 120, windowS: 600, onError: "open" };
+/** Booking a call: writes a calendar event + a Supabase row + an email. */
+export const BOOKING_LIMIT: RateLimitPolicy = { prefix: "book", limit: 5, windowS: 3600, onError: "closed" };
 
 type RateLimiter = { limit: (o: { key: string }) => Promise<{ success: boolean }> };
 /** The slice of DurableObjectNamespace this module uses. */
