@@ -65,6 +65,27 @@ If any `ICLOUD_*` secret is missing, both routes answer 503 with
 hides the calendar and shows that sentence with a `tel:` link. Nothing silently
 half-works.
 
+## Fail closed, never open
+
+A calendar read that cannot be trusted must not look like an empty calendar.
+`fetchBusy` throws `CalDavError` — which both routes turn into **502
+`booking_upstream`** with the phone sentence — when:
+
+- any calendar's `REPORT` fails, or the network call itself fails;
+- **discovery returns zero event calendars.** This used to return `[]`, which
+  is indistinguishable from "nothing is booked", so a discovery hiccup would
+  have offered every slot in the 60-day window;
+- **`ICLOUD_CALENDAR_NAME` does not match any discovered calendar.** Checked at
+  availability time, not only at write time: if the write target is missing the
+  configuration is wrong, so the busy list is not trustworthy either, and the
+  visitor learns this before filling in the form rather than after;
+- a recurring event uses a rule the local expander does not support (see
+  below).
+
+On a 502 the availability route returns **no slots at all** (not an empty
+list — an error body), `POST /api/booking` refuses to book, and `public/book.html`
+shows its "please call (425) 671-8474" panel.
+
 ## Migration
 
 `supabase/migrations/009_booked_calls.sql` creates `public.booked_calls`

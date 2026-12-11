@@ -494,9 +494,19 @@ function icsStamp(d: Date): string {
 /* --------------------------------- reading --------------------------------- */
 
 /**
- * Busy blocks across every VEVENT calendar in the window. `<c:expand>` makes
- * the server return recurring events as concrete instances, so we never have
- * to evaluate an RRULE ourselves.
+ * Busy blocks across every VEVENT calendar in the window.
+ *
+ * Fails closed, never open. Zero discovered calendars used to return `[]`,
+ * which is indistinguishable from "nothing is booked" — a discovery hiccup
+ * would have opened every slot in the calendar for booking. A missing named
+ * calendar is treated the same way: if the write target is not there, the read
+ * is not trustworthy either, and finding that out at write time means the
+ * visitor fills in the form before being turned away. Both throw, both routes
+ * map that to a 502 and the phone fallback.
+ *
+ * `<c:expand>` asks the server to return recurring events as concrete
+ * instances; `parseBusyFromIcs` expands anything that comes back with an RRULE
+ * anyway, and throws rather than guess on a rule it does not support.
  */
 export async function fetchBusy(
   from: Date,
@@ -505,8 +515,13 @@ export async function fetchBusy(
   fetchImpl: FetchLike,
 ): Promise<BusyInterval[]> {
   const { calendars } = await discover(creds, fetchImpl);
-  const targets = calendars.length ? calendars : [];
-  if (!targets.length) return [];
+  if (!calendars.length) {
+    throw new CalDavError("Calendar discovery returned no event calendars");
+  }
+  if (!resolveBookingCalendar(calendars, creds.bookingCalendar)) {
+    throw new CalDavError("The configured booking calendar was not found");
+  }
+  const targets = calendars;
 
   const startStamp = icsStamp(from);
   const endStamp = icsStamp(to);

@@ -216,6 +216,48 @@ describe("upstream failure", () => {
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe("booking_upstream");
   });
+
+  it("returns 502 and no slots when discovery finds zero calendars", async () => {
+    // Fail closed: an empty calendar list used to read as "nothing is booked"
+    // and every slot of the day was offered.
+    vi.spyOn(global, "fetch").mockImplementation((async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") return dav(PRINCIPAL_XML, url);
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1/principal/");
+      }
+      return dav(
+        `<multistatus xmlns="DAV:"><response><href>/1/calendars/</href>
+           <propstat><prop><resourcetype><collection/></resourcetype></prop></propstat>
+         </response></multistatus>`,
+        "https://p42-caldav.icloud.com/1/calendars/",
+      );
+    }) as unknown as typeof fetch);
+
+    const res = await get(DAY, DAY);
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body).toEqual({
+      ok: false,
+      code: "booking_upstream",
+      error: "Booking is temporarily unavailable, please call (425) 671-8474.",
+    });
+    expect(body.slots).toBeUndefined();
+  });
+
+  it("returns 502 and no slots when the configured calendar is not among the discovered ones", async () => {
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "Not The Calendar");
+    stubCalDav();
+
+    const res = await get(DAY, DAY);
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body.code).toBe("booking_upstream");
+    expect(body.error).toBe("Booking is temporarily unavailable, please call (425) 671-8474.");
+    expect(body.slots).toBeUndefined();
+  });
 });
 
 describe("rate limiting", () => {

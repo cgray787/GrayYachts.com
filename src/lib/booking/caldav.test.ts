@@ -637,6 +637,57 @@ describe("fetchBusy", () => {
     const impl: FetchLike = async url => dav("<multistatus xmlns='DAV:'></multistatus>", url);
     await expect(fetchBusy(from, to, creds, impl)).rejects.toThrow(CalDavError);
   });
+
+  it("fails closed when discovery returns zero calendars", async () => {
+    // This used to return [], which looks exactly like "nothing is booked" —
+    // every slot in the calendar would have been offered.
+    const impl: FetchLike = async (url, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") return dav(PRINCIPAL_XML, url);
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1234567/principal/");
+      }
+      // The home collection answers, but lists no calendars under it.
+      return dav(
+        `<?xml version="1.0"?><multistatus xmlns="DAV:"><response>
+           <href>/1234567/calendars/</href>
+           <propstat><prop><displayname></displayname><resourcetype><collection/></resourcetype></prop></propstat>
+         </response></multistatus>`,
+        "https://p42-caldav.icloud.com/1234567/calendars/",
+      );
+    };
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).toMatch(/no event calendars/i);
+  });
+
+  it("fails closed when the configured calendar is not among the discovered ones", async () => {
+    // Checked at read time, not just at write time: a name that does not
+    // resolve means the configuration is wrong, so the busy list cannot be
+    // trusted, and the visitor finds out before filling in the form.
+    const { impl } = fakeServer();
+    const error = await fetchBusy(from, to, { ...creds, bookingCalendar: "Typo" }, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as Error).message).toMatch(/booking calendar was not found/i);
+  });
+
+  it("fails closed when the configured calendar is a URL outside the discovered set", async () => {
+    const { impl } = fakeServer();
+    const error = await fetchBusy(
+      from,
+      to,
+      { ...creds, bookingCalendar: "https://evil.example.com/calendars/work/" },
+      impl,
+    ).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+  });
+
+  it("fails closed when a calendar REPORT fails", async () => {
+    const { impl } = fakeServer({ reportStatus: 503 });
+    const error = await fetchBusy(from, to, creds, impl).catch(e => e);
+    expect(error).toBeInstanceOf(CalDavError);
+    expect((error as CalDavError).status).toBe(503);
+  });
 });
 
 describe("createEvent", () => {

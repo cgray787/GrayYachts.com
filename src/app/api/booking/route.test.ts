@@ -236,6 +236,51 @@ describe("upstream failures", () => {
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 
+  it("refuses to book when discovery finds zero calendars", async () => {
+    // Fail closed: an empty calendar list used to read as "nothing is booked",
+    // so the slot looked free and the booking went through.
+    const calls: { method: string }[] = [];
+    vi.spyOn(global, "fetch").mockImplementation((async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push({ method });
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") return dav(PRINCIPAL_XML, url);
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1/principal/");
+      }
+      return dav(
+        `<multistatus xmlns="DAV:"><response><href>/1/calendars/</href>
+           <propstat><prop><resourcetype><collection/></resourcetype></prop></propstat>
+         </response></multistatus>`,
+        "https://p42-caldav.icloud.com/1/calendars/",
+      );
+    }) as unknown as typeof fetch);
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({
+      ok: false,
+      code: "booking_upstream",
+      error: "Booking is temporarily unavailable, please call (425) 671-8474.",
+    });
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
+  it("refuses to book when the configured calendar is not among the discovered ones", async () => {
+    vi.stubEnv("ICLOUD_CALENDAR_NAME", "Not The Calendar");
+    const { calls } = stubServer();
+
+    const res = await post(valid);
+
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe("booking_upstream");
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    expect(insertBookedCall).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).not.toHaveBeenCalled();
+  });
+
   it("returns 502 and writes nothing else when the PUT fails", async () => {
     stubServer({ putStatus: 507 });
 
