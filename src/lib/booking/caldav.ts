@@ -811,9 +811,21 @@ export function buildEventIcs(input: BookingEventInput): string {
   return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
 }
 
-/** A UID for a new event; crypto.randomUUID exists in Workers and Node 18+. */
-export function newEventUid(): string {
-  return `${crypto.randomUUID()}@grayyachts.com`;
+/**
+ * The UID for the event in a given slot — deterministic, one per slot start.
+ *
+ * It used to be a random UUID, which made `If-None-Match: *` useless: the
+ * header only stops a second `PUT` to the *same* resource, so two requests for
+ * one slot minted two UIDs, wrote two files and double-booked the half hour.
+ * With the slot start in the UID, the second `PUT` targets the same resource
+ * and iCloud answers 412, which the route turns into a 409.
+ *
+ * This is the backstop behind the Durable Object claim in ./claim.ts, not a
+ * replacement for it: the claim also covers overlapping and adjacent bookings,
+ * which share no UID.
+ */
+export function eventUidForSlot(slotStartMs: number): string {
+  return `gy-book-${slotStartMs}@grayyachts.com`;
 }
 
 /**

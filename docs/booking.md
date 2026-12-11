@@ -13,9 +13,10 @@ Profile "Booking URL" field.
    month and caches the answer per month. The API returns **only open slots** —
    busy times never leave the Worker, so the page cannot leak what is on
    Connor's calendar. A day is highlighted gold only if it has an open slot.
-3. **`POST /api/booking`** takes the booking. The route re-reads free/busy for
-   that day before writing, so a slot taken since page load is rejected with a
-   409 rather than double-booked.
+3. **`POST /api/booking`** takes the booking. It claims the slot in a Durable
+   Object, re-reads free/busy for that day, and only then writes — so a slot
+   taken since page load, or being booked right now in another tab, is rejected
+   with a 409 rather than double-booked.
 4. On success the route writes the event to iCloud over CalDAV, inserts a row
    in `booked_calls`, and sends Connor one owner alert. The visitor sees the
    confirmation panel. **No email is sent to the visitor.**
@@ -69,6 +70,7 @@ therefore end up with at least a 15 minute gap between them.
 | `src/lib/booking/caldav-error.ts` | `CalDavError` / `CalDavConfigError`, split out to break an import cycle |
 | `src/lib/booking/recurrence.ts` | Local RRULE expansion; throws on a rule it cannot expand |
 | `src/lib/booking/ical-time.ts` | Civil-date arithmetic and zone-aware wall-clock → instant |
+| `src/lib/booking/claim.ts` | The slot lock: claim/release against the `RATE_LIMITER` DO |
 | `src/lib/booking/notify.ts` | The single owner alert via Resend |
 | `src/lib/booking/store.ts` | `booked_calls` insert over Supabase REST |
 
@@ -157,6 +159,62 @@ wall clock does shift by an hour at the change — that is the spec's answer, no
 a bug. All-day recurring series follow the all-day rule above, each occurrence
 covering whole Pacific days. Iteration is capped defensively.
 
+## The slot lock
+
+Two visitors confirming the same slot in the same second used to both pass the
+free/busy re-check and both write a calendar event: CalDAV has no
+compare-and-set across the check and the `PUT`, and `booked_calls` has no
+unique constraint. Two defences now sit in the way.
+
+### 1. An atomic claim, taken before the re-read
+
+`src/lib/booking/claim.ts` claims the slot in a Durable Object, which processes
+its events one at a time, so the whole read-check-write is serialized and
+exactly one of N concurrent requests wins. The loser gets a 409 **before** it
+reads the calendar or writes anything.
+
+- The object is the **existing `RATE_LIMITER` namespace** (`src/lib/rate-limiter-do.ts`),
+  under the single fixed name `booking-claims` so every booking serializes
+  against every other. **No new binding, no new DO class and no new migration
+  tag are needed** — but the extended DO code does have to be deployed, so the
+  lock only starts working from the first deploy after this change.
+  `RateLimiterDO.fetch` dispatches on pathname (`/claim`, `/release`, anything
+  else → the original reserve behaviour), so existing rate-limit callers are
+  byte-compatible.
+- The claimed range is the slot **plus the 15 minute buffer at each end**, so
+  an adjacent booking conflicts too — a race the UID below cannot catch,
+  because two adjacent slots have different UIDs.
+- TTL is **15 minutes**, long enough that the calendar event it protects has
+  certainly become visible to the next free/busy read (iCloud is not
+  read-your-writes consistent), and short enough that a Worker killed
+  mid-request cannot block a slot for long.
+- The claim is **released** when the booking fails after it was taken (upstream
+  error, slot taken, 412), so the slot reopens at once. After a *successful*
+  write it is deliberately kept until the TTL.
+- If the claim store is unavailable, the route **fails closed**: 503
+  `booking_unavailable` and no calendar write. A lock we cannot take is not
+  permission to skip it. Outside a production build with no Cloudflare context
+  (`next dev`, unit tests) it no-ops, because there is no concurrency to
+  serialize.
+- The DO `alarm` prunes only expired claims for a claim object, instead of the
+  `deleteAll` a rate-limit object does — a wholesale wipe would release live
+  claims and reopen slots that are mid-booking.
+
+### 2. A deterministic per-slot UID
+
+`eventUidForSlot` mints `gy-book-<slotStartMs>@grayyachts.com`. The UID used to
+be a random UUID, which made `If-None-Match: *` useless: the header only stops
+a second `PUT` to the *same* resource, so two requests for one slot wrote two
+files. Now the second `PUT` targets the same resource, iCloud answers **412**,
+and the route turns that into **409 `slot_taken`**. This is the backstop for a
+race the claim missed — across a claim TTL, say, or against an event
+`gy-sell-engine` wrote.
+
+**Optional defence-in-depth, not done:** a unique constraint or a
+`btree_gist` exclusion constraint on `booked_calls.slot_start` would make the
+database refuse a double booking too. That needs a migration, so it is left for
+Connor to approve rather than bundled in here.
+
 ## Request hardening on POST /api/booking
 
 Both checks are header-only and run **before** the rate limiter and before the
@@ -220,18 +278,13 @@ the source of truth — but the insert fails and is logged.
    `ICLOUD_CALENDAR_NAME` calendar with the lead details in the description
    and a 15 minute alert; Connor gets one email; a row appears in
    `booked_calls`. Then delete the test event from the calendar.
-5. Try to book the same slot twice in two tabs. The second should say the time
-   was just taken and refresh that day.
-
-## Known limits
-
-- **Small race between two simultaneous bookings.** The slot is re-checked
-  immediately before the write, but CalDAV has no compare-and-set across the
-  check and the `PUT`. Two people confirming the same slot within the same
-  second can both succeed. At this volume the window is tiny and the cost is a
-  double-booked half hour, so it is accepted rather than solved with a lock.
-- **Cancelled and transparent events are ignored**, matching how calendars
-  treat them: `STATUS:CANCELLED` and `TRANSP:TRANSPARENT` do not hold time.
+5. Try to book the same slot in two tabs, confirming both as close together as
+   you can. One should succeed and the other should say the time was just taken
+   and refresh that day. Check the calendar has **one** event, not two.
+6. Confirm the slot either side of the test booking is no longer offered (the
+   15 minute buffer), and that the one an hour away still is.
+7. Put an all-day event on the calendar for tomorrow and reload `/book`:
+   tomorrow should have no openings at all. Delete it afterwards.
 
 ## How calendar times are read
 
@@ -258,6 +311,12 @@ the source of truth — but the insert fails and is logged.
   closes those days to bookings — the same reading `gy-sell-engine` uses, so
   the two systems agree on which days are busy. To mark a day without closing
   it, make the all-day event `TRANSP:TRANSPARENT`.
+- **Cancelled and transparent events never hold time**, all-day or not,
+  matching how calendars treat them: `STATUS:CANCELLED` and
+  `TRANSP:TRANSPARENT`.
+
+## Known limits
+
 - **CalDAV behaviour is unverified against live iCloud.** Everything here is
   tested against a mocked server; no iCloud credentials existed when it was
   written. The discovery shape (principal → calendar-home-set → calendars, with
@@ -268,3 +327,23 @@ the source of truth — but the insert fails and is logged.
 - **Free/busy reads every event calendar**, not just the booking one, so a
   conflict on any calendar hides the slot. Reminder-only (VTODO) calendars are
   skipped.
+- **The slot lock only covers /book.** Two /book requests cannot double-book,
+  but a /book request and a `gy-sell-engine` auto-booking landing in the same
+  second still can: the engine takes no claim in this object. The deterministic
+  UID does not help either, because the engine's UID scheme is different. The
+  real fix is one slot authority for both systems, which is a design decision
+  for Connor. Until then the window is a fraction of a second at low volume.
+- **No database-level uniqueness.** `booked_calls` has no unique or exclusion
+  constraint on `slot_start`, so the lock and the UID are the only things
+  stopping a double booking. See the defence-in-depth note above.
+- **/book's rules differ from the engine's** by Connor's decision: 30 minute
+  calls vs 15, Saturday mornings included, 60 days ahead vs 10. Only the 15
+  minute buffer was aligned. A day the engine will not offer may still be
+  offered here, and that is intended.
+- **The claim needs the deployed DO code.** It reuses the `RATE_LIMITER`
+  binding, so there is nothing to configure — but the extended `RateLimiterDO`
+  has to be running. The route and the DO class ship in the same Worker bundle,
+  so they go out together; if a rolling deploy ever did leave an old DO serving
+  a `/claim` call, it answers 400 (no `limit`/`windowS` in the body) and
+  `claimSlot` treats that as the store being unavailable — **503, no booking**,
+  rather than silently skipping the lock. Fail-closed either way.

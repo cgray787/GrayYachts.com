@@ -7,10 +7,10 @@ import {
   clearDiscoveryCache,
   createEvent,
   escapeIcsText,
+  eventUidForSlot,
   fetchBusy,
   foldIcsLine,
   mergeBusy,
-  newEventUid,
   parseBusyFromIcs,
   parseIcsDuration,
   readCredentials,
@@ -545,10 +545,17 @@ describe("buildEventIcs", () => {
     expect(foldIcsLine("SUMMARY:short")).toBe("SUMMARY:short");
   });
 
-  it("mints a UID on the grayyachts.com domain", () => {
-    const uid = newEventUid();
+  it("derives one deterministic UID per slot", () => {
+    // Deterministic on purpose: If-None-Match: * only stops a second PUT to the
+    // same resource, so a random UID per request let two bookings for one slot
+    // write two files and double-book the half hour.
+    const slotMs = Date.parse("2026-10-26T17:00:00.000Z");
+    const uid = eventUidForSlot(slotMs);
+    expect(uid).toBe(`gy-book-${slotMs}@grayyachts.com`);
     expect(uid.endsWith("@grayyachts.com")).toBe(true);
-    expect(uid).not.toBe(newEventUid());
+    // Same slot, same UID; a different slot, a different one.
+    expect(eventUidForSlot(slotMs)).toBe(uid);
+    expect(eventUidForSlot(slotMs + 30 * 60_000)).not.toBe(uid);
   });
 });
 

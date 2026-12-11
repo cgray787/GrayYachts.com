@@ -4,10 +4,11 @@ import {
   CalDavError,
   bookingConfigured,
   createEvent,
+  eventUidForSlot,
   fetchBusy,
-  newEventUid,
   readCredentials,
 } from "@/lib/booking/caldav";
+import { claimSlot, releaseSlot } from "@/lib/booking/claim";
 import { sendOwnerAlert, pacificWhen } from "@/lib/booking/notify";
 import { insertBookedCall } from "@/lib/booking/store";
 import { addDays, isSlotBookable, pacificDateOf } from "@/lib/booking/slots";
@@ -136,6 +137,31 @@ export async function POST(req: Request) {
   const start = new Date(Date.parse(booking.slot_start));
   const creds = readCredentials();
 
+  // Take the slot lock BEFORE re-reading free/busy. Two requests for the same
+  // slot both used to pass the re-check and both write an event, because
+  // CalDAV has no compare-and-set across the check and the PUT. The claim is
+  // serialized in a Durable Object, so exactly one of them gets this far.
+  const claim = await claimSlot(start.getTime());
+  if (!claim.ok) {
+    // The lock itself is unavailable. Fail closed: a lock we cannot take is
+    // not permission to skip it.
+    console.error("[booking] slot claim unavailable", claim.via);
+    return NextResponse.json(
+      { ok: false, code: "booking_unavailable", error: UNAVAILABLE },
+      { status: 503, headers: noStore },
+    );
+  }
+  if (!claim.claimed) {
+    return NextResponse.json(
+      { ok: false, code: "slot_taken", error: TAKEN },
+      { status: 409, headers: noStore },
+    );
+  }
+
+  // Past here the claim is held, so every failure path has to give it back or
+  // the slot stays blocked until the TTL expires.
+  const slotStartMs = start.getTime();
+
   // Re-read the calendar for that day: the page's slot list may be minutes old
   // and the slot may have been taken since.
   let busy;
@@ -146,6 +172,7 @@ export async function POST(req: Request) {
     busy = await fetchBusy(busyFrom, busyTo, creds, fetch);
   } catch (e) {
     console.error("[booking] free/busy re-check failed", e instanceof CalDavError ? e.status ?? "" : "");
+    await releaseSlot(slotStartMs);
     return NextResponse.json(
       { ok: false, code: "booking_upstream", error: UNAVAILABLE },
       { status: 502, headers: noStore },
@@ -153,13 +180,14 @@ export async function POST(req: Request) {
   }
 
   if (!isSlotBookable(booking.slot_start, now, busy)) {
+    await releaseSlot(slotStartMs);
     return NextResponse.json(
       { ok: false, code: "slot_taken", error: TAKEN },
       { status: 409, headers: noStore },
     );
   }
 
-  const uid = newEventUid();
+  const uid = eventUidForSlot(slotStartMs);
   try {
     await createEvent(
       {
@@ -177,12 +205,28 @@ export async function POST(req: Request) {
       fetch,
     );
   } catch (e) {
-    console.error("[booking] calendar write failed", e instanceof CalDavError ? e.status ?? "" : "");
+    const status = e instanceof CalDavError ? e.status : undefined;
+    console.error("[booking] calendar write failed", status ?? "");
+    await releaseSlot(slotStartMs);
+    // 412 means the deterministic per-slot UID already exists, so another
+    // booking won the slot: that is a conflict, not an outage. This is the
+    // backstop for a race the claim should already have caught — for instance
+    // across a claim TTL, or against an event the engine wrote.
+    if (status === 412) {
+      return NextResponse.json(
+        { ok: false, code: "slot_taken", error: TAKEN },
+        { status: 409, headers: noStore },
+      );
+    }
     return NextResponse.json(
       { ok: false, code: "booking_upstream", error: UNAVAILABLE },
       { status: 502, headers: noStore },
     );
   }
+
+  // The event is on the calendar. The claim is deliberately NOT released: it
+  // keeps covering the slot until its TTL, by which time the event is certainly
+  // visible to the next free/busy read.
 
   // Past this point the call really is on the calendar, so neither the row nor
   // the alert may turn the visitor's booking into a failure. Both log instead.
