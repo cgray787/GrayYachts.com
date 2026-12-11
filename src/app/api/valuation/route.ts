@@ -1,4 +1,5 @@
 import {listingUrl} from "@/lib/valuation-details";
+import {buildPriceGoal} from "@/lib/price-goal";
 import {contactConsent, faqConsent} from "@/lib/lead-consent";
 import { NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, VALUATION_LIMIT } from "@/lib/rate-limit";
@@ -41,6 +42,7 @@ const ORDER = [
   ["existing_listing_url", "Existing listing"],
   ["engine_hours", "Engine hours"],
   ["condition", "Condition"],
+  ["price_goal", "Price goal"],
 ] as const;
 
 const ATTRIBUTION = [
@@ -174,7 +176,8 @@ export async function POST(req: Request) {
       const attributionMap: Record<string, string> = {};
       for (const k of ATTRIBUTION) if (body[k]) attributionMap[k] = String(body[k]);
       Object.assign(attributionMap, contactConsent(body));
-      leadId = await insertLead({ name, email, phone, answers: answerMap, attribution: attributionMap });
+      const parsed = buildPriceGoal(body);
+      leadId = await insertLead({ name, email, phone, answers: answerMap, attribution: attributionMap, parsed });
       if (leadId) {
         const stored: StoredPhoto[] = [];
         for (const [i, a] of attachments.entries()) {

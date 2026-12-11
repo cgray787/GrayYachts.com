@@ -13,10 +13,10 @@
   gtag('config', 'AW-18507545875');
 </script>
 <title>What Is My Boat Worth? Pacific Northwest Valuation | Gray Yachts</title>
-<meta name="description" content="Answer 6 quick questions and get a real Pacific Northwest market valuation for your yacht — with current asking-price comparables — from a working broker.">
+<meta name="description" content="Answer 7 quick questions and get a real Pacific Northwest market valuation for your yacht — with current asking-price comparables — from a working broker.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="What Is Your Yacht Worth in Today's PNW Market?">
-<meta property="og:description" content="6 quick questions. Current asking-price comparables and personal guidance from a working broker.">
+<meta property="og:description" content="7 quick questions. Current asking-price comparables and personal guidance from a working broker.">
 <meta property="og:image" content="https://grayyachts.com/sell/img/hero.jpg">
 <meta property="og:url" content="https://grayyachts.com/sell">
 <link rel="canonical" href="https://grayyachts.com/sell">
@@ -323,6 +323,8 @@
   #qInputWrap{margin-top:14px}
   #qChipsErr{margin:8px 0 0}
   #comboOtherWrap{margin-top:14px}
+  .orline{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+  .orline::before,.orline::after{content:"";flex:1;height:1px;background:var(--line)}
   label{display:block;font-size:13px;color:var(--muted);margin-bottom:7px;font-weight:500}
   label .req{color:var(--gold)}
   input{width:100%;background:var(--card);border:1px solid rgba(255,255,255,.11);border-radius:11px;
@@ -516,7 +518,7 @@ source: Client
     </div>
     <h1 class="lead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
     <p class="hero-q">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
-    <p class="sub">Answer 6 quick questions and get a real market valuation — with current asking-price comparables and a working broker’s review. We focus on vessels from $500,000 to $5 million.</p>
+    <p class="sub">Answer 7 quick questions and get a real market valuation — with current asking-price comparables and a working broker’s review. We focus on vessels from $500,000 to $5 million.</p>
     <a class="btn" href="#quizWrap" id="startTop">Find out what she's worth <span aria-hidden="true">→</span></a>
     <a class="howtoLink" href="#how-to-use" id="howToUseLink">Directions on how to use <span aria-hidden="true">↓</span></a>
     <div class="meta">
@@ -634,7 +636,7 @@ source: Client
     <!-- intro -->
     <section class="screen on" id="s-intro">
       <h2 style="margin-top:22px">Let's find out what she's worth.</h2>
-      <p class="sub">6 quick questions — about 60 seconds.</p>
+      <p class="sub">7 quick questions — about 60 seconds.</p>
       <button class="btn" id="start">Start <span aria-hidden="true">→</span></button>
       <p class="trust">No obligation. No spam. <b>Your info stays with Gray Yachts.</b></p>
     </section>
@@ -656,6 +658,15 @@ source: Client
           <div class="err" id="qErr">Please fill this in.</div>
         </div>
         <button class="btn" id="qNext">Continue <span aria-hidden="true">→</span></button>
+      </div>
+      <div id="priceTyped" style="display:none;margin-top:18px">
+        <div class="orline"><span>or</span></div>
+        <div class="field" style="margin-top:14px">
+          <label for="priceInput">Enter a specific price <span style="font-weight:400">(optional)</span></label>
+          <input id="priceInput" type="text" inputmode="numeric" autocomplete="off" placeholder="$ e.g. 285,000" aria-describedby="priceErr">
+          <div class="err" id="priceErr">Enter a price, or choose a range above.</div>
+        </div>
+        <button class="btn" id="priceNext">Continue <span aria-hidden="true">→</span></button>
       </div>
       <button class="back" id="back"><span aria-hidden="true">←</span> Back</button>
     </section>
@@ -746,7 +757,7 @@ source: Client
     <p class="eyebrow">How it works</p>
     <h2 tabindex="-1" id="howToUseHeading">How to use this page</h2>
     <ol class="htuSteps">
-      <li>Answer the <a href="#quizWrap">6 quick questions</a> above &#8212; about 60 seconds.</li>
+      <li>Answer the <a href="#quizWrap">7 quick questions</a> above &#8212; about 60 seconds.</li>
       <li>On the last step, add your contact details so I know where to send your valuation. You can add photos of your yacht there too (optional).</li>
       <li>I&#8217;ll check current comparable listings and email you your valuation, with a preliminary asking-price range when there are enough of them.</li>
     </ol>
@@ -802,7 +813,9 @@ const QUESTIONS = [
   { key:'engine_hours', q:'How many engine hours?',
     opts:['Under 500','500 – 1,000','1,000 – 2,000','2,000 – 3,500','Over 3,500','Not sure'] },
   { key:'condition', q:'What condition is she in?',
-    opts:['New','Like new','Used','Needs a lot of work'] }
+    opts:['New','Like new','Used','Needs a lot of work'] },
+  { key:'price_goal', q:'What price are you hoping to get?', priceGoal:true,
+    opts:['Under $100,000','$100,000 – $250,000','$250,000 – $500,000','$500,000 – $1 million','$1 million – $2.5 million','$2.5 million and up','Not sure yet'] }
 ];
 
 const $ = id => document.getElementById(id);
@@ -1051,6 +1064,13 @@ function render(){
   $('back').classList.toggle('on',idx>0);
   setProgress(idx+1);
 
+  $('priceTyped').style.display = cur.priceGoal ? 'block' : 'none';
+  if(cur.priceGoal){
+    $('priceErr').classList.remove('on');
+    $('priceInput').removeAttribute('aria-invalid');
+    $('priceInput').value = answers.price_goal_kind==='typed' ? String(answers.price_goal||'').replace(/^\$/,'') : '';
+  }
+
   if(cur.combo){
     $('qChips').style.display='grid';
     renderComboChips(cur);
@@ -1068,7 +1088,15 @@ function render(){
       const b=document.createElement('button');
       b.type='button'; b.className='opt'+(answers[cur.key]===text?' sel':'');
       b.innerHTML='<span class="dot"></span><span>'+esc(text)+'</span>';
-      b.onclick=()=>{ answers[cur.key]=text; b.classList.add('sel'); setTimeout(next,190); };
+      b.onclick=()=>{
+        answers[cur.key]=text;
+        if(cur.priceGoal){
+          answers.price_goal_kind = text==='Not sure yet' ? 'not_sure' : 'band';
+          answers.price_goal_amount = null;
+          $('priceInput').value=''; $('priceErr').classList.remove('on'); $('priceInput').removeAttribute('aria-invalid');
+        }
+        b.classList.add('sel'); setTimeout(next,190);
+      };
       $('qOpts').appendChild(b);
     });
   }
@@ -1157,6 +1185,36 @@ $('qInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefaul
 $('qInput').addEventListener('input',()=>{ $('qErr').classList.remove('on'); $('qInput').removeAttribute('aria-invalid'); });
 $('comboOther').addEventListener('input',()=>{ $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid'); });
 $('comboOther').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); $('qNext').click(); }});
+
+/* Price-goal step: typed amount accepts "$", commas, spaces and a trailing
+   k/K (thousands) or m/M (millions) suffix, e.g. "285k" or "1.2m". */
+function parsePriceGoal(raw){
+  let s=String(raw||'').trim();
+  if(!s) return null;
+  s=s.replace(/[$,\s]/g,'');
+  let mult=1;
+  if(/m$/i.test(s)){ mult=1e6; s=s.slice(0,-1); }
+  else if(/k$/i.test(s)){ mult=1e3; s=s.slice(0,-1); }
+  if(!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n=Math.round(parseFloat(s)*mult);
+  if(!Number.isFinite(n)||n<1000||n>1000000000) return null;
+  return n;
+}
+function submitPriceGoal(){
+  const amount=parsePriceGoal($('priceInput').value);
+  if(amount==null){
+    $('priceErr').classList.add('on'); $('priceInput').setAttribute('aria-invalid','true');
+    return;
+  }
+  $('priceErr').classList.remove('on'); $('priceInput').removeAttribute('aria-invalid');
+  answers.price_goal='$'+amount.toLocaleString('en-US');
+  answers.price_goal_kind='typed'; answers.price_goal_amount=amount;
+  next();
+}
+$('priceNext').onclick = submitPriceGoal;
+$('priceInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); submitPriceGoal(); }});
+$('priceInput').addEventListener('input',()=>{ $('priceErr').classList.remove('on'); $('priceInput').removeAttribute('aria-invalid'); });
+
 $('back').onclick = () => {
   if(idx>0){ idx--; render(); } else { show('s-intro'); setProgress(0); }
 };

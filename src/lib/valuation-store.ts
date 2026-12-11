@@ -24,6 +24,7 @@ export type ValuationLeadInput = {
   phone: string;
   answers: Record<string, string>;
   attribution: Record<string, string>;
+  parsed?: Record<string, unknown> | null;
 };
 
 function headers(extra: Record<string, string> = {}) {
@@ -62,6 +63,7 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
       engine_hours: input.answers.engine_hours ?? null,
       condition: input.answers.condition ?? null,
       attribution: input.attribution,
+      parsed: input.parsed ?? null,
     }),
   });
   if (!res.ok) {
