@@ -176,8 +176,8 @@ reads the calendar or writes anything.
 - The object is the **existing `RATE_LIMITER` namespace** (`src/lib/rate-limiter-do.ts`),
   under the single fixed name `booking-claims` so every booking serializes
   against every other. **No new binding, no new DO class and no new migration
-  tag are needed** — but the extended DO code does have to be deployed, so the
-  lock only starts working from the first deploy after this change.
+  tag are needed** — only the extended DO code, which ships in the same Worker
+  bundle as the route (see the last known limit below).
   `RateLimiterDO.fetch` dispatches on pathname (`/claim`, `/release`, anything
   else → the original reserve behaviour), so existing rate-limit callers are
   byte-compatible.
