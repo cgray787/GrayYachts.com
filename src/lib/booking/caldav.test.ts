@@ -196,6 +196,54 @@ describe("ICS parsing", () => {
     expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
   });
 
+  it("reads a floating time (no Z, no TZID) as Pacific, under PDT and PST", () => {
+    // A floating 10:00-11:00 is 10:00-11:00 Pacific. Under PDT (UTC-7) that is
+    // 17:00-18:00Z; under PST (UTC-8) it is 18:00-19:00Z. Read as UTC it would
+    // have landed at 2:00-3:00 AM Pacific and blocked nothing.
+    const pdt = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261026T100000", "DTEND:20261026T110000", "END:VEVENT"].join("\r\n"),
+    );
+    expect(pdt).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:00:00.000Z" }]);
+
+    const pst = parseBusyFromIcs(
+      ["BEGIN:VEVENT", "DTSTART:20261102T100000", "DTEND:20261102T110000", "END:VEVENT"].join("\r\n"),
+    );
+    expect(pst).toEqual([{ start: "2026-11-02T18:00:00.000Z", end: "2026-11-02T19:00:00.000Z" }]);
+  });
+
+  it("falls back to Pacific for an unknown or malformed TZID", () => {
+    // Intl rejects the zone; Pacific is the safe read because it is the only
+    // zone that puts the block where Connor's calendar really shows it.
+    // Dropping the event instead would open a slot that is actually busy.
+    const unknown = parseBusyFromIcs(
+      [
+        "BEGIN:VEVENT",
+        "DTSTART;TZID=Mars/Olympus_Mons:20261026T100000",
+        "DTEND;TZID=Mars/Olympus_Mons:20261026T110000",
+        "END:VEVENT",
+      ].join("\r\n"),
+    );
+    expect(unknown).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T18:00:00.000Z" }]);
+  });
+
+  it("leaves the Z and TZID forms untouched", () => {
+    // Z stays UTC: 17:00Z is 10:00 AM PDT, not 10:00 AM read as Pacific.
+    expect(
+      parseBusyFromIcs(["BEGIN:VEVENT", "DTSTART:20261026T170000Z", "DTEND:20261026T173000Z", "END:VEVENT"].join("\r\n")),
+    ).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+    // An explicit non-Pacific TZID is converted through that zone, not Pacific.
+    expect(
+      parseBusyFromIcs(
+        [
+          "BEGIN:VEVENT",
+          "DTSTART;TZID=America/New_York:20261026T130000",
+          "DTEND;TZID=America/New_York:20261026T133000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+    ).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
+  });
+
   it("unfolds a folded line before parsing it", () => {
     expect(unfoldIcs("DTSTART:2026102\r\n 6T170000Z")).toEqual(["DTSTART:20261026T170000Z"]);
     const busy = parseBusyFromIcs(

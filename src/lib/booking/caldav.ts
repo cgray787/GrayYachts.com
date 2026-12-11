@@ -11,7 +11,7 @@
  * value — only into the Authorization header.
  */
 
-import { SLOT_MINUTES, type BusyInterval } from "./slots";
+import { SLOT_MINUTES, TZ as PACIFIC_TZ, type BusyInterval } from "./slots";
 
 export class CalDavConfigError extends Error {
   constructor(message: string) {
@@ -279,42 +279,68 @@ export function unfoldIcs(text: string): string[] {
   return lines;
 }
 
+/**
+ * A wall clock in a named zone, as the UTC instant it names.
+ *
+ * Guess with the wall clock read as UTC, read that guess back in the zone, and
+ * correct by the error. Two passes converge even across a DST boundary. Same
+ * technique as `pacificWallClockToUtc` in slots.ts, but for an arbitrary zone.
+ */
+function wallClockToUtc(
+  y: number, mo: number, d: number, h: number, mi: number, s: number,
+  zone: string,
+): number | null {
+  const wanted = Date.UTC(y, mo - 1, d, h, mi, s);
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+  } catch {
+    return null; // Not a zone this runtime knows.
+  }
+  let guess = wanted;
+  for (let i = 0; i < 2; i++) {
+    const p: Record<string, string> = {};
+    for (const part of fmt.formatToParts(new Date(guess))) p[part.type] = part.value;
+    const actual = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+    const drift = wanted - actual;
+    if (drift === 0) break;
+    guess += drift;
+  }
+  return guess;
+}
+
 function parseIcsDate(value: string, params: Record<string, string>): { ms: number; allDay: boolean } | null {
   const v = value.trim();
   if ((params.VALUE ?? "").toUpperCase() === "DATE" || /^\d{8}$/.test(v)) {
     const m = v.match(/^(\d{4})(\d{2})(\d{2})$/);
     if (!m) return null;
+    // An all-day date names a Pacific calendar day; the interval it covers is
+    // worked out in parseBusyFromIcs, which needs the date parts, not an
+    // instant, so keep the midnight-UTC encoding of the date itself here.
     return { ms: Date.UTC(+m[1], +m[2] - 1, +m[3]), allDay: true };
   }
   const m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/);
   if (!m) return null;
   const [, y, mo, d, h, mi, s, z] = m;
   if (z) return { ms: Date.UTC(+y, +mo - 1, +d, +h, +mi, +s), allDay: false };
-  // Floating or TZID form. iCloud expands instances with a TZID; convert the
-  // wall clock through that zone. An unknown zone falls back to UTC rather
-  // than dropping a block that might really be busy.
-  const tzid = params.TZID;
-  const wanted = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
-  if (!tzid) return { ms: wanted, allDay: false };
-  try {
-    const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: tzid,
-      year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    });
-    let guess = wanted;
-    for (let i = 0; i < 2; i++) {
-      const p: Record<string, string> = {};
-      for (const part of fmt.formatToParts(new Date(guess))) p[part.type] = part.value;
-      const actual = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
-      const drift = wanted - actual;
-      if (drift === 0) break;
-      guess += drift;
-    }
-    return { ms: guess, allDay: false };
-  } catch {
-    return { ms: wanted, allDay: false };
-  }
+
+  // Floating (no Z, no TZID) or a TZID form. RFC 5545 says a floating time is
+  // whatever local time the reader is in; for this calendar the reader is
+  // Connor, so it is Pacific. Reading it as UTC put every floating event eight
+  // hours early — a floating 10:00 AM call showed up as 2:00 AM and blocked
+  // nothing. An unparseable or unknown TZID falls back to Pacific for the same
+  // reason: Connor's zone is the only one that makes a block land where the
+  // event really is, and dropping the block would open a busy slot.
+  const zone = params.TZID?.trim();
+  const inZone = zone ? wallClockToUtc(+y, +mo, +d, +h, +mi, +s, zone) : null;
+  if (inZone !== null) return { ms: inZone, allDay: false };
+  const pacific = wallClockToUtc(+y, +mo, +d, +h, +mi, +s, PACIFIC_TZ);
+  // Intl always knows America/Los_Angeles; the ?? keeps the type honest.
+  return { ms: pacific ?? Date.UTC(+y, +mo - 1, +d, +h, +mi, +s), allDay: false };
 }
 
 /** ISO 8601 duration as used by DURATION, e.g. PT1H30M, P1D. */

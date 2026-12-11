@@ -103,6 +103,22 @@ the source of truth — but the insert fails and is logged.
   Block time with a timed event to make it count as busy.
 - **Cancelled and transparent events are ignored**, matching how calendars
   treat them: `STATUS:CANCELLED` and `TRANSP:TRANSPARENT` do not hold time.
+
+## How calendar times are read
+
+`parseBusyFromIcs` in `caldav.ts` turns iCalendar values into UTC instants:
+
+- `DTSTART:20261026T170000Z` — a `Z` value is UTC, used as-is.
+- `DTSTART;TZID=America/New_York:20261026T130000` — converted through that
+  zone, DST included.
+- `DTSTART:20261026T100000` — a **floating** time (no `Z`, no `TZID`). RFC 5545
+  leaves it to the reader's local time; the reader here is Connor, so it is read
+  as `America/Los_Angeles`. A floating 10:00 AM blocks 10:00–11:00 Pacific in
+  both PDT and PST. Reading it as UTC (the earlier behaviour) put it eight hours
+  early, at 2:00 AM Pacific, where it blocked nothing.
+- An **unknown or malformed `TZID`** also falls back to Pacific. That keeps the
+  block roughly where the event really is; dropping it would open a slot that is
+  genuinely busy.
 - **CalDAV behaviour is unverified against live iCloud.** Everything here is
   tested against a mocked server; no iCloud credentials existed when it was
   written. The discovery shape (principal → calendar-home-set → calendars, with
