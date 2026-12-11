@@ -6,6 +6,7 @@ import {
   buildEventIcs,
   clearDiscoveryCache,
   createEvent,
+  discover,
   escapeIcsText,
   eventUidForSlot,
   fetchBusy,
@@ -63,6 +64,45 @@ const CALENDARS_XML = `<?xml version="1.0"?>
       <displayname>Reminders</displayname>
       <resourcetype><collection/><c:calendar/></resourcetype>
       <c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>
+    </prop></propstat>
+  </response>
+</multistatus>`;
+
+/**
+ * A multistatus shaped like what real iCloud actually sends, not the
+ * double-quoted, d:/c:-prefixed form RFC 4791's own examples use: default
+ * namespaces with no prefix (`xmlns="DAV:"`) and single-quoted attributes
+ * (`<comp name='VEVENT'/>`). Caught live in the go-live smoke test, where it
+ * made `discover()` skip every calendar.
+ */
+const ICLOUD_REALISTIC_CALENDARS_XML = `<?xml version="1.0" encoding="utf-8"?>
+<multistatus xmlns="DAV:">
+  <response xmlns="DAV:">
+    <href xmlns="DAV:">/1234567/calendars/</href>
+    <propstat><prop><displayname></displayname><resourcetype><collection/></resourcetype></prop></propstat>
+  </response>
+  <response xmlns="DAV:">
+    <href xmlns="DAV:">/1234567/calendars/work/</href>
+    <propstat><prop>
+      <displayname>Bookings</displayname>
+      <resourcetype xmlns="DAV:"><collection/><calendar xmlns='urn:ietf:params:xml:ns:caldav'/><shared-owner xmlns='http://calendarserver.org/ns/'/></resourcetype>
+      <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"><comp name='VEVENT' xmlns='urn:ietf:params:xml:ns:caldav'/><comp name='VTODO' xmlns='urn:ietf:params:xml:ns:caldav'/></supported-calendar-component-set>
+    </prop></propstat>
+  </response>
+  <response xmlns="DAV:">
+    <href xmlns="DAV:">/1234567/calendars/personal/</href>
+    <propstat><prop>
+      <displayname>Personal</displayname>
+      <resourcetype xmlns="DAV:"><collection/><calendar xmlns='urn:ietf:params:xml:ns:caldav'/></resourcetype>
+      <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"><comp name='VEVENT'/></supported-calendar-component-set>
+    </prop></propstat>
+  </response>
+  <response xmlns="DAV:">
+    <href xmlns="DAV:">/1234567/calendars/tasks/</href>
+    <propstat><prop>
+      <displayname>Reminders</displayname>
+      <resourcetype xmlns="DAV:"><collection/><calendar xmlns='urn:ietf:params:xml:ns:caldav'/></resourcetype>
+      <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"><comp name='VTODO'/></supported-calendar-component-set>
     </prop></propstat>
   </response>
 </multistatus>`;
@@ -556,6 +596,81 @@ describe("buildEventIcs", () => {
     // Same slot, same UID; a different slot, a different one.
     expect(eventUidForSlot(slotMs)).toBe(uid);
     expect(eventUidForSlot(slotMs + 30 * 60_000)).not.toBe(uid);
+  });
+});
+
+describe("discover against real iCloud XML shapes", () => {
+  it("finds the VEVENT calendars when attributes are single-quoted and elements are unprefixed", async () => {
+    // Regression for the go-live smoke test: real iCloud answered with
+    // single-quoted `name='VEVENT'` and default-namespace, unprefixed
+    // elements, and the old `name="VEVENT"` regex skipped every calendar.
+    const impl: FetchLike = async (url, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") {
+        return dav(PRINCIPAL_XML, "https://caldav.icloud.com/");
+      }
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1234567/principal/");
+      }
+      return dav(ICLOUD_REALISTIC_CALENDARS_XML, "https://p42-caldav.icloud.com/1234567/calendars/");
+    };
+
+    const result = await discover(creds, impl);
+
+    // The home collection itself and the VTODO-only calendar are excluded;
+    // "work" (mixed VEVENT/VTODO) and "personal" (VEVENT only) are kept.
+    expect(result.calendars.map(c => c.displayName).sort()).toEqual(["Bookings", "Personal"]);
+    expect(result.calendars.map(c => c.url)).toContain("https://p42-caldav.icloud.com/1234567/calendars/work/");
+    expect(result.calendars.map(c => c.url)).toContain("https://p42-caldav.icloud.com/1234567/calendars/personal/");
+  });
+
+  it("still excludes a calendar whose only single-quoted component is VTODO", async () => {
+    const impl: FetchLike = async (url, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") {
+        return dav(PRINCIPAL_XML, "https://caldav.icloud.com/");
+      }
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1234567/principal/");
+      }
+      return dav(ICLOUD_REALISTIC_CALENDARS_XML, "https://p42-caldav.icloud.com/1234567/calendars/");
+    };
+
+    const result = await discover(creds, impl);
+    expect(result.calendars.map(c => c.displayName)).not.toContain("Reminders");
+  });
+});
+
+describe("fetchBusy against real iCloud XML shapes", () => {
+  const from = new Date("2026-10-26T00:00:00Z");
+  const to = new Date("2026-10-27T00:00:00Z");
+
+  it("discovers calendars and reads busy times when iCloud uses single-quoted attributes", async () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "DTSTART:20261026T170000Z",
+      "DTEND:20261026T173000Z",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const impl: FetchLike = async (url, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PROPFIND" && url === "https://caldav.icloud.com/") {
+        return dav(PRINCIPAL_XML, "https://caldav.icloud.com/");
+      }
+      if (method === "PROPFIND" && url.includes("/principal/")) {
+        return dav(HOME_XML, "https://caldav.icloud.com/1234567/principal/");
+      }
+      if (method === "PROPFIND") {
+        return dav(ICLOUD_REALISTIC_CALENDARS_XML, "https://p42-caldav.icloud.com/1234567/calendars/");
+      }
+      if (method === "REPORT") return dav(report(ics), url);
+      return new Response("", { status: 405 });
+    };
+
+    const busy = await fetchBusy(from, to, creds, impl);
+    expect(busy).toEqual([{ start: "2026-10-26T17:00:00.000Z", end: "2026-10-26T17:30:00.000Z" }]);
   });
 });
 
