@@ -74,7 +74,7 @@ export const landingPages: LandingPage[] = [
     sections: [
       { heading: 'How does a boat valuation work?', paragraphs: [
         'A broker\'s boat valuation is a market opinion of what your boat should list and sell for now. It starts with comparable boats currently on the market, then adjusts for the things comparables cannot show: condition, engine hours, equipment, upgrades, maintenance records and where the boat is located.',
-        'With Gray Yachts it starts with six quick questions on the valuation page, about a minute of your time, followed by current asking price comparables and a working broker\'s review. There is no obligation to list.' ] },
+        'With Gray Yachts it starts with seven quick questions on the valuation page, about a minute of your time, followed by current asking price comparables and a working broker\'s review. There is no obligation to list.' ] },
       { heading: 'Why online boat value calculators miss the mark', paragraphs: [
         'Online calculators and price guides work from averages for a make, model and year. They cannot see a repowered engine, a fresh bottom job, new electronics or a neglected maintenance history, and those details move the price of a used boat more than the model year does. Use a calculator as a rough starting point, not as your asking price.' ] },
       { heading: 'NADA values, blue book prices and real used boat prices', paragraphs: [
@@ -89,9 +89,9 @@ export const landingPages: LandingPage[] = [
     ],
     faq: [
       { question: 'Is the valuation an obligation to list my boat?', answer: 'No. The valuation is no obligation; you decide what to do with it.' },
-      { question: 'What information do you need?', answer: 'The basics of your boat and its condition. The valuation page asks six quick questions, and records such as service history and recent upgrades help sharpen the number.' },
+      { question: 'What information do you need?', answer: 'The basics of your boat and its condition. The valuation page asks seven quick questions, and records such as service history and recent upgrades help sharpen the number.' },
       { question: 'Is a broker valuation the same as a survey?', answer: 'No. A valuation is a pricing opinion; a marine survey is an independent condition inspection, usually ordered by the buyer during a sale.' },
-      { question: 'Is there a boat valuation calculator I can use?', answer: 'Online calculators and price guides give a quick ballpark. For a number you can list at, the valuation page asks six quick questions and a working broker reviews the answer against current comparables, with no obligation.' },
+      { question: 'Is there a boat valuation calculator I can use?', answer: 'Online calculators and price guides give a quick ballpark. For a number you can list at, the valuation page asks seven quick questions and a working broker reviews the answer against current comparables, with no obligation.' },
       { question: 'Do you do boat appraisals near me?', answer: 'A formal appraisal for insurance, an estate or a lender is done by an independent marine surveyor. Gray Yachts provides broker valuations for owners across Puget Sound and the North Sound who are thinking about selling.' },
     ],
     related: [SELL, { href: '/services/yacht-brokerage', label: 'How selling with a broker works' }, FLEET, CONNOR],
@@ -209,7 +209,7 @@ export const landingPages: LandingPage[] = [
     sections: [
       { heading: 'Selling a boat in Tacoma and the South Sound', paragraphs: [
         'South Sound owners, from Tacoma and Gig Harbor to Des Moines, do not need to move a boat to Seattle to sell it. Showings and sea trials can be arranged where the boat is moored, and the valuation, marketing and closing work the same way they do anywhere on Puget Sound.',
-        'Start with a no obligation valuation: six quick questions, current asking price comparables, and a review by a working broker.' ] },
+        'Start with a no obligation valuation: seven quick questions, current asking price comparables, and a review by a working broker.' ] },
       { heading: 'Buying a boat in Tacoma', paragraphs: [
         'Looking at boats for sale in Tacoma? Current Gray Yachts listings in Tacoma and the South Sound are shown below. If the right boat is not here yet, Connor can search listings across the region for you.' ] },
       { heading: 'What is listed in the South Sound now', paragraphs: [
@@ -276,7 +276,7 @@ export const landingPages: LandingPage[] = [
         'Boats documented with the US Coast Guard have their own federal paperwork as well, so confirm which applies to yours early. Check DOL for current fees and forms before you file; this page summarizes them and is not legal advice.' ] },
       { heading: 'Selling a boat in Washington State with a broker', paragraphs: [
         'With a broker, the paperwork is the last step of a managed sale rather than something you assemble alone. Gray Yachts handles pricing, marketing, buyer screening, showings and sea trials, then coordinates the survey, title and closing documents so both parties meet their deadlines.',
-        'Start with a no obligation valuation: six quick questions, current asking price comparables, and a review by a working broker.' ] },
+        'Start with a no obligation valuation: seven quick questions, current asking price comparables, and a review by a working broker.' ] },
     ],
     faq: [
       { question: 'How do I transfer a boat title in Washington State?', answer: 'The seller signs the Vessel Certificate of Title over to the buyer, along with any other registered and legal owners. The buyer then takes or mails the signed title and a vessel title application to a vehicle licensing office within 15 calendar days and pays the fees and taxes, per DOL.' },
