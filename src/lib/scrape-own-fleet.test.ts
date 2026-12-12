@@ -14,7 +14,10 @@ describe("ownFleetSlug", () => {
     expect(ownFleetSlug("https://grayyachts.com/fleet/journey")).toBe("journey");
     expect(ownFleetSlug("https://www.grayyachts.com/fleet/journey")).toBe("journey");
     expect(ownFleetSlug("https://grayyachts.com/fleet/journey/")).toBe("journey");
-    expect(ownFleetSlug("https://grayyachts.com/fleet/Poulsbo")).toBe("poulsbo");
+    // Verbatim, not folded: /fleet/[slug] matches v.slug exactly, so
+    // /fleet/Poulsbo 404s on the real site and must not resolve here either.
+    expect(ownFleetSlug("https://grayyachts.com/fleet/Poulsbo")).toBe("Poulsbo");
+    expect(ownFleetListing("https://grayyachts.com/fleet/Poulsbo")).toEqual({ found: false });
   });
 
   it("returns null for anything that is not one of our listing pages", () => {
@@ -85,7 +88,10 @@ describe("ownFleetListing", () => {
     expect(record.year).toBe(vessel.year);
     expect(record.priceNum).toBe(parseFleetPrice(vessel.price));
     expect(record.lengthFt).toBe(parseFleetLength(vessel.length));
-    expect(record.imageUrl).toBe(vessel.image);
+    // Absolute: a consumer off grayyachts.com cannot resolve the site-relative
+    // path the fleet module stores, and the photo pipeline wants http(s).
+    expect(record.imageUrl).toBe(`https://grayyachts.com${vessel.image}`);
+    expect(record.imageUrl).toMatch(/^https:\/\//);
   });
 
   it("fills every contract field explicitly, so no key is simply missing", () => {

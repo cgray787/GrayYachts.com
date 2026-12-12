@@ -9,6 +9,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { fetchBoatsGroupListing } from "@/lib/boats-group-api";
+import { capturedYacht } from "@/lib/captured-yacht";
 import { vessels } from "@/lib/fleet";
 import { ERROR_MESSAGE } from "@/lib/scrape-classify";
 import { fakeLimiterNamespace } from "@/test/limiter-namespace";
@@ -125,6 +126,7 @@ beforeEach(() => {
     env: { RATE_LIMITER: fakeLimiterNamespace() },
   } as never);
   vi.mocked(fetchBoatsGroupListing).mockResolvedValue(null as never);
+  vi.mocked(capturedYacht).mockResolvedValue(null as never);
   fetchMock = vi.fn(async () => new Response("unavailable", { status: 503 }));
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -287,6 +289,38 @@ describe("A2/A3 typed error codes", () => {
       }),
     );
     const res = await GET(req("https://www.google.com/"));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: "not_listing" });
+  });
+
+  it("does not call a healthy listing expired because its scripts mention 'page not found'", async () => {
+    /* Classifying the whole HTML body meant an inlined i18n bundle or a
+       hidden client-side error template condemned a live listing — and the
+       archive fallback is deliberately skipped for "expired", so the visitor
+       lost the scrape AND the archived copy of a boat that is still online. */
+    const html = `<!doctype html><html><head><title>2018 Lagoon 50 for sale</title></head><body>
+<h1>2018 Lagoon 50</h1><p>Seattle, WA</p><p>$750,000</p>
+<table><tr><td>LOA</td><td>50 ft</td></tr><tr><td>Year</td><td>2018</td></tr></table>
+<script>var i18n={notFound:"Page not found",expired:"This listing has expired"};</script>
+${"<p>A thoroughly maintained catamaran with a documented history.</p>".repeat(12)}</body></html>`;
+    onlyFirecrawl(() => firecrawlV2Response({ html, title: "2018 Lagoon 50 for sale" }));
+    const res = await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ year: 2018, priceNum: 750000 });
+  });
+
+  it("refuses a 'recently sold' index page instead of carding it", async () => {
+    /* The sold override set priceNum 0, and 0 passed the not-a-listing
+       guard's null filter — so an index page with no length, year or engine
+       claimed one identifying fact and was rendered as a card. */
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        html: `<!doctype html><title>Recently Sold Yachts | Denison</title><body>${"<p>Recently sold boats from our brokerage.</p>".repeat(40)}</body>`,
+        markdown: "# Recently Sold Yachts\n\nRecently sold listings from our team.",
+        title: "Recently Sold Yachts | Denison",
+      }),
+    );
+    const res = await GET(req("https://www.denisonyachtsales.com/recently-sold/"));
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ code: "not_listing" });
   });
@@ -523,6 +557,54 @@ describe("A6 Gray Yachts' own listings", () => {
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ code: "not_listing" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses our other pages rather than self-fetching the deployed shell", async () => {
+    /* Self-fetching ANY page of ours returns the shell, so these were still
+       importable as a nameless card — the "Hostinger Horizons" bug one
+       character away from the slug path. */
+    for (const own of [
+      "https://grayyachts.com/fleet",
+      "https://grayyachts.com/",
+      "https://www.grayyachts.com/listings/poulsbo.pdf",
+      // Case drift: /fleet/Poulsbo 404s on the real site.
+      "https://grayyachts.com/fleet/Poulsbo",
+    ]) {
+      const res = await GET(req(own));
+      expect(res.status, own).toBe(422);
+      expect((await res.json()).code, own).toBe("not_listing");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+/* ---------------- archive replay ---------------- */
+
+describe("archived-listing replay", () => {
+  it("stamps a listingStatus on an archived record that predates the field", async () => {
+    /* The archive is the one producer that never ran the sold override, so a
+       record captured while the boat was for sale replayed with its full
+       asking price and no status at all — the compare tool would award it a
+       "(lower)" badge, and a client branching on the field would see neither
+       active nor sold. */
+    vi.mocked(capturedYacht).mockResolvedValue({
+      name: "2018 Azimut 55S",
+      price: "$1,190,000",
+      priceNum: 1190000,
+      flags: ["Imported from an archived copy."],
+    } as never);
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        html: '<title>Just a moment...</title><div id="cf-challenge-running"></div>',
+        title: "Just a moment...",
+      }),
+    );
+    const res = await GET(req("https://www.denisonyachtsales.com/yacht-listings/x/1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      name: "2018 Azimut 55S",
+      listingStatus: "active",
+    });
   });
 });
 
