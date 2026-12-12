@@ -265,7 +265,7 @@ function SourceBadge({ yacht, size }: { yacht: YachtListing; size: "lg" | "sm" }
         )}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/brand/logo-nav-gold.png" alt="Gray Yachts" className={lg ? "h-20 w-auto" : "h-14 w-auto"} />
+        <img src="/brand/logo-nav-gold.png" alt="Gray Yachts" className={lg ? "h-[100px] w-auto" : "h-[68px] w-auto"} />
       </span>
     );
   }
@@ -435,7 +435,7 @@ function ComparisonTable({
       <div className="grid grid-cols-2 gap-px bg-border">
         {[left, right].map((yacht) => (
           <div key={yacht.id} className="min-w-0 bg-bg-card">
-            <div className={cn("relative h-48 w-full border-b border-gold/15 bg-gradient-to-br", yacht.gradient)}>
+            <div className={cn("relative h-[230px] w-full border-b border-gold/15 bg-gradient-to-br", yacht.gradient)}>
               <YachtImage yacht={yacht} />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-bg-card to-transparent" />
               <SourceBadge yacht={yacht} size="sm" />
@@ -558,7 +558,7 @@ function ComparisonCard({
       {SHOW_INTERNAL_REVIEW && <ReviewBanner yacht={yacht} onMarkVerified={onMarkVerified} />}
 
       {/* Yacht image / gradient fallback */}
-      <div className={cn("relative h-[330px] w-full border-b border-gold/15 bg-gradient-to-br", yacht.gradient)}>
+      <div className={cn("relative h-[400px] w-full border-b border-gold/15 bg-gradient-to-br", yacht.gradient)}>
         <YachtImage yacht={yacht} />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-bg-card to-transparent" />
         <SourceBadge yacht={yacht} size="lg" />
