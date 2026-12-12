@@ -42,7 +42,7 @@ export const ERROR_MESSAGE: Record<ErrorCode, string> = {
   not_listing:
     "That link is not a single boat listing. Open the vessel's own listing page and paste that URL instead.",
   invalid_url: "Enter an https:// listing URL.",
-  rate_limited: "Too many requests from this network — please try again later.",
+  rate_limited: "You've hit the limit of 10 imports an hour. Try again later.",
   upstream:
     "The import could not be completed just now. Try again, or use “Import from listing screenshots” below.",
 };

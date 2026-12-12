@@ -89,11 +89,23 @@ export function photosFromHtml(html: string, listing: string, sitePages: readonl
   return found.slice(0, 12);
 }
 
+const TRACKING_PARAM =
+  /^(?:utm_.+|fbclid|gclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|_ga|_gl|igshid|yclid|ttclid|twclid|li_fat_id|gad_source|gad_campaignid|srsltid|fb_action_ids|fb_action_types|fb_source|ref_src)$/i;
+
+/**
+ * One identity for a listing link: no www, no hash, no trailing slash, no
+ * tracking params. www.grayyachts.com and grayyachts.com are the same boat,
+ * and so are the two hosts of any other listing. Photo keys, the saved-capture
+ * archive, compare dedupe, and the scrape cache all use this.
+ */
 export function canonicalListingUrl(raw: string): string {
   const url = new URL(raw);
   url.hash = '';
+  if (url.hostname.toLowerCase().startsWith('www.')) {
+    url.hostname = url.hostname.slice(4);
+  }
   for (const key of [...url.searchParams.keys()]) {
-    if (/^utm_|^(fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
+    if (TRACKING_PARAM.test(key)) url.searchParams.delete(key);
   }
   url.pathname = url.pathname.replace(/\/$/, '') || '/';
   url.searchParams.sort();
