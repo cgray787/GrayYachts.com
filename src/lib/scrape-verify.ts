@@ -8,12 +8,14 @@
  * listing came back as a Benetti at high confidence.
  *
  * This module asks Jev, per field, whether the page text supports, contradicts,
- * or is silent on the value. Contradicted values are dropped. A silent numeric
- * spec is dropped too: the review flags that used to keep it are hidden from
- * visitors, so "unconfirmed" was rendering as a fact. Pure functions here; the
- * route owns the call.
+ * or is silent on the value. A silent or contradicted value is dropped only
+ * when it did not come from a spec row and a deterministic read of the page
+ * text cannot find it either. The model is often wrong about what a listing
+ * printed; a hidden flag is not a correction, so an unstated guess still
+ * becomes null. Pure functions here; the route owns the call.
  */
 import { choice } from "@/lib/jev";
+import { valueStatedOnPage, type StatedField } from "@/lib/scrape-classify";
 
 export type VerifiableRecord = {
   name: string | null;
@@ -94,6 +96,39 @@ export function buildVerifyQuestions(record: VerifiableRecord) {
 
 export type VerifyAnswers = Partial<Record<FieldKey, { choice: Verdict; confidence: number }>>;
 
+export type VerifyContext = {
+  /** Markdown and spec-row text the deterministic check reads. */
+  pageText?: string;
+  /**
+   * Values parsed from spec rows, the URL slug, or the title.
+   * An AI verdict never clears these. When the value on the record came
+   * from the model and is not on the page, the spec-row value is put back.
+   */
+  specValues?: Partial<VerifiableRecord>;
+};
+
+const STATED_FIELD: Record<Exclude<FieldKey, "identity">, StatedField> = {
+  year: "year",
+  length_ft: "lengthFt",
+  beam_ft: "beamFt",
+  max_speed_kn: "maxSpeed",
+  cabins: "cabins",
+  engine: "engine",
+  range_nm: "range",
+};
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 0.02;
+  return a === b;
+}
+
+function assignField<T extends VerifiableRecord>(out: T, key: Exclude<FieldKey, "identity">, value: VerifiableRecord[keyof VerifiableRecord]) {
+  const recordKey = FIELD_TO_RECORD[key][0];
+  (out as VerifiableRecord)[recordKey] = value as never;
+  if (key === "beam_ft") (out as VerifiableRecord & { beamM?: number | null }).beamM = typeof value === "number" ? Math.round(value * 0.3048 * 10) / 10 : null;
+  if (key === "length_ft") (out as VerifiableRecord & { lengthM?: number | null }).lengthM = typeof value === "number" ? Math.round(value * 0.3048 * 10) / 10 : null;
+}
+
 export type VerifyOutcome<T extends VerifiableRecord> = {
   record: T;
   flags: string[];
@@ -125,16 +160,22 @@ const LABEL: Record<Exclude<FieldKey, "identity">, string> = {
 };
 
 /**
- * Apply verdicts. Contradicted (confident) → field nulled + flag.
- * Silent → nulled. The page did not state it, and a hidden flag is not a
- * correction. Supported → untouched.
- * Identity contradicted → builder/model/name nulled; every other spec is
- * suspect, so they are all flagged.
+ * Apply verdicts.
+ * Supported → untouched.
+ * Silent, or a confident contradiction → drop an AI value only when the
+ * page text does not state it. A spec-row value is never dropped; if the
+ * model value is the one on the record, the spec-row value is restored.
+ * Identity contradicted → builder/model/name nulled.
  */
-export function applyVerification<T extends VerifiableRecord>(record: T, answers: VerifyAnswers): VerifyOutcome<T> {
+export function applyVerification<T extends VerifiableRecord>(
+  record: T,
+  answers: VerifyAnswers,
+  context?: VerifyContext,
+): VerifyOutcome<T> {
   const out = { ...record };
   const flags: string[] = [];
   const verdicts: Partial<Record<FieldKey, Verdict>> = {};
+  const pageText = context?.pageText;
 
   const id = answers.identity;
   const identityContradicted = Boolean(id && id.choice === "contradicted" && id.confidence >= CONFIDENT);
@@ -152,19 +193,28 @@ export function applyVerification<T extends VerifiableRecord>(record: T, answers
     const a = answers[key];
     if (!a) continue;
     verdicts[key] = a.choice;
-    const current = record[FIELD_TO_RECORD[key][0]];
-    if (a.choice === "contradicted" && a.confidence >= CONFIDENT) {
-      for (const rk of FIELD_TO_RECORD[key]) (out as VerifiableRecord)[rk] = null as never;
-      if (key === "beam_ft") (out as VerifiableRecord & { beamM?: number | null }).beamM = null;
-      if (key === "length_ft") (out as VerifiableRecord & { lengthM?: number | null }).lengthM = null;
+    const recordKey = FIELD_TO_RECORD[key][0];
+    const current = record[recordKey];
+    const spec = context?.specValues?.[recordKey];
+    const specMatch = spec != null && current != null && valuesEqual(current, spec);
+    const stated = pageText != null && current != null && valueStatedOnPage(STATED_FIELD[key], current as never, pageText);
+    const kept = specMatch || stated;
+
+    if (a.choice === "contradicted" && a.confidence < CONFIDENT) {
+      if (!kept) flags.push(`${LABEL[key]}: ${String(current)} is not stated on the page — unconfirmed`);
+      continue;
+    }
+    if (a.choice !== "silent" && !(a.choice === "contradicted" && a.confidence >= CONFIDENT)) continue;
+    if (kept) continue;
+    if (spec != null) {
+      assignField(out, key, spec);
+      continue;
+    }
+    assignField(out, key, null);
+    if (a.choice === "contradicted") {
       flags.push(`${LABEL[key]}: the page states a different value than ${String(current)} — dropped`);
-    } else if (a.choice === "silent") {
-      for (const rk of FIELD_TO_RECORD[key]) (out as VerifiableRecord)[rk] = null as never;
-      if (key === "beam_ft") (out as VerifiableRecord & { beamM?: number | null }).beamM = null;
-      if (key === "length_ft") (out as VerifiableRecord & { lengthM?: number | null }).lengthM = null;
+    } else {
       flags.push(`${LABEL[key]}: ${String(current)} is not stated on the page — dropped`);
-    } else if (a.choice === "contradicted" && a.confidence < CONFIDENT) {
-      flags.push(`${LABEL[key]}: ${String(current)} is not stated on the page — unconfirmed`);
     }
   }
 
