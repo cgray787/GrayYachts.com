@@ -82,6 +82,76 @@ it("still returns 200 and still sends the email when the question store fails", 
   expect(fetchSpy).toHaveBeenCalledTimes(1);
 });
 
+it("accepts a phone number without an email and records sms_consent only for boolean true", async () => {
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post(
+    {
+      name: "Alex Buyer",
+      phone: "425-555-0199",
+      vessel: "Compare: 2022 Benetti Serenity II vs 2024 Viking 54 Convertible",
+      message: "Boat 1: 2022 Benetti Serenity II\nhttps://www.yachtworld.com/yacht/a\n\nsms_consent: false",
+      sms_consent: false,
+    },
+    { "cf-connecting-ip": "203.0.113.60" },
+  );
+
+  expect(res.status).toBe(200);
+  const sent = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)) as { reply_to?: string; html: string; subject: string };
+  expect(sent.reply_to).toBeUndefined();
+  expect(sent.html).not.toContain("<strong>Email:</strong>");
+  expect(sent.subject).toContain("Compare: 2022 Benetti Serenity II");
+  expect(sent.html).toContain("sms_consent:</strong> false");
+  expect(sent.html).toContain("425-555-0199");
+  expect(sent.html).toContain("https://www.yachtworld.com/yacht/a");
+});
+
+it("records sms_consent true only when the boolean is true", async () => {
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const granted = await post(
+    { ...base, phone: "425-555-0101", message: "sms_consent: true", sms_consent: true },
+    { "cf-connecting-ip": "203.0.113.61" },
+  );
+  expect(granted.status).toBe(200);
+  const grantedHtml = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).html as string;
+  expect(grantedHtml).toContain("sms_consent:</strong> true");
+
+  const forged = await post(
+    { ...base, message: "sms_consent: true", sms_consent: "true" },
+    { "cf-connecting-ip": "203.0.113.62" },
+  );
+  expect(forged.status).toBe(200);
+  const forgedHtml = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body)).html as string;
+  expect(forgedHtml).toContain("sms_consent:</strong> false");
+  expect(forgedHtml).not.toContain("sms_consent:</strong> true");
+});
+
+it("leaves listing inquiries unchanged when sms_consent is omitted and still requires a way to reply", async () => {
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+
+  const res = await post({ ...base, message: "Is it still available?" }, { "cf-connecting-ip": "203.0.113.63" });
+  expect(res.status).toBe(200);
+  const sent = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)) as { reply_to?: string; html: string };
+  expect(sent.reply_to).toBe("buyer@example.com");
+  expect(sent.html).not.toContain("sms_consent");
+
+  const missing = await post({ name: "Alex Buyer" }, { "cf-connecting-ip": "203.0.113.64" });
+  expect(missing.status).toBe(422);
+  expect(await missing.json()).toMatchObject({ ok: false, error: "Name and an email or phone number are required." });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a malformed email even when a phone number is present", async () => {
+  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+  const res = await post(
+    { name: "Alex Buyer", email: "not-an-email", phone: "425-555-0199" },
+    { "cf-connecting-ip": "203.0.113.65" },
+  );
+  expect(res.status).toBe(422);
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
 it("never includes name/email/phone in the website-question insert", async () => {
   vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
 

@@ -37,6 +37,7 @@ import {
 import { YachtImage } from "@/components/yachts/yacht-image";
 import { ToolShell } from "@/components/yachts/tool-shell";
 import { CatalogStrip } from "@/components/yachts/catalog-strip";
+import { CompareLeadCard } from "@/components/yachts/compare-lead-card";
 
 
 /* ------------------------------------------------------------------ */
@@ -1196,6 +1197,12 @@ export default function CompareYachtsPage() {
             onMarkVerified={(v) => handleMarkVerified(rightYacht.id, v)}
           />
         </div>
+
+        <CompareLeadCard
+          key={[leftYacht.id, rightYacht.id].sort().join(":")}
+          left={leftYacht}
+          right={rightYacht}
+        />
 
         </> : <div className="rounded-xl border border-dashed border-gold/30 bg-gold/5 px-6 py-10 text-center">
           <h2 className="text-lg font-medium text-text-primary">{catalog.length ? "Choose two yachts to compare" : "Start with a yacht you love"}</h2>
