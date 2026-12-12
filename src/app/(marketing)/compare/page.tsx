@@ -232,7 +232,7 @@ function SpecRow({
   const isLoser = winner !== undefined && winner !== "tie" && winner !== side;
 
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-border/50 py-2.5 last:border-b-0">
+    <div className="flex items-start justify-between gap-3 border-b border-border/50 py-1.5 leading-snug last:border-b-0">
       <span className="text-xs text-text-secondary">{label}</span>
       <span
         className={cn(
@@ -246,6 +246,43 @@ function SpecRow({
         <EstimateLabel show={estimated === true} />
       </span>
     </div>
+  );
+}
+
+/**
+ * Photo-overlay source badge. Fleet boats ("Gray Yachts" source) show the
+ * brand mark instead of a text pill — everything else keeps the existing
+ * colored text badge, just sized up for legibility on the taller photo.
+ */
+function SourceBadge({ yacht, size }: { yacht: YachtListing; size: "lg" | "sm" }) {
+  const lg = size === "lg";
+  if (yacht.source === "Gray Yachts") {
+    return (
+      <span
+        className={cn(
+          "absolute z-10 flex items-center justify-center rounded-lg border border-gold/25 bg-bg-primary/70 backdrop-blur-md",
+          lg ? "left-4 top-4 px-2 py-1.5" : "left-2 top-2 px-1.5 py-1"
+        )}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/brand/logo-nav-gold.png" alt="Gray Yachts" className={lg ? "h-20 w-auto" : "h-14 w-auto"} />
+      </span>
+    );
+  }
+  const textColor = yacht.sourceBadgeColor
+    .split(" ")
+    .filter((cls) => !cls.startsWith("bg-"))
+    .join(" ");
+  return (
+    <span
+      className={cn(
+        "absolute z-10 rounded-full bg-bg-primary/70 font-semibold backdrop-blur-md",
+        lg ? "left-4 top-4 px-3.5 py-1.5 text-sm" : "left-2 top-2 px-2.5 py-1 text-xs",
+        textColor
+      )}
+    >
+      {yacht.source}
+    </span>
   );
 }
 
@@ -398,21 +435,20 @@ function ComparisonTable({
       <div className="grid grid-cols-2 gap-px bg-border">
         {[left, right].map((yacht) => (
           <div key={yacht.id} className="min-w-0 bg-bg-card">
-            <div className={cn("relative h-24 w-full bg-gradient-to-br", yacht.gradient)}>
+            <div className={cn("relative h-48 w-full border-b border-gold/15 bg-gradient-to-br", yacht.gradient)}>
               <YachtImage yacht={yacht} />
-              <span className={cn("absolute left-2 top-2 z-10 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm", yacht.sourceBadgeColor)}>
-                {yacht.source}
-              </span>
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-bg-card to-transparent" />
+              <SourceBadge yacht={yacht} size="sm" />
               {yacht.listingStatus === "sold" && (
                 <span className="absolute right-2 top-2 z-10 rounded-full bg-error/90 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
                   Sold
                 </span>
               )}
             </div>
-            <div className="min-w-0 px-3 py-2">
+            <div className="min-w-0 px-3 py-1.5">
               <YachtName
                 name={yacht.name}
-                className="font-[family-name:var(--font-cormorant)] text-base font-light text-text-primary"
+                className="font-[family-name:var(--font-cormorant)] text-base font-light leading-tight text-text-primary"
               />
               <p className="line-clamp-2 break-words text-[11px] leading-snug text-text-secondary">
                 {builderSubtitle(yacht)}
@@ -422,9 +458,9 @@ function ComparisonTable({
         ))}
       </div>
 
-      <div className="border-t border-border px-3 py-3">
+      <div className="border-t border-border px-3 py-2">
         <p className="text-xs text-text-secondary">Price</p>
-        <div className="mt-1.5 grid grid-cols-2 gap-3">
+        <div className="mt-1 grid grid-cols-2 gap-3">
           <div className="min-w-0">
             <StackedValue text={displayPrice(left.price, left.listingStatus)} winner={prices} side="a" lower />
             {lastAsking(left) && <p className="mt-1 break-words text-[11px] text-text-secondary">Last asking price: {lastAsking(left)}</p>}
@@ -439,9 +475,9 @@ function ComparisonTable({
       {comparisonFields(left, right).map((field) => {
         const winner = specVerdict(left, right, field);
         return (
-          <div key={field.label} className="border-t border-border/50 px-3 py-3">
+          <div key={field.label} className="border-t border-border/50 px-3 py-2">
             <p className="text-xs text-text-secondary">{field.label}</p>
-            <div className="mt-1.5 grid grid-cols-2 gap-3">
+            <div className="mt-1 grid grid-cols-2 gap-3">
               <StackedValue text={fieldText(left, field)} winner={winner} side="a" estimated={isEstimated(left, field)} location={field.isLocation} />
               <StackedValue text={fieldText(right, field)} winner={winner} side="b" estimated={isEstimated(right, field)} location={field.isLocation} />
             </div>
@@ -522,16 +558,10 @@ function ComparisonCard({
       {SHOW_INTERNAL_REVIEW && <ReviewBanner yacht={yacht} onMarkVerified={onMarkVerified} />}
 
       {/* Yacht image / gradient fallback */}
-      <div className={cn("relative h-44 w-full bg-gradient-to-br", yacht.gradient)}>
+      <div className={cn("relative h-[330px] w-full border-b border-gold/15 bg-gradient-to-br", yacht.gradient)}>
         <YachtImage yacht={yacht} />
-        <span
-          className={cn(
-            "absolute left-4 top-4 z-10 rounded-full px-3 py-1 text-xs font-medium backdrop-blur-sm",
-            yacht.sourceBadgeColor
-          )}
-        >
-          {yacht.source}
-        </span>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-bg-card to-transparent" />
+        <SourceBadge yacht={yacht} size="lg" />
         {yacht.listingStatus === "sold" && (
           <span className="absolute right-4 top-4 z-10 rounded-full bg-error/90 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm">
             Sold
@@ -541,15 +571,15 @@ function ComparisonCard({
 
       {/* Content */}
       <div className="p-6">
-        <h2 className="font-[family-name:var(--font-cormorant)] text-2xl font-light text-text-primary">
-          <YachtName name={yacht.name} className="text-2xl font-light text-text-primary" />
+        <h2 className="font-[family-name:var(--font-cormorant)] text-2xl font-light leading-tight text-text-primary">
+          <YachtName name={yacht.name} className="text-2xl font-light leading-tight text-text-primary" />
         </h2>
-        <p className="mt-1 break-words text-sm text-text-secondary">
+        <p className="mt-0.5 break-words text-sm leading-snug text-text-secondary">
           {builderSubtitle(yacht)}
         </p>
 
         {/* Price */}
-        <div className="mt-4 mb-6">
+        <div className="mt-2 mb-4">
           <span
             className={cn(
               "break-words text-3xl font-semibold",
