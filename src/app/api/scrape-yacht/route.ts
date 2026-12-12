@@ -26,7 +26,7 @@ import {
   stripTrailingYearTail,
   type ErrorCode,
 } from "@/lib/scrape-classify";
-import { ownFleetListing } from "@/lib/scrape-own-fleet";
+import { isOwnUrl, ownFleetListing } from "@/lib/scrape-own-fleet";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -762,13 +762,42 @@ export function firecrawlV2Body(url: string) {
   };
 }
 
+/**
+ * The part of a page worth classifying: its title plus the opening visible
+ * text.
+ *
+ * Classifying a whole HTML document is how a healthy listing gets called
+ * expired — "Page not found" sits in an inlined i18n bundle or a hidden
+ * client-side error template on plenty of working pages, and a tombstone
+ * announces itself in the title and the first screenful, never only in a
+ * script tag 40 kB down.
+ */
+export function classificationSurface(html: string): string {
+  if (!html) return "";
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]
+    ?? /^Title:\s*(.*)$/im.exec(html)?.[1] ?? "";
+  /* Scripts and styles are page machinery, not the message to the reader —
+     and they are exactly where the false "page not found" strings live. */
+  const body = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${title}\n${body.slice(0, 2000)}`;
+}
+
 async function tryFetchHtml(url: string): Promise<FetchResult> {
   /* The reason the page was unusable, if any strategy worked it out. A
      deleted Craigslist post and a Facebook login wall both answer 200 with a
-     page, so this survives the loop and beats a bare "blocked". */
+     page, so this survives the loop and beats a bare "blocked".
+
+     It is only ever a reason for FAILING — a later strategy that returns a
+     clean page still wins. Letting it veto subsequent attempts meant one
+     false reading poisoned the whole chain. */
   let problem: ErrorCode | null = null;
   const noteProblem = (text: string, status?: number | null) => {
-    const found = classifyPageProblem(text, status);
+    const found = classifyPageProblem(classificationSurface(text), status);
     // Keep the first, most specific finding; "blocked" never overwrites a
     // known "expired"/"login_wall".
     if (found && (problem === null || problem === "blocked")) problem = found;
@@ -844,8 +873,8 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
     noteProblem(html ?? "", res.status);
     if (res.ok && html) {
       // Check for Cloudflare challenge pages
-      if (html.length > 500 && !blockedListingPage(html) && !problem) {
-        return { html, problem };
+      if (html.length > 500 && !blockedListingPage(html)) {
+        return { html, problem: null };
       }
     }
   } catch { /* try next */ }
@@ -863,8 +892,8 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
     if (res.ok) {
       const html = await res.text();
       noteProblem(html);
-      if (html.length > 500 && !blockedListingPage(html) && !problem) {
-        return { html, problem };
+      if (html.length > 500 && !blockedListingPage(html)) {
+        return { html, problem: null };
       }
     }
   } catch { /* try next */ }
@@ -878,8 +907,8 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
     if (res.ok) {
       const html = await res.text();
       noteProblem(html);
-      if (html.length > 500 && !blockedListingPage(html) && !problem) {
-        return { html, problem };
+      if (html.length > 500 && !blockedListingPage(html)) {
+        return { html, problem: null };
       }
     }
   } catch { /* try next */ }
@@ -1940,8 +1969,8 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      beside a genuine asking figure.
      A labelled guess is still a guess. "Price on request" is the truth, and it
      leaves priceNum null so the comparison declines to pick a winner. */
-  let finalPrice = vision?.price ?? ai?.price ?? htmlPrice ?? null;
-  let finalPriceNum = vision?.priceNum ?? ai?.priceNum ?? htmlPriceNum ?? null;
+  const finalPrice = vision?.price ?? ai?.price ?? htmlPrice ?? null;
+  const finalPriceNum = vision?.priceNum ?? ai?.priceNum ?? htmlPriceNum ?? null;
 
   /* A sold boat's last price is not an asking price.
      Denison's 2018 Azimut 55S sold in 2019 and the page still shows
@@ -1949,15 +1978,15 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      beside live listings, where the tool's green "(lower)" badge reads it as
      a real offer — the one figure a buyer acts on. Carry the old number as
      `lastAskingPrice` so nothing is hidden, but `price` says "Sold" and
-     priceNum is 0 so no comparison can treat it as money on the table. */
+     priceNum is 0 so no comparison can treat it as money on the table.
+
+     The override is applied at the very END of the pipeline, not here: the
+     0 is a sentinel meaning "not for sale", and the sanity pass and the
+     not-a-listing guard both test price against null. Zeroing early made a
+     sold page look like it had a published price to every one of them. */
   const statusText = [pageTitle ?? "", md ?? "", pageAsText]
     .join("\n").slice(0, 20000);
   const isSold = soldListingPage(statusText);
-  const priced: Partial<ScrapedYacht> = { price: finalPrice, priceNum: finalPriceNum };
-  applyListingStatus(priced, isSold);
-  finalPrice = priced.price ?? null;
-  finalPriceNum = priced.priceNum ?? null;
-  const lastAskingPrice = priced.lastAskingPrice;
 
   let finalImageUrl: string | null = null;
   try {
@@ -2027,8 +2056,6 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     flags: [],
     confidence: "high",
     ...(estimatedFields.length ? { estimatedFields } : {}),
-    listingStatus: isSold ? "sold" : "active",
-    ...(lastAskingPrice ? { lastAskingPrice } : {}),
   };
 
   // Jev verification: ask, per field, whether the page text supports,
@@ -2067,18 +2094,33 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      The test is whether the page stated ANY fact that identifies a vessel.
      Estimates do not count — they are derived from the URL slug, so a
      builder profile would otherwise vouch for a page it never read. A
-     search/index page fails outright however much it mentions. */
+     search/index page fails outright however much it mentions.
+
+     A price of 0 is the sold sentinel, never a published figure, so it
+     cannot count as a fact: a broker's "Recently Sold" index page otherwise
+     claimed one and sailed straight past this guard. (The sold override runs
+     below, after this test, for exactly that reason.) */
+  const publishedPrice =
+    checked.priceNum !== null && checked.priceNum > 0 ? checked.priceNum : null;
   const identifyingFacts = [
-    checked.lengthFt, checked.priceNum, checked.year, listingEngine, listingBeamFt,
+    checked.lengthFt, publishedPrice, checked.year, listingEngine, listingBeamFt,
   ].filter((v) => v !== null && v !== undefined && v !== "");
-  if (identifyingFacts.length === 0 || (isSearchPage && checked.priceNum === null)) {
+  if (identifyingFacts.length === 0 || (isSearchPage && publishedPrice === null)) {
     throw new ScrapeError("not_listing");
   }
 
-  if (verifyFlags.length === 0) return checked;
-  const flags = [...verifyFlags, ...checked.flags];
-  const confidence = checked.confidence === "high" ? "medium" : checked.confidence;
-  return { ...checked, flags, confidence };
+  const result = verifyFlags.length === 0
+    ? checked
+    : {
+        ...checked,
+        flags: [...verifyFlags, ...checked.flags],
+        confidence: checked.confidence === "high" ? "medium" as const : checked.confidence,
+      };
+
+  /* Sold last: every null-sensitive check upstream has now run against the
+     real published price. */
+  applyListingStatus(result, isSold);
+  return result;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2431,7 +2473,12 @@ export async function GET(request: NextRequest) {
      which is how /fleet/journey imported as "Hostinger Horizons" with every
      spec null. */
   const own = ownFleetListing(parsed.href);
-  if (own && !own.found) return errorResponse("not_listing");
+  /* Any other URL of ours is refused rather than scraped: self-fetching
+     returns the deployed shell, so `/fleet` or `/` would import as a
+     nameless card — the "Hostinger Horizons" bug by a neighbouring path. */
+  if ((own && !own.found) || (!own && isOwnUrl(parsed.href))) {
+    return errorResponse("not_listing");
+  }
   if (own?.found) {
     // The module returns the whole payload; the handler does not reshape it.
     const record: ScrapedYacht = own.record;
@@ -2523,7 +2570,16 @@ export async function GET(request: NextRequest) {
     if (code !== "expired" && code !== "not_listing" && code !== "login_wall") {
       try {
         const captured = await capturedYacht(await photoBucket(), url);
-        if (captured) return NextResponse.json(captured, { headers: { "Cache-Control": "no-store" } });
+        if (captured) {
+          /* The archive predates sold detection, so a record captured while
+             the boat was for sale still carries its full asking price. Stamp
+             the status it does not have rather than let the compare tool
+             award a "(lower)" badge to a figure nobody can act on — we know
+             the listing is unreachable, not that it is still available. */
+          const replay = captured as Partial<ScrapedYacht>;
+          if (replay.listingStatus === undefined) replay.listingStatus = "active";
+          return NextResponse.json(replay, { headers: { "Cache-Control": "no-store" } });
+        }
       } catch { /* A missing/unavailable archive must not hide the original failure. */ }
     }
     if (!(err instanceof ScrapeError)) {

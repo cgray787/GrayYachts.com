@@ -13,7 +13,14 @@ import { vessels, type Vessel } from "@/lib/fleet";
 /** Our own listing hosts. `fleet/<slug>` on any of these is ours. */
 const OWN_HOSTS = new Set(["grayyachts.com", "www.grayyachts.com"]);
 
-/** The vessel slug in a Gray Yachts fleet URL, or null if it is not one. */
+/**
+ * The vessel slug in a Gray Yachts fleet URL, or null if it is not one.
+ *
+ * Returned verbatim, NOT lowercased: `/fleet/[slug]` matches `v.slug`
+ * exactly, so `/fleet/Poulsbo` 404s on the real site. Folding case here
+ * would have the API confidently return a boat for a URL our own site does
+ * not serve.
+ */
 export function ownFleetSlug(url: string): string | null {
   let parsed: URL;
   try {
@@ -23,7 +30,7 @@ export function ownFleetSlug(url: string): string | null {
   }
   if (!OWN_HOSTS.has(parsed.hostname.toLowerCase())) return null;
   const m = /^\/fleet\/([^/]+)\/?$/.exec(decodeURIComponent(parsed.pathname));
-  return m ? m[1].toLowerCase() : null;
+  return m ? m[1] : null;
 }
 
 /**
@@ -135,8 +142,11 @@ function toRecord(vessel: Vessel, url: string): OwnFleetRecord {
     engine: null,
     engineHours: null,
     location: vessel.location || null,
-    // Our own hero photo, served from the site. Already a stable public path.
-    imageUrl: vessel.image || null,
+    /* Absolute, not the site-relative path the fleet module stores: a
+       consumer that is not rendering on grayyachts.com cannot resolve
+       "/listings/poulsbo/hero.jpg", and the photo pipeline only recognises
+       http(s) URLs. */
+    imageUrl: vessel.image ? new URL(vessel.image, "https://grayyachts.com").href : null,
     source: "Gray Yachts",
     url,
     flags: [],
@@ -144,6 +154,21 @@ function toRecord(vessel: Vessel, url: string): OwnFleetRecord {
     listingStatus: sold ? "sold" : "active",
     ...(sold && price ? { lastAskingPrice: price } : {}),
   };
+}
+
+/**
+ * True for any grayyachts.com URL. Self-fetching ANY of our own pages gets
+ * the deployed shell back rather than rendered content (that is where the
+ * "Hostinger Horizons" import came from), so a URL of ours that is not a
+ * vessel page must be refused outright instead of scraped — otherwise the
+ * original bug stays reachable via `/fleet`, `/`, or a brochure PDF.
+ */
+export function isOwnUrl(url: string): boolean {
+  try {
+    return OWN_HOSTS.has(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -157,6 +182,7 @@ export function ownFleetListing(
 ): { found: true; record: OwnFleetRecord } | { found: false } | null {
   const slug = ownFleetSlug(url);
   if (!slug) return null;
-  const vessel = vessels.find((v) => v.slug?.toLowerCase() === slug);
+  // Exact match, mirroring src/app/(marketing)/fleet/[slug]/page.tsx.
+  const vessel = vessels.find((v) => v.slug === slug);
   return vessel ? { found: true, record: toRecord(vessel, url) } : { found: false };
 }
