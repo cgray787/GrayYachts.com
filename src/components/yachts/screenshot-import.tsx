@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { listingFromScrapeResult, type YachtListing } from '@/lib/yacht-catalog';
 
 /** Captures the tab selected by the visitor, then immediately stops sharing. */
@@ -25,7 +25,12 @@ async function upload(file: File) {
   if (!response.ok) throw new Error(data.error ?? 'Image upload failed.');
   return new URL(data.imageUrl, location.origin).searchParams.get('id')!;
 }
-export function ScreenshotImport({ onImport, suggestedUrl = '' }: { onImport: (yacht: YachtListing, side: 'a' | 'b') => void; suggestedUrl?: string }) {
+export function ScreenshotImport({ onImport, suggestedUrl = '', autoOpen }: {
+  onImport: (yacht: YachtListing, side: 'a' | 'b') => void;
+  suggestedUrl?: string;
+  /** Prefill + open the importer with a listing URL that failed to import by link. `nonce` re-triggers even for a repeat of the same url/side. */
+  autoOpen?: { url: string; side: 'a' | 'b'; nonce: number } | null;
+}) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState('');
   const [photo, setPhoto] = useState<File | null>(null);
@@ -36,7 +41,21 @@ export function ScreenshotImport({ onImport, suggestedUrl = '' }: { onImport: (y
   const [step, setStep] = useState('');
   const [savedLink, setSavedLink] = useState('');
   const [canCapture, setCanCapture] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => setCanCapture(Boolean(navigator.mediaDevices?.getDisplayMedia)), []);
+  // A link import that the site refused (blocked / login wall / upstream
+  // error) opens this panel automatically with the failed link prefilled,
+  // so the visitor isn't left with just an error message and no next step.
+  useEffect(() => {
+    if (!autoOpen) return;
+    setUrl(autoOpen.url);
+    setSide(autoOpen.side);
+    setOpen(true);
+    rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    urlInputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpen?.nonce]);
   const capture = async (kind: 'photo' | 'spec') => {
     setError('');
     try { const file = await captureTab(); if (kind === 'photo') setPhoto(file); else setSpecs(previous => [...previous, file].slice(0, 4)); }
@@ -57,13 +76,13 @@ export function ScreenshotImport({ onImport, suggestedUrl = '' }: { onImport: (y
     } catch (err) { setError(err instanceof Error ? err.message : 'Import failed.'); }
     finally { setBusy(false); setStep(''); }
   };
-  return <div className="mb-6 rounded-xl border border-border bg-bg-card p-4">
+  return <div ref={rootRef} className="mb-6 rounded-xl border border-border bg-bg-card p-4">
     <button type="button" className="text-sm font-medium text-gold" onClick={() => { if (!open && !url) setUrl(suggestedUrl); setOpen(!open); }} aria-expanded={open}>Import from listing screenshots</button>
     {!open && <p className="mt-1 text-xs text-text-secondary">If a site blocks the link, upload screenshots of its boat photo and specs.</p>}
     {savedLink && <div className="mt-3 text-sm"><a href={savedLink} className="text-gold underline">Open saved yacht</a><p className="mt-1 text-xs text-text-secondary">Copy this link to open the captured listing on another device.</p><input aria-label="Saved yacht link" readOnly value={savedLink} onFocus={event => event.target.select()} className="mt-2 w-full rounded border border-border bg-bg-secondary p-2 text-xs" /></div>}
     {open && <div className="mt-4 space-y-4">
       <p className="text-sm text-text-secondary">Open the listing and take screenshots of its boat photo, title, price and specifications. Upload them below.</p>
-      <label className="block text-sm">Original listing URL<input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://www.yachtworld.com/yacht/..." className="mt-1 w-full rounded border border-border bg-bg-secondary p-3" /></label>
+      <label className="block text-sm">Original listing URL<input ref={urlInputRef} type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://www.yachtworld.com/yacht/..." className="mt-1 w-full rounded border border-border bg-bg-secondary p-3" /></label>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded border border-border p-3"><p className="text-sm font-medium">1. Boat photo</p><p className="mb-2 text-xs text-text-secondary">Open the gallery photo before capturing, or upload the photo itself.</p>
           {canCapture && <button type="button" disabled={busy} onClick={() => capture('photo')} className="mb-2 min-h-10 text-sm text-gold">Capture photo tab</button>}
