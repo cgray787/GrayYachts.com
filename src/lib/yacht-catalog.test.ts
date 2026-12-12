@@ -4,6 +4,7 @@ import { BOAT_LIST_MESSAGE } from "./scrape-listing-evidence";
 import {
   compareFieldWinner,
   comparePrice,
+  directListingPhoto,
   displayYear,
   friendlyScrapeError,
   comparablePriceNum,
@@ -13,10 +14,12 @@ import {
   listingFromScrapeResult,
   MAX_LISTING_URL_LENGTH,
   sanitizeJunkString,
+  savedCaptureId,
   scrapeYachtFromUrl,
   slotAfterFailedImport,
   slotIdAfterImport,
   validateListingUrl,
+  withSavedImportId,
   withoutDemoYachts,
   ScrapeError,
   SEED_YACHTS,
@@ -247,6 +250,30 @@ describe("listingFromScrapeResult", () => {
     expect(comparablePriceNum({ price: "null", priceNum: 10, listingStatus: "active" })).toBe(0);
     expect(comparablePriceNum({ price: "$10", priceNum: 10, listingStatus: "sold" })).toBe(0);
     expect(comparablePriceNum({ price: "$10", priceNum: 10, estimatedFields: ["price"] })).toBe(0);
+  });
+
+  it("keeps a screenshot capture id and drops one the import GET would reject", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const kept = listingFromScrapeResult(
+      draftScrape({ savedImportId: id.toUpperCase(), source: "Screenshots" }),
+      "https://www.yachtworld.com/yacht/1",
+    );
+    expect(kept.savedImportId).toBe(id);
+    expect(savedCaptureId(id)).toBe(id);
+    const dropped = listingFromScrapeResult(
+      draftScrape({ savedImportId: "not-a-uuid" }),
+      "https://www.yachtworld.com/yacht/1",
+    );
+    expect(dropped.savedImportId).toBeUndefined();
+    expect(withSavedImportId(dropped, id).savedImportId).toBe(id);
+    expect(withSavedImportId(kept, "nope")).toBe(kept);
+  });
+
+  it("treats a root-relative listing file as a direct card photo", () => {
+    expect(directListingPhoto("/listings/journey/hero.jpg")).toBe("/listings/journey/hero.jpg");
+    expect(directListingPhoto("https://grayyachts.com/listings/journey/hero.jpg")).toBeNull();
+    expect(directListingPhoto("/listings/../secret.jpg")).toBeNull();
+    expect(directListingPhoto("/api/yacht-image?id=abc")).toBeNull();
   });
 
   it("never renders year 0 or the literal strings false/null/undefined — C7", () => {

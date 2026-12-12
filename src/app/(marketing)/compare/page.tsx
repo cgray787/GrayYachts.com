@@ -39,6 +39,8 @@ import {
   sanitizeJunkString,
   slotIdAfterImport,
   slotAfterFailedImport,
+  directListingPhoto,
+  withSavedImportId,
   ScrapeError,
 } from "@/lib/yacht-catalog";
 import {
@@ -885,13 +887,16 @@ export default function CompareYachtsPage() {
       try {
         const existingMatch = catalog.find(y => isSameListing(y.url, validated.url));
         let yacht: YachtListing;
-        const recoveredPhoto = existingMatch?.imageUrl
+        const localPhoto = directListingPhoto(existingMatch?.imageUrl);
+        const recoveredPhoto = existingMatch?.imageUrl && !localPhoto
           ? await repairPhoto(existingMatch.url, existingMatch.imageUrl).catch(() => null) : null;
-        if (existingMatch && recoveredPhoto) {
-          yacht = { ...existingMatch, imageUrl: recoveredPhoto };
+        if (existingMatch && (localPhoto || recoveredPhoto)) {
+          yacht = { ...existingMatch, imageUrl: localPhoto ?? recoveredPhoto };
         } else {
           const imported = await scrapeYachtFromUrl(validated.url);
-          yacht = existingMatch ? { ...imported, id: existingMatch.id } : imported;
+          yacht = existingMatch
+            ? { ...imported, id: existingMatch.id, savedImportId: imported.savedImportId ?? existingMatch.savedImportId }
+            : imported;
           // Refresh broken old imports while preserving deliberate user edits.
           for (const field of existingMatch?.edited ?? []) {
             Object.assign(yacht, { [field]: existingMatch![field as keyof YachtListing] });
@@ -950,12 +955,17 @@ export default function CompareYachtsPage() {
             throw new Error('Could not load saved yacht.');
           }
           if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load saved yacht.');
-          const yacht = listingFromScrapeResult(data as never, data.url as string);
+          const yacht = withSavedImportId(
+            listingFromScrapeResult(data as never, data.url as string),
+            savedImport,
+          );
           setCatalog(previous => {
             // Opening a saved link must never overwrite a visitor's edits.
             const existing = previous.find(item => isSameListing(item.url, yacht.url));
             setLeftId(existing?.id ?? yacht.id);
-            return existing ? previous : [...previous, yacht];
+            if (!existing) return [...previous, yacht];
+            if (existing.savedImportId || !yacht.savedImportId) return previous;
+            return previous.map(item => item.id === existing.id ? { ...item, savedImportId: yacht.savedImportId } : item);
           });
           setScrapeError(null);
         } catch (error) {
@@ -1004,12 +1014,17 @@ export default function CompareYachtsPage() {
             throw new Error("Could not load saved yacht.");
           }
           if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Could not load saved yacht.");
-          const yacht = listingFromScrapeResult(data as never, typeof data.url === "string" ? data.url : "");
+          const yacht = withSavedImportId(
+            listingFromScrapeResult(data as never, typeof data.url === "string" ? data.url : ""),
+            load.id,
+          );
           setCatalog(previous => {
             const existing = previous.find(item => item.url && yacht.url && isSameListing(item.url, yacht.url));
             const id = existing?.id ?? yacht.id;
             if (load.slot === "a") setLeftId(id); else setRightId(id);
-            return existing ? previous : [...previous, { ...yacht, id }];
+            if (!existing) return [...previous, { ...yacht, id }];
+            if (existing.savedImportId) return previous;
+            return previous.map(item => item.id === existing.id ? { ...item, savedImportId: yacht.savedImportId } : item);
           });
           setScrapeError(null);
         } catch (error) {
@@ -1145,11 +1160,15 @@ export default function CompareYachtsPage() {
     rawUrlRef.current[slot] = "";
   }, [catalog, leftId, rightId]);
 
-  const shareNote = leftYacht && rightYacht
-    ? buildCompareShareLink("https://grayyachts.com", {
-        a: { url: leftYacht.url },
-        b: { url: rightYacht.url },
-      }, isPublishedFleetSlug).note
+  const shareSlots = leftYacht && rightYacht
+    ? {
+        a: { url: leftYacht.url, savedImportId: leftYacht.savedImportId },
+        b: { url: rightYacht.url, savedImportId: rightYacht.savedImportId },
+      }
+    : null;
+
+  const shareNote = shareSlots
+    ? buildCompareShareLink("https://grayyachts.com", shareSlots, isPublishedFleetSlug).note
     : null;
 
   const showShareToast = (title: string, detail: string) => {
@@ -1161,8 +1180,8 @@ export default function CompareYachtsPage() {
   const shareComparison = async () => {
     if (!leftYacht || !rightYacht) return;
     const link = buildCompareShareLink(window.location.origin, {
-      a: { url: leftYacht.url },
-      b: { url: rightYacht.url },
+      a: { url: leftYacht.url, savedImportId: leftYacht.savedImportId },
+      b: { url: rightYacht.url, savedImportId: rightYacht.savedImportId },
     }, isPublishedFleetSlug);
     if (link.path === "/compare") {
       showShareToast(IMPORTED_LISTING_SHARE_NOTE, "");

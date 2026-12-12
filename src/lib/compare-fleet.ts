@@ -5,7 +5,7 @@
  */
 import { vessels } from "@/lib/fleet";
 import { ownFleetListing } from "@/lib/scrape-own-fleet";
-import { displayPrice, listingFromScrapeResult, type YachtListing } from "@/lib/yacht-catalog";
+import { directListingPhoto, displayPrice, listingFromScrapeResult, type YachtListing } from "@/lib/yacht-catalog";
 
 export const FLEET_PICKER_IN_OTHER_SLOT = "In other slot";
 
@@ -39,7 +39,12 @@ export function listingFromFleetSlug(slug: string): YachtListing | null {
   const url = fleetListingUrl(slug);
   const own = ownFleetListing(url);
   if (!own?.found) return null;
-  return listingFromScrapeResult(own.record, url);
+  const listing = listingFromScrapeResult(own.record, url);
+  // The picker and the comparison card share the local listing file.
+  // The absolute URL on the scrape record is what the archive would fetch.
+  const photo = directListingPhoto(vessels.find((vessel) => vessel.slug === slug)?.image);
+  if (photo) listing.imageUrl = photo;
+  return listing;
 }
 
 export function publishedFleetSlugFromUrl(url: string): string | null {

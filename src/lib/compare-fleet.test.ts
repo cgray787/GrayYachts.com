@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { directListingPhoto } from "./yacht-catalog";
 import {
   FLEET_PICKER_IN_OTHER_SLOT,
   fleetPickerRows,
@@ -50,6 +51,8 @@ describe("listingFromFleetSlug", () => {
       listingStatus: "active",
     });
     expect(listing!.priceNum).toBe(200000);
+    expect(listing!.imageUrl).toBe("/listings/journey/hero.jpg");
+    expect(directListingPhoto(listing!.imageUrl)).toBe("/listings/journey/hero.jpg");
   });
 
   it("ignores unknown and case-mismatched slugs", () => {

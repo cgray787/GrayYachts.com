@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSameListing } from "./yacht-catalog";
+import { isSameListing, listingFromScrapeResult, type ScrapeResult } from "./yacht-catalog";
 import { ownFleetSlug } from "./scrape-own-fleet";
 import { isPublishedFleetSlug, listingFromFleetSlug } from "./compare-fleet";
 import {
@@ -76,6 +76,34 @@ describe("buildCompareShareLink", () => {
     expect(withId.path).toBe(`/compare?a=${id}`);
     expect(withId.omittedSlots).toEqual(["b"]);
     expect(withId.label).toBe(`localhost:3000/compare?a=${id}`);
+  });
+
+  it("shares an imported boat by the capture id stored on the yacht", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const scrape: ScrapeResult = {
+      name: "Imported", builder: "Builder", model: null, type: "Yacht", year: 2020,
+      price: "$10", priceNum: 10, lengthFt: 40, lengthM: null, beamFt: null, beamM: null,
+      maxSpeed: null, cabins: null, guests: null, range: null, engine: null, engineHours: null,
+      location: "Seattle", imageUrl: "/api/yacht-image?id=abc", source: "Screenshots",
+      url: "https://www.yachtworld.com/yacht/1", savedImportId: id,
+    };
+    const yacht = listingFromScrapeResult(scrape, scrape.url);
+    const link = buildCompareShareLink(
+      "https://grayyachts.com",
+      {
+        a: { url: yacht.url, savedImportId: yacht.savedImportId },
+        b: { url: "https://grayyachts.com/fleet/journey" },
+      },
+      (slug) => slug === "journey",
+    );
+    expect(yacht.savedImportId).toBe(id);
+    expect(link.path).toBe(`/compare?a=${id}&b=journey`);
+    expect(link.note).toBeNull();
+    const plan = planSharePreload(parseCompareShareSearch(link.path), (slug) => slug === "journey");
+    expect(plan.loads).toEqual([
+      { slot: "a", kind: "import", id },
+      { slot: "b", kind: "fleet", slug: "journey" },
+    ]);
   });
 
   it("shares nothing when both boats are ordinary imports", () => {
