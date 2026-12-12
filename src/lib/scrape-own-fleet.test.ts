@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { vessels } from "./fleet";
 import {
+  fleetListingFacts,
   ownFleetListing,
   ownFleetSlug,
   parseFleetLength,
@@ -102,14 +103,75 @@ describe("ownFleetListing", () => {
       "name", "builder", "model", "type", "year", "price", "priceNum", "lengthFt",
       "lengthM", "beamFt", "beamM", "maxSpeed", "cabins", "guests", "range",
       "engine", "engineHours", "location", "imageUrl", "source", "url", "flags",
-      "confidence", "listingStatus",
+      "confidence", "listingStatus", "estimatedFields",
     ]) {
       expect(record, key).toHaveProperty(key);
     }
-    // Specs we do not record are null, never guessed, for our own boats.
-    expect(record.beamFt).toBeNull();
-    expect(record.maxSpeed).toBeNull();
-    expect(record.engine).toBeNull();
+    // Brochure figures are listing facts. Nothing here is an estimate.
+    expect(record.estimatedFields).toEqual([]);
+    expect(record.guests).toBeNull();
+    expect(record.type).toBeNull();
+  });
+
+  it("fills beam, speed, cabins, range, engine, and hours from each brochure", () => {
+    /* Every number is one the brochure or fleet card actually prints.
+       A null means that boat's copy does not state the figure — we do not
+       guess it. */
+    const expected: Record<string, {
+      beamFt: number | null;
+      maxSpeed: number | null;
+      cabins: number | null;
+      range: number | null;
+      engine: string | null;
+      engineHours: number | null;
+    }> = {
+      poulsbo: { beamFt: 12, maxSpeed: 40, cabins: null, range: 500, engine: "Twin 550hp gasoline engines — 1,100hp total", engineHours: null },
+      "playa-linda": { beamFt: 14, maxSpeed: null, cabins: 2, range: null, engine: "Yanmar 4JH2TE, 62hp diesel — direct drive", engineHours: 900 },
+      seawulff: { beamFt: null, maxSpeed: null, cabins: 2, range: null, engine: "Saab 2-cyl diesel, 30hp — starts clean", engineHours: null },
+      "dub-sea": { beamFt: 9.5, maxSpeed: null, cabins: null, range: null, engine: "Twin MerCruiser 350 MAG MPI — 600hp total", engineHours: 780 },
+      "yamaha-252se": { beamFt: 8.5, maxSpeed: null, cabins: null, range: null, engine: "Twin Yamaha 1.8L High Output jet engines", engineHours: null },
+      "moby-dick": { beamFt: null, maxSpeed: null, cabins: null, range: null, engine: "Mercury 175hp outboard — low hours", engineHours: null },
+      neverland: { beamFt: 8.3, maxSpeed: null, cabins: 2, range: null, engine: "Single Mercury outboard · 1,200 hours", engineHours: 1200 },
+      "un-reel-2": { beamFt: 8.5, maxSpeed: null, cabins: null, range: null, engine: "Mercury 175XL outboard · 1,505 hours", engineHours: 1505 },
+      "jeanneau-nc-695": { beamFt: 8.3, maxSpeed: null, cabins: 2, range: null, engine: "Trimmable Mercury 150hp · 1,100 hours", engineHours: 1100 },
+      "miss-maggie-ii": { beamFt: 10.8, maxSpeed: null, cabins: null, range: null, engine: "Single diesel inboard — economical to run", engineHours: null },
+      jimmie: { beamFt: null, maxSpeed: null, cabins: null, range: null, engine: "Twin outboard power — simple to service", engineHours: null },
+      "sau-ping": { beamFt: null, maxSpeed: null, cabins: null, range: null, engine: "Twin MerCruiser 8.2L V-drives · 750hp", engineHours: 600 },
+      "nc-695-weekender": { beamFt: 8.3, maxSpeed: null, cabins: null, range: null, engine: "Single outboard — simple to service", engineHours: null },
+      "cobalt-343": { beamFt: null, maxSpeed: null, cabins: null, range: null, engine: "Twin MerCruiser power", engineHours: 181 },
+      "ocean-alexander-548": { beamFt: null, maxSpeed: null, cabins: 2, range: null, engine: "Twin diesel inboards — walk-in engine room", engineHours: null },
+      "blue-pearl": { beamFt: null, maxSpeed: null, cabins: null, range: null, engine: "Twin Crusader 350hp 7.4L V8 gas — 919 hours", engineHours: 919 },
+      kudu: { beamFt: 10, maxSpeed: null, cabins: null, range: null, engine: "Twin Mercury 300hp outboards — approx. 320 hours", engineHours: 320 },
+      journey: { beamFt: 10.5, maxSpeed: null, cabins: null, range: null, engine: "Twin Volvo Penta D4-300 diesels, 300hp each — 2023 repower, 853/853 hours", engineHours: 853 },
+    };
+
+    const slugs = vessels.filter((v) => v.slug).map((v) => v.slug as string);
+    expect(Object.keys(expected).sort()).toEqual([...slugs].sort());
+
+    for (const slug of slugs) {
+      const result = ownFleetListing(`https://grayyachts.com/fleet/${slug}`);
+      expect(result?.found, slug).toBe(true);
+      const record = (result as { found: true; record: OwnFleetRecord }).record;
+      const want = expected[slug];
+      expect(record.beamFt, `${slug} beam`).toBe(want.beamFt);
+      expect(record.maxSpeed, `${slug} speed`).toBe(want.maxSpeed);
+      expect(record.cabins, `${slug} cabins`).toBe(want.cabins);
+      expect(record.range, `${slug} range`).toBe(want.range);
+      expect(record.engine, `${slug} engine`).toBe(want.engine);
+      expect(record.engineHours, `${slug} hours`).toBe(want.engineHours);
+      expect(record.estimatedFields, slug).toEqual([]);
+      if (want.beamFt) {
+        expect(record.beamM, `${slug} beam m`).toBe(Math.round(want.beamFt * 0.3048 * 10) / 10);
+      } else {
+        expect(record.beamM, slug).toBeNull();
+      }
+      // www and the apex host are the same boat.
+      const viaWww = ownFleetListing(`https://www.grayyachts.com/fleet/${slug}`);
+      expect((viaWww as { found: true; record: OwnFleetRecord }).record.name).toBe(record.name);
+    }
+
+    // The helper and the record agree, including a boat whose brochure is the source.
+    expect(fleetListingFacts(undefined).engine).toBeNull();
   });
 
   it("derives sold status from the badge rather than assuming every boat is live", () => {

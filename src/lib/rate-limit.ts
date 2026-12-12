@@ -161,11 +161,11 @@ export const RATE_LIMIT_MESSAGE = "Too many requests from this network — pleas
  * `error` carries the readable text because the compare-tool clients show
  * `data.error` to the visitor; `code` is the stable machine-readable value.
  */
-export function rateLimitResponse(result: RateLimitResult) {
+export function rateLimitResponse(result: RateLimitResult, message = RATE_LIMIT_MESSAGE) {
   return NextResponse.json(
     {
       ok: false,
-      error: RATE_LIMIT_MESSAGE,
+      error: message,
       code: "rate_limited",
       retryAfterSeconds: result.retryAfterS,
     },

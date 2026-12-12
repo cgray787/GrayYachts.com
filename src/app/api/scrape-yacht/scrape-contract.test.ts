@@ -14,7 +14,8 @@ import { vessels } from "@/lib/fleet";
 import { ERROR_MESSAGE } from "@/lib/scrape-classify";
 import { fakeLimiterNamespace } from "@/test/limiter-namespace";
 import { extractWithVision } from "@/lib/yacht-screenshot-extract";
-import { GET } from "./route";
+import { resolveYachtPhoto } from "@/lib/resolve-yacht-photo";
+import { GET, firecrawlV2Body, SCRAPED_AT_HEADER, cachedScrapeIsFresh } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
 vi.mock("@/lib/boats-group-api", () => ({ fetchBoatsGroupListing: vi.fn() }));
@@ -168,6 +169,9 @@ describe("A1 Firecrawl v2 migration", () => {
     expect(body.extract).toBeUndefined();
     const json = body.formats.find((f: unknown) => (f as { type?: string })?.type === "json");
     expect(json.prompt).toContain("yacht");
+    expect(json.prompt).toMatch(/return null/i);
+    expect(JSON.stringify(json.schema)).not.toMatch(/Benetti|Oasis 40M/i);
+    expect(JSON.stringify(firecrawlV2Body("https://example.com/boat"))).not.toMatch(/Benetti Oasis/);
     expect(json.schema.properties.lengthFt).toBeDefined();
     const shot = body.formats.find((f: unknown) => (f as { type?: string })?.type === "screenshot");
     expect(shot).toEqual({ type: "screenshot", fullPage: true });
@@ -309,6 +313,104 @@ ${"<p>A thoroughly maintained catamaran with a documented history.</p>".repeat(1
     const res = await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/"));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ year: 2018, priceNum: 750000 });
+  });
+
+  it("rejects an example.com page even when the model invents a Benetti", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        html: `<!doctype html><title>Example Domain</title><body><h1>Example Domain</h1>
+<p>This domain is for use in illustrative examples in documents. You may use this domain in literature without prior coordination or asking for permission.</p></body>`,
+        markdown: "# Example Domain\n\nThis domain is for use in illustrative examples in documents.",
+        title: "Example Domain",
+        json: {
+          name: "2022 Benetti Oasis 40M",
+          builder: "Benetti",
+          model: "Oasis 40M",
+          year: 2022,
+          price: "$9,500,000",
+          priceNum: 9500000,
+          lengthFt: 131,
+          beamFt: 28,
+          engine: "2x MTU",
+        },
+      }),
+    );
+    const res = await GET(req("https://example.com/"));
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body).toMatchObject({ code: "not_listing" });
+    expect(body.error).toMatch(/not a single boat listing/i);
+    expect(JSON.stringify(body)).not.toMatch(/Benetti|9,500,000|9500000/);
+    expect(resolveYachtPhoto).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Wikipedia-like article even when a year is printed in the prose", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        html: `<!doctype html><title>Motor yacht - Wikipedia</title><body>
+<h1>Motor yacht</h1>
+<p>A motor yacht is a vessel powered by engines rather than sails. The type became common after 1904, when small petrol engines were first fitted to private launches. This article describes the term. No vessel is offered for sale here.</p>
+</body>`,
+        markdown: "# Motor yacht\n\nA motor yacht is a vessel powered by engines rather than sails. The type became common after 1904. This article describes the term. No vessel is offered for sale here.",
+        title: "Motor yacht - Wikipedia",
+        json: {
+          name: "Motor yacht",
+          builder: "Benetti",
+          year: 1904,
+          price: "null",
+          priceNum: null,
+          lengthFt: 40,
+          type: "Motor Yacht",
+        },
+      }),
+    );
+    const res = await GET(req("https://en.wikipedia.org/wiki/Motor_yacht"));
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.code).toBe("not_listing");
+    expect(JSON.stringify(body)).not.toMatch(/"price"\s*:\s*"null"/);
+    expect(resolveYachtPhoto).not.toHaveBeenCalled();
+  });
+
+  it("rejects a brand inventory page as a list of boats", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        html: `<!doctype html><title>Viking Yachts for Sale | United Yacht</title><body>
+<h1>Viking Yachts for Sale</h1>
+<ul>
+<li><a href="/used-yachts-for-sale/2022-viking-54--1111111">2022 Viking 54 — $2,100,000</a></li>
+<li><a href="/used-yachts-for-sale/2020-viking-48--2222222">2020 Viking 48 — $1,450,000</a></li>
+<li><a href="/used-yachts-for-sale/2018-viking-44--3333333">2018 Viking 44 — $890,000</a></li>
+</ul></body>`,
+        markdown: "# Viking Yachts for Sale\n\nBrowse our inventory.\n\n- 2022 Viking 54 — $2,100,000\n- 2020 Viking 48 — $1,450,000\n- 2018 Viking 44 — $890,000\n",
+        title: "Viking Yachts for Sale | United Yacht",
+        json: { name: "2022 Viking 54", builder: "Viking", year: 2022, price: "$2,100,000", priceNum: 2100000, lengthFt: 54 },
+      }),
+    );
+    const res = await GET(req("https://www.unitedyacht.com/used-yachts-for-sale/viking-yachts"));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({
+      code: "not_listing",
+      error: "This is a list of boats, paste a single listing.",
+    });
+    expect(resolveYachtPhoto).not.toHaveBeenCalled();
+  });
+
+  it("returns a null price and a Price on Request label when a real listing has no number", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown: "# 2018 Lagoon 50\n\nSeattle, WA\n\n| Spec | Value |\n| LOA | 50 ft |\n| Year | 2018 |\n| Price | Price on Request |\n",
+        title: "2018 Lagoon 50",
+        json: { name: "2018 Lagoon 50", builder: "Lagoon", year: 2018, price: "Price on Request", priceNum: 9500000, lengthFt: 50 },
+      }),
+    );
+    const res = await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.price).toBeNull();
+    expect(body.priceNum).toBeNull();
+    expect(body.priceLabel).toBe("Price on Request");
+    expect(body.listingStatus).toBe("active");
   });
 
   it("refuses a 'recently sold' index page instead of carding it", async () => {
@@ -737,6 +839,73 @@ describe("A7 input hardening", () => {
     // retry=1 is the one intentional bypass: it does not consult the cache.
     await GET(req(listing, "&retry=1"));
     expect(keys).toHaveLength(2);
+
+    // refresh=1 is the other bypass.
+    await GET(req(listing, "&refresh=1"));
+    expect(keys).toHaveLength(2);
+  });
+
+  it("uses one cache key for www and the apex host, ignoring tracking params and hash", async () => {
+    const keys: string[] = [];
+    vi.stubGlobal("caches", {
+      default: {
+        match: vi.fn(async (k: Request) => { keys.push(k.url); return undefined; }),
+        put: vi.fn(async () => {}),
+      },
+    });
+    onlyFirecrawl(() =>
+      firecrawlV2Response({ markdown: LIVE_LISTING_MARKDOWN, title: "2018 Lagoon 50" }),
+    );
+    await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/"));
+    await GET(req("https://yachtworld.com/yacht/2018-lagoon-50-9727102/?utm_source=x&fbclid=abc#photos"));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[0]).not.toContain("www.");
+    expect(keys[0]).not.toContain("utm_source");
+    expect(keys[0]).not.toContain("fbclid");
+  });
+
+  it("serves a fresh cached scrape and re-scrapes one older than 24h", async () => {
+    const fresh = new Response(JSON.stringify({ name: "Fresh Name", price: "$10", priceNum: 10 }), {
+      headers: { "content-type": "application/json", [SCRAPED_AT_HEADER]: new Date().toISOString() },
+    });
+    const stale = new Response(JSON.stringify({ name: "Stale Name", price: "$9", priceNum: 9 }), {
+      headers: {
+        "content-type": "application/json",
+        [SCRAPED_AT_HEADER]: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+      },
+    });
+    expect(cachedScrapeIsFresh(fresh.headers)).toBe(true);
+    expect(cachedScrapeIsFresh(stale.headers)).toBe(false);
+
+    const store = new Map<string, Response>();
+    store.set("stale", stale);
+    vi.stubGlobal("caches", {
+      default: {
+        match: vi.fn(async () => store.get("current")),
+        put: vi.fn(async (_key: Request, res: Response) => { store.set("current", res); }),
+      },
+    });
+
+    store.set("current", fresh);
+    onlyFirecrawl(() => { throw new Error("fresh cache must not scrape"); });
+    const hit = await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/"));
+    expect(await hit.json()).toMatchObject({ name: "Fresh Name", price: "$10" });
+
+    store.set("current", stale);
+    onlyFirecrawl(() =>
+      firecrawlV2Response({ markdown: LIVE_LISTING_MARKDOWN, title: "2018 Lagoon 50" }),
+    );
+    const missed = await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/"));
+    expect(missed.status).toBe(200);
+    const refreshed = await missed.json();
+    expect(refreshed.name).not.toBe("Stale Name");
+    expect(refreshed.priceNum).toBe(750000);
+    expect(missed.headers.get(SCRAPED_AT_HEADER)).toBeTruthy();
+
+    store.set("current", fresh);
+    const forced = await GET(req("https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/", "&refresh=1"));
+    expect((await forced.json()).priceNum).toBe(750000);
   });
 });
 
