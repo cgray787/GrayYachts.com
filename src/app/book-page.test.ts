@@ -117,4 +117,12 @@ describe("wiring", () => {
     expect(html).toContain("You're booked, Connor will call you at ");
     expect(html).toContain("Pacific");
   });
+
+  it("has a top-left home link back to the main site", () => {
+    const bodyIndex = html.indexOf("<body>");
+    const homeIndex = html.indexOf('class="home"');
+    expect(bodyIndex).toBeGreaterThan(-1);
+    expect(homeIndex).toBeGreaterThan(bodyIndex);
+    expect(html).toContain('<a class="home" href="/" aria-label="Back to Gray Yachts home">');
+  });
 });
