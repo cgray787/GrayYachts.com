@@ -59,6 +59,14 @@ export const SCRAPE_LIMIT: RateLimitPolicy = { prefix: "scrape", limit: 10, wind
 export const SCREENSHOT_IMPORT_LIMIT: RateLimitPolicy = { prefix: "import", limit: 10, windowS: 3600, onError: "closed" };
 /** Photo upload: up to 8 MB into R2 per call. */
 export const PHOTO_UPLOAD_LIMIT: RateLimitPolicy = { prefix: "upload", limit: 20, windowS: 3600, onError: "closed" };
+/**
+ * Photo resolve (`/api/yacht-image?url=…`): the provider chain (direct fetch →
+ * Jina → Firecrawl) plus an R2 write per listing we do not have a photo for.
+ * Serving an already-saved photo is a plain storage read and is not counted,
+ * so this only has to cover genuinely new listings — generous enough for a
+ * visitor filling a catalog, far below what a scripted caller would want.
+ */
+export const PHOTO_RESOLVE_LIMIT: RateLimitPolicy = { prefix: "photo", limit: 30, windowS: 3600, onError: "closed" };
 /** Valuation lead: Supabase insert + photo upload + email per call. */
 export const VALUATION_LIMIT: RateLimitPolicy = { prefix: "valuation", limit: 5, windowS: 3600, onError: "open" };
 /** Instant asking-range estimate: proxies a paid upstream lookup per call. */
