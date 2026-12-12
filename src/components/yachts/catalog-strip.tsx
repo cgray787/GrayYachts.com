@@ -3,7 +3,7 @@
 import { Ship, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { YachtListing } from "@/lib/yacht-catalog";
+import { displayYear, type YachtListing } from "@/lib/yacht-catalog";
 import { YachtImage } from "./yacht-image";
 
 /**
@@ -97,7 +97,7 @@ export function CatalogStrip({
                       {yacht.name}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-text-secondary">
-                      {[yacht.builder, yacht.year].filter(Boolean).join(" · ")}
+                      {[yacht.builder, displayYear(yacht.year)].filter(Boolean).join(" · ")}
                     </p>
                     <p className="mt-0.5 truncate text-sm font-medium text-gold">
                       {yacht.price}

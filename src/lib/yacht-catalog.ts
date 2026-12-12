@@ -5,6 +5,8 @@
  * adding a yacht in one tab is immediately available in the other.
  */
 
+import { canonicalListingUrl } from "@/lib/yacht-photo-candidates";
+
 export interface YachtListing {
   id: string;
   source: string;
@@ -39,6 +41,17 @@ export interface YachtListing {
   verified?: boolean;
   /** Field paths the user manually edited; never overwritten by a re-scrape. */
   edited?: string[];
+  /**
+   * Keys of fields whose value did NOT come from the listing itself (builder
+   * estimates, length/model inference, defaults, or the generic spec
+   * database). Rendered with an "Estimate" badge and excluded from winner
+   * highlighting — a guess should never look like data the listing stated.
+   */
+  estimatedFields?: string[];
+  /** "sold" when the listing says the boat is sold / sale pending / off market. */
+  listingStatus?: "active" | "sold";
+  /** The prior asking price, kept for reference once a listing is marked sold. */
+  lastAskingPrice?: string;
 }
 
 export interface ScrapeResult {
@@ -66,6 +79,51 @@ export interface ScrapeResult {
   flags?: string[];
   confidence?: "high" | "medium" | "low";
   error?: string;
+  code?: ScrapeErrorCode;
+  estimatedFields?: string[];
+  listingStatus?: "active" | "sold";
+  lastAskingPrice?: string;
+}
+
+/** Stable machine-readable error codes from /api/scrape-yacht's error JSON. */
+export type ScrapeErrorCode =
+  | "blocked"
+  | "expired"
+  | "login_wall"
+  | "not_listing"
+  | "invalid_url"
+  | "rate_limited"
+  | "upstream";
+
+/** Carries the contract's `code` alongside a friendly message. */
+export class ScrapeError extends Error {
+  code: ScrapeErrorCode;
+  constructor(message: string, code: ScrapeErrorCode) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/**
+ * Friendly, non-technical copy for each contract error code. Never show the
+ * raw exception text (e.g. "Failed to construct 'URL': Invalid URL") — this
+ * is the single place that copy is decided, so client-side and server-side
+ * failures read the same way.
+ */
+const ERROR_MESSAGES: Record<ScrapeErrorCode, string> = {
+  blocked: "This site doesn't allow automatic import.",
+  expired: "This listing has expired or been removed.",
+  login_wall: "This site needs a login, so it can't be imported by link.",
+  not_listing: "That link isn't a single boat listing.",
+  invalid_url: "Paste a full https:// listing link.",
+  rate_limited: "Too many imports right now — wait a minute and try again.",
+  upstream: "Could not read this listing right now. Please try again.",
+};
+
+/** Map a contract error code to its friendly message; unknown codes fall back to upstream's. */
+export function friendlyScrapeError(code: ScrapeErrorCode | string | undefined): string {
+  if (code && code in ERROR_MESSAGES) return ERROR_MESSAGES[code as ScrapeErrorCode];
+  return ERROR_MESSAGES.upstream;
 }
 
 export const SOURCE_COLORS: Record<string, string> = {
@@ -95,6 +153,8 @@ export const SOURCE_COLORS: Record<string, string> = {
   // Misc
   "Yacht Way": "bg-teal-400/10 text-teal-400",
   Listing: "bg-text-secondary/10 text-text-secondary",
+  // Our own fleet — gold accent, consistent with the rest of the site.
+  "Gray Yachts": "bg-gold/10 text-gold",
 };
 
 export const GRADIENTS = [
@@ -311,13 +371,46 @@ export function extractFirstNumber(text: string): number {
   return m ? parseFloat(m[1]) : 0;
 }
 
-export async function scrapeYachtFromUrl(url: string): Promise<YachtListing> {
-  const res = await fetch(`/api/scrape-yacht?url=${encodeURIComponent(url)}&v=6`, { signal: AbortSignal.timeout(90_000) });
-  const data: ScrapeResult = await res.json();
-
-  if (!res.ok || data.error) {
-    throw new Error(data.error || "Failed to scrape listing");
+/** Parse the contract's error JSON — or synthesize a friendly one — and throw. */
+async function throwScrapeError(res: Response): Promise<never> {
+  let code: ScrapeErrorCode | undefined;
+  try {
+    const data: ScrapeResult = await res.json();
+    code = data.code;
+  } catch {
+    // Non-JSON error page (proxy timeout page, HTML 502, etc). Fall through
+    // to the status-based guess below rather than ever surfacing raw text.
   }
+  if (!code) {
+    code =
+      res.status === 429 ? "rate_limited" :
+      res.status === 400 ? "invalid_url" :
+      res.status === 404 ? "expired" :
+      res.status === 422 ? "not_listing" :
+      "upstream";
+  }
+  throw new ScrapeError(friendlyScrapeError(code), code);
+}
+
+export async function scrapeYachtFromUrl(url: string): Promise<YachtListing> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/scrape-yacht?url=${encodeURIComponent(url)}&v=6`, { signal: AbortSignal.timeout(90_000) });
+  } catch {
+    // Network failure, aborted request, or the 90s client-side timeout —
+    // never let a DOMException/TypeError message reach the visitor.
+    throw new ScrapeError(friendlyScrapeError("upstream"), "upstream");
+  }
+
+  if (!res.ok) return throwScrapeError(res);
+
+  let data: ScrapeResult;
+  try {
+    data = await res.json();
+  } catch {
+    return throwScrapeError(res);
+  }
+  if (data.error) return throwScrapeError(res);
 
   return listingFromScrapeResult(data, url);
 }
@@ -336,17 +429,21 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
   const beamFt = data.beamFt ?? (data.beamM ? Math.round(data.beamM * 3.281 * 10) / 10 : null);
   const cabinsN = data.cabins ?? 0;
   const guestsN = data.guests ?? 0;
+  const listingStatus: YachtListing["listingStatus"] = data.listingStatus === "sold" ? "sold" : "active";
+  const location = sanitizeJunkString(data.location) ?? "Unknown";
 
   return {
     id: `scraped-${Date.now()}-${Math.abs(hash)}`,
     source,
     sourceBadgeColor: SOURCE_COLORS[source] ?? SOURCE_COLORS.Listing,
-    name: data.name ?? "Unknown Yacht",
-    builder: data.builder ?? data.model ?? "Unknown",
-    type: data.type ?? "Yacht",
+    name: sanitizeJunkString(data.name) ?? "Unknown Yacht",
+    builder: sanitizeJunkString(data.builder) ?? sanitizeJunkString(data.model) ?? "Unknown",
+    type: sanitizeJunkString(data.type) ?? "Yacht",
     year: data.year ?? 0,
-    price: data.price ?? "Price on Request",
-    priceNum: data.priceNum ?? 0,
+    // Sold listings never show a dollar figure as if it were still the
+    // asking price — the old number survives only in lastAskingPrice.
+    price: listingStatus === "sold" ? "Sold" : (data.price ?? "Price on Request"),
+    priceNum: listingStatus === "sold" ? 0 : (data.priceNum ?? 0),
     length: lengthM && lengthFt ? `${lengthM}m (${lengthFt} ft)` : lengthFt ? `${lengthFt} ft` : lengthM ? `${lengthM}m` : "N/A",
     lengthNum: lengthM ?? 0,
     beam: beamM && beamFt ? `${beamM}m (${beamFt} ft)` : beamFt ? `${beamFt} ft` : beamM ? `${beamM}m` : "N/A",
@@ -359,8 +456,8 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     cabinsNum: cabinsN,
     range: data.range ? `${data.range.toLocaleString()} nm` : "N/A",
     rangeNum: data.range ?? 0,
-    location: data.location ?? "Unknown",
-    engine: data.engine ?? "N/A",
+    location,
+    engine: sanitizeJunkString(data.engine) ?? "N/A",
     engineHours: data.engineHours ? `${data.engineHours.toLocaleString()} hrs` : "N/A",
     engineHoursNum: data.engineHours ?? 0,
     url,
@@ -370,7 +467,33 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     confidence: data.confidence ?? "medium",
     verified: false,
     edited: [],
+    estimatedFields: data.estimatedFields ?? [],
+    listingStatus,
+    lastAskingPrice: data.lastAskingPrice,
   };
+}
+
+/** "a" = first argument wins, "b" = second, "tie" = neither (including "no winner either way"). */
+export type Winner = "a" | "b" | "tie";
+
+/**
+ * One shared comparison rule for every spec row, used by both the desktop
+ * cards and the mobile table so they can never disagree again. A missing
+ * value (stored as 0/"N/A"), or a value either side flagged as estimated,
+ * never wins AND never loses — it just renders plain. Without the estimated
+ * check, a builder-profile guess could out-rank (or lose to) a real number
+ * the listing actually stated.
+ */
+export function compareFieldWinner(
+  mine: number,
+  theirs: number,
+  opts: { lowerIsBetter?: boolean; mineEstimated?: boolean; theirsEstimated?: boolean } = {},
+): Winner {
+  if (!(mine > 0) || !(theirs > 0)) return "tie";
+  if (opts.mineEstimated || opts.theirsEstimated) return "tie";
+  if (mine === theirs) return "tie";
+  if (opts.lowerIsBetter) return mine < theirs ? "a" : "b";
+  return mine > theirs ? "a" : "b";
 }
 
 /**
@@ -383,8 +506,57 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
  * a slot is what made the right-hand card announce "(lower)" every time it
  * lost, so both cards claimed the lower price at once.
  */
-export function comparePrice(mine: number, theirs: number): "a" | "b" | "tie" {
-  if (!(mine > 0) || !(theirs > 0)) return "tie";
-  if (mine === theirs) return "tie";
-  return mine < theirs ? "a" : "b";
+export function comparePrice(mine: number, theirs: number): Winner {
+  return compareFieldWinner(mine, theirs, { lowerIsBetter: true });
+}
+
+/* ------------------------------------------------------------------ */
+/*  Input sanitation + validation                                      */
+/* ------------------------------------------------------------------ */
+
+/** Strip booleans/nulls that leaked through as literal text ("false", "null", "undefined"). */
+export function sanitizeJunkString(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed || /^(false|null|undefined)$/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** A year of 0 (no year read) must never render as a literal "0". */
+export function displayYear(year: number): string | null {
+  return year > 0 ? String(year) : null;
+}
+
+/**
+ * Validate a pasted listing URL on the client, before any network call.
+ * Rejects empty/junk input and any non-https scheme (http, ftp,
+ * javascript:, etc.) with the same friendly copy the server uses for
+ * "invalid_url" — never the raw `new URL()` exception text.
+ */
+export function validateListingUrl(raw: string): { ok: true; url: string } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  const message = friendlyScrapeError("invalid_url");
+  if (!trimmed) return { ok: false, message };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, message };
+  }
+  if (parsed.protocol !== "https:") return { ok: false, message };
+  return { ok: true, url: trimmed };
+}
+
+/**
+ * Two listing URLs are "the same boat" if they canonicalize to the same
+ * link (ignoring utm/fbclid/gclid params, trailing slash, hash). Used to
+ * block comparing a boat with itself regardless of which tracking params
+ * or trailing slash each copy of the link happened to carry.
+ */
+export function isSameListing(a: string, b: string): boolean {
+  try {
+    return canonicalListingUrl(a) === canonicalListingUrl(b);
+  } catch {
+    return a.trim() === b.trim();
+  }
 }
