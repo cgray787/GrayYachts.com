@@ -46,6 +46,49 @@ describe("applyVerification", () => {
     expect(r.record.cabins).toBe(5);
     expect(r.flags[0]).toMatch(/unconfirmed/);
   });
+
+  it("keeps a silent value when the page text states it", () => {
+    const r = applyVerification(base, {
+      identity: { choice: "silent", confidence: 0.95 },
+      length_ft: { choice: "silent", confidence: 0.95 },
+      beam_ft: { choice: "silent", confidence: 0.95 },
+      engine: { choice: "silent", confidence: 0.95 },
+    }, { pageText: "LOA 157'. Beam 29' 6\". Twin CAT 3512B diesels." });
+    expect(r.record.lengthFt).toBe(157);
+    expect(r.record.beamFt).toBe(29.5);
+    expect(r.record.engine).toBe("2x CAT 3512B");
+    expect(r.flags).toHaveLength(0);
+  });
+
+  it("still drops a silent value the page text does not state", () => {
+    const r = applyVerification(base, { range_nm: { choice: "silent", confidence: 0.9 } }, {
+      pageText: "LOA 157 ft. The listing does not mention range.",
+    });
+    expect(r.record.range).toBeNull();
+    expect(r.flags[0]).toMatch(/dropped/);
+  });
+
+  it("never drops a spec-row value, and restores it over an unstated model value", () => {
+    const kept = applyVerification(base, {
+      beam_ft: { choice: "contradicted", confidence: 0.99 },
+      engine: { choice: "silent", confidence: 0.99 },
+    }, {
+      pageText: "no specifications in this text",
+      specValues: { beamFt: base.beamFt, engine: base.engine },
+    });
+    expect(kept.record.beamFt).toBe(29.5);
+    expect(kept.record.engine).toBe("2x CAT 3512B");
+    expect(kept.flags).toHaveLength(0);
+
+    const restored = applyVerification({ ...base, lengthFt: 99 }, {
+      length_ft: { choice: "silent", confidence: 0.99 },
+    }, {
+      pageText: "Length 157 ft",
+      specValues: { lengthFt: 157 },
+    });
+    expect(restored.record.lengthFt).toBe(157);
+    expect(restored.flags).toHaveLength(0);
+  });
 });
 
 describe("trimPageText", () => {
