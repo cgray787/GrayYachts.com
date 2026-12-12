@@ -145,7 +145,7 @@ export function CompareLeadCard({
                 autoComplete="name"
                 maxLength={200}
                 placeholder="Your name"
-                className="mt-2 w-full rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
+                className="mt-2 min-h-11 w-full rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
               />
             </div>
 
@@ -162,7 +162,7 @@ export function CompareLeadCard({
                   autoComplete="tel"
                   maxLength={60}
                   placeholder="(425) 555-0199"
-                  className="mt-2 w-full rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
+                  className="mt-2 min-h-11 w-full rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
                 />
               </div>
               <div>
@@ -176,7 +176,7 @@ export function CompareLeadCard({
                   autoComplete="email"
                   maxLength={200}
                   placeholder="you@example.com"
-                  className="mt-2 w-full rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
+                  className="mt-2 min-h-11 w-full rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
                 />
               </div>
             </div>
@@ -192,7 +192,7 @@ export function CompareLeadCard({
                 rows={3}
                 maxLength={2000}
                 placeholder="What do you want Connor to weigh in on?"
-                className="mt-2 w-full resize-y rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
+                className="mt-2 min-h-11 w-full resize-y rounded-lg border border-gold/25 bg-[#060a12]/80 px-3.5 py-2.5 text-sm text-text-primary outline-none transition-colors placeholder:text-text-secondary/50 focus:border-gold"
               />
             </div>
 
@@ -216,7 +216,7 @@ export function CompareLeadCard({
             <button
               type="submit"
               disabled={status === "sending"}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gold px-6 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-bg-primary transition-colors hover:bg-gold-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold disabled:opacity-60"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-gold px-6 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-bg-primary transition-colors hover:bg-gold-hover focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold disabled:opacity-60"
             >
               {status === "sending" ? "Sending…" : "Get Connor's take"}
               {status !== "sending" && <Send size={14} aria-hidden />}

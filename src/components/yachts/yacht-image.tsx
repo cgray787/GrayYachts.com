@@ -5,13 +5,55 @@ import { cn } from '@/lib/utils';
 import type { YachtListing } from '@/lib/yacht-catalog';
 import { announcePhoto, repairPhoto } from './use-catalog-photo-updates';
 
-export function YachtImage({ yacht, className }: { yacht: YachtListing; className?: string }) {
+const photoBytes = new Map<string, Promise<string>>();
+
+/** One network read per photo URL, shared by every card that shows that yacht. */
+export function loadBoatPhoto(src: string, force = false): Promise<string> {
+  if (force) photoBytes.delete(src);
+  const existing = photoBytes.get(src);
+  if (existing) return existing;
+  const pending = fetch(src)
+    .then(response => {
+      if (!response.ok) throw new Error('No photo yet');
+      return response.blob();
+    })
+    .then(blob => URL.createObjectURL(blob))
+    .catch(error => {
+      photoBytes.delete(src);
+      throw error;
+    });
+  photoBytes.set(src, pending);
+  return pending;
+}
+
+export function clearBoatPhotoCache() {
+  photoBytes.clear();
+}
+
+export function YachtImage({ yacht, className, decorative = false }: { yacht: YachtListing; className?: string; decorative?: boolean }) {
   const stable = yacht.imageUrl?.startsWith('/api/yacht-image?id=') ? yacht.imageUrl : null;
   const [resolved, setResolved] = useState<{ id: string; url: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [shown, setShown] = useState<string | null>(null);
   const src = stable ?? (resolved?.id === yacht.id ? resolved.url : null);
+  useEffect(() => {
+    if (!src) {
+      setShown(null);
+      return;
+    }
+    let active = true;
+    loadBoatPhoto(src).then(url => {
+      if (active) setShown(url);
+    }).catch(() => {
+      if (active) {
+        setFailed(src);
+        setMessage('No photo yet');
+      }
+    });
+    return () => { active = false; };
+  }, [src]);
   useEffect(() => {
     if (stable || !yacht.url) return;
     let active = true;
@@ -24,6 +66,8 @@ export function YachtImage({ yacht, className }: { yacht: YachtListing; classNam
     setBusy(true); setMessage('');
     try {
       const imageUrl = await repairPhoto(yacht.url, yacht.imageUrl);
+      const local = await loadBoatPhoto(imageUrl, true);
+      setShown(local);
       setResolved({ id: yacht.id, url: imageUrl }); setFailed(null); announcePhoto(yacht.id, imageUrl);
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Please retry.'); }
     finally { setBusy(false); }
@@ -40,14 +84,15 @@ export function YachtImage({ yacht, className }: { yacht: YachtListing; classNam
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Upload failed.'); }
     finally { setBusy(false); }
   };
-  const visible = src && src !== failed;
+  const visible = shown && src !== failed;
   return <div className={cn('absolute inset-0 bg-bg-secondary', className)}>
-    {!visible && <div className="flex h-full flex-col items-center justify-center gap-2 px-3 text-center text-text-secondary">
+    {!visible && decorative && <div className="flex h-full items-center justify-center text-text-secondary"><Ship className="h-5 w-5 text-gold/60" /></div>}
+    {!visible && !decorative && <div className="flex h-full flex-col items-center justify-center gap-2 px-3 text-center text-text-secondary">
       <Ship className="h-6 w-6 shrink-0 text-gold/60" />
       <span className="text-xs" role="status">{busy ? 'Saving photo…' : message || 'Finding photo…'}</span>
       <div className="flex gap-3 text-xs text-gold">
-        <button type="button" disabled={busy} onClick={retry} className="min-h-9 disabled:opacity-50">Retry photo</button>
-        <label className={cn('flex min-h-9 cursor-pointer items-center', busy && 'pointer-events-none opacity-50')}>
+        <button type="button" disabled={busy} onClick={retry} className="inline-flex min-h-11 items-center disabled:opacity-50">Retry photo</button>
+        <label className={cn('flex min-h-11 cursor-pointer items-center', busy && 'pointer-events-none opacity-50')}>
           Upload photo<input aria-label={`Upload photo for ${yacht.name}`} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" disabled={busy}
             onChange={event => { void upload(event.target.files?.[0]); event.target.value = ''; }} />
         </label>
@@ -55,7 +100,7 @@ export function YachtImage({ yacht, className }: { yacht: YachtListing; classNam
     </div>}
     {visible && (
       /* eslint-disable-next-line @next/next/no-img-element */
-      <img key={src} src={src} alt={yacht.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover"
+      <img key={shown} src={shown} alt={yacht.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover"
         onError={() => { setFailed(src); setMessage('No photo yet'); }} />
     )}
   </div>;

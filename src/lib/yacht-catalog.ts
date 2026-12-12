@@ -5,7 +5,12 @@
  * adding a yacht in one tab is immediately available in the other.
  */
 
-import { canonicalListingUrl } from "@/lib/yacht-photo-candidates";
+/** Longest listing URL the compare page will send. Matches the server cap. */
+export const MAX_LISTING_URL_LENGTH = 2048;
+
+/** Shown under the slot when a pasted link is longer than a real listing URL. */
+export const LISTING_URL_TOO_LONG =
+  "That link is too long to import. Paste the yacht listing page (2,048 characters or fewer).";
 
 export interface YachtListing {
   id: string;
@@ -114,7 +119,7 @@ const ERROR_MESSAGES: Record<ScrapeErrorCode, string> = {
   blocked: "This site doesn't allow automatic import.",
   expired: "This listing has expired or been removed.",
   login_wall: "This site needs a login, so it can't be imported by link.",
-  not_listing: "That link isn't a single boat listing.",
+  not_listing: "That link isn't a single yacht listing.",
   invalid_url: "Paste a full https:// listing link.",
   rate_limited: "Too many imports right now — wait a minute and try again.",
   upstream: "Could not read this listing right now. Please try again.",
@@ -431,6 +436,7 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
   const guestsN = data.guests ?? 0;
   const listingStatus: YachtListing["listingStatus"] = data.listingStatus === "sold" ? "sold" : "active";
   const location = sanitizeJunkString(data.location) ?? "Unknown";
+  const askingPrice = sanitizeJunkString(data.price);
 
   return {
     id: `scraped-${Date.now()}-${Math.abs(hash)}`,
@@ -442,8 +448,8 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     year: data.year ?? 0,
     // Sold listings never show a dollar figure as if it were still the
     // asking price — the old number survives only in lastAskingPrice.
-    price: listingStatus === "sold" ? "Sold" : (data.price ?? "Price on Request"),
-    priceNum: listingStatus === "sold" ? 0 : (data.priceNum ?? 0),
+    price: listingStatus === "sold" ? "Sold" : (askingPrice ?? "Price on Request"),
+    priceNum: listingStatus === "sold" || !askingPrice ? 0 : (data.priceNum ?? 0),
     length: lengthM && lengthFt ? `${lengthM}m (${lengthFt} ft)` : lengthFt ? `${lengthFt} ft` : lengthM ? `${lengthM}m` : "N/A",
     lengthNum: lengthM ?? 0,
     beam: beamM && beamFt ? `${beamM}m (${beamFt} ft)` : beamFt ? `${beamFt} ft` : beamM ? `${beamM}m` : "N/A",
@@ -510,6 +516,31 @@ export function comparePrice(mine: number, theirs: number): Winner {
   return compareFieldWinner(mine, theirs, { lowerIsBetter: true });
 }
 
+/**
+ * A price can take the ▲ only when it is a real confirmed asking price.
+ * Sold, estimated, empty, and the literal string "null" all score as missing
+ * so they never win or lose.
+ */
+export function comparablePriceNum(
+  yacht: Pick<YachtListing, "price" | "priceNum" | "listingStatus" | "estimatedFields">,
+): number {
+  if ((yacht.estimatedFields ?? []).includes("price")) return 0;
+  const shown = displayPrice(yacht.price, yacht.listingStatus);
+  if (shown === "Price on Request" || shown === "Sold") return 0;
+  return yacht.priceNum > 0 ? yacht.priceNum : 0;
+}
+
+/**
+ * The yacht already in a slot stays there until a replacement import succeeds.
+ * A failed link must not clear the slot.
+ */
+export function slotIdAfterImport(
+  currentId: string,
+  outcome: { ok: true; yachtId: string } | { ok: false },
+): string {
+  return outcome.ok ? outcome.yachtId : currentId;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Input sanitation + validation                                      */
 /* ------------------------------------------------------------------ */
@@ -527,6 +558,15 @@ export function displayYear(year: number): string | null {
   return year > 0 ? String(year) : null;
 }
 
+/** Asking price for display. Sold stays "Sold"; null, blank, and "null" become "Price on Request". */
+export function displayPrice(
+  price: string | null | undefined,
+  listingStatus?: YachtListing["listingStatus"],
+): string {
+  if (listingStatus === "sold") return "Sold";
+  return sanitizeJunkString(price) ?? "Price on Request";
+}
+
 /**
  * Validate a pasted listing URL on the client, before any network call.
  * Rejects empty/junk input and any non-https scheme (http, ftp,
@@ -535,6 +575,7 @@ export function displayYear(year: number): string | null {
  */
 export function validateListingUrl(raw: string): { ok: true; url: string } | { ok: false; message: string } {
   const trimmed = raw.trim();
+  if (trimmed.length > MAX_LISTING_URL_LENGTH) return { ok: false, message: LISTING_URL_TOO_LONG };
   const message = friendlyScrapeError("invalid_url");
   if (!trimmed) return { ok: false, message };
   let parsed: URL;
@@ -548,14 +589,25 @@ export function validateListingUrl(raw: string): { ok: true; url: string } | { o
 }
 
 /**
- * Two listing URLs are "the same boat" if they canonicalize to the same
- * link (ignoring utm/fbclid/gclid params, trailing slash, hash). Used to
- * block comparing a boat with itself regardless of which tracking params
- * or trailing slash each copy of the link happened to carry.
+ * Form used only to decide "is this the same yacht twice?".
+ * www, any query string, any hash, and a trailing slash do not count.
+ */
+export function comparableListingUrl(raw: string): string {
+  const url = new URL(raw.trim());
+  url.hash = "";
+  url.search = "";
+  url.hostname = url.hostname.replace(/^www\./i, "");
+  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  return url.href;
+}
+
+/**
+ * Two listing URLs are the same yacht when they match after dropping www,
+ * the query string, the hash, and a trailing slash.
  */
 export function isSameListing(a: string, b: string): boolean {
   try {
-    return canonicalListingUrl(a) === canonicalListingUrl(b);
+    return comparableListingUrl(a) === comparableListingUrl(b);
   } catch {
     return a.trim() === b.trim();
   }
