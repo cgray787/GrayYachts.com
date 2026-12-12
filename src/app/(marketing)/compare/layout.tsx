@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { searchMetadata } from '@/lib/search-metadata';
 
 export const metadata = searchMetadata(
@@ -7,5 +8,7 @@ export const metadata = searchMetadata(
 );
 
 export default function CompareLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  // useSearchParams on the compare page needs a Suspense boundary so the
+  // static build can still prerender the rest of the route.
+  return <Suspense fallback={null}>{children}</Suspense>;
 }

@@ -1,9 +1,11 @@
 "use client";
 
 import { ScreenshotImport } from "@/components/yachts/screenshot-import";
+import { FleetPicker } from "@/components/yachts/fleet-picker";
 import { useCatalogPhotoUpdates, repairPhoto } from "@/components/yachts/use-catalog-photo-updates";
 
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, type DragEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -36,8 +38,24 @@ import {
   displayPrice,
   sanitizeJunkString,
   slotIdAfterImport,
+  slotAfterFailedImport,
+  directListingPhoto,
+  withSavedImportId,
   ScrapeError,
 } from "@/lib/yacht-catalog";
+import {
+  isPublishedFleetSlug,
+  listingFromFleetSlug,
+  publishedFleetSlugFromUrl,
+} from "@/lib/compare-fleet";
+import {
+  IMPORTED_LISTING_SHARE_NOTE,
+  buildCompareShareLink,
+  mergePreloadedFleet,
+  parseCompareShareSearch,
+  planSharePreload,
+  type SharePreloadPlan,
+} from "@/lib/compare-share";
 import { YachtImage } from "@/components/yachts/yacht-image";
 import { CatalogStrip } from "@/components/yachts/catalog-strip";
 import { CompareLeadCard } from "@/components/yachts/compare-lead-card";
@@ -623,7 +641,7 @@ function RecentDropdown({
               <button
                 type="button"
                 onClick={() => onPick(yacht)}
-                className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-gold/5"
+                className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-gold/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gold"
               >
                 <div
                   className={cn(
@@ -662,7 +680,46 @@ function RecentDropdown({
 /*  Main Page                                                          */
 /* ------------------------------------------------------------------ */
 
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold";
+
+type ShareBoot = ReturnType<typeof mergePreloadedFleet<YachtListing>> & { plan: SharePreloadPlan };
+
+/**
+ * Fleet boats in ?a=&b= are resolved from our own records before paint.
+ * A saved screenshot id stays on the plan; the mount effect reloads it
+ * through the existing import GET. `?import=` and `?add=` keep their own path.
+ */
+function readShareBoot(search: string): ShareBoot | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  if (params.get("import") || params.get("add")) return null;
+  const query = parseCompareShareSearch(search);
+  if (!query.a && !query.b) return null;
+  const plan = planSharePreload(query, isPublishedFleetSlug);
+  let leftId = "";
+  let rightId = "";
+  try {
+    const saved = JSON.parse(localStorage.getItem(SLOTS_KEY) || "{}");
+    if (typeof saved.leftId === "string") leftId = saved.leftId;
+    if (typeof saved.rightId === "string") rightId = saved.rightId;
+  } catch { /* ignore */ }
+  return {
+    plan,
+    ...mergePreloadedFleet({
+      catalog: loadCatalog(),
+      leftId,
+      rightId,
+      plan,
+      resolveFleet: listingFromFleetSlug,
+      sameUrl: isSameListing,
+    }),
+  };
+}
+
 export default function CompareYachtsPage() {
+  const searchParams = useSearchParams();
+  const shareSearch = searchParams.toString();
   const [catalog, setCatalog] = useState<YachtListing[]>(() => loadCatalog());
   useCatalogPhotoUpdates(setCatalog);
   const [leftId, setLeftId] = useState(() => {
@@ -690,6 +747,8 @@ export default function CompareYachtsPage() {
   const [loadingRight, setLoadingRight] = useState(false);
   const [slotErrors, setSlotErrors] = useState<Partial<Record<"a" | "b", SlotError>>>({});
   const [scrapeError, setScrapeError] = useState<string | null>(null);
+  const [shareToast, setShareToast] = useState<{ title: string; detail: string } | null>(null);
+  const shareToastTimer = useRef<number | null>(null);
   const [openRecentSlot, setOpenRecentSlot] = useState<"a" | "b" | null>(null);
   const [catalogReady, setCatalogReady] = useState(false);
   const [removed, setRemoved] = useState<{ yacht: YachtListing; index: number; leftId: string; rightId: string } | null>(null);
@@ -736,13 +795,21 @@ export default function CompareYachtsPage() {
 
   useEffect(() => () => {
     if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    if (shareToastTimer.current) window.clearTimeout(shareToastTimer.current);
   }, []);
 
-  // localStorage is ready on the client. Flip before paint so a return visit
-  // does not flash "Loading your catalog" or an empty comparison.
+  // localStorage is ready on the client. Share params are applied here, before
+  // paint, from the router search string so a client navigation from a fleet
+  // page (?a=<slug>) is not missed. Fleet boats come from our own records.
   useLayoutEffect(() => {
+    const boot = readShareBoot(shareSearch);
+    if (boot && (boot.appliedLeft || boot.appliedRight)) {
+      setCatalog(boot.catalog);
+      if (boot.appliedLeft) setLeftId(boot.leftId);
+      if (boot.appliedRight) setRightId(boot.rightId);
+    }
     setCatalogReady(true);
-  }, []);
+  }, [shareSearch]);
 
   // Persist catalog
   useEffect(() => {
@@ -777,7 +844,14 @@ export default function CompareYachtsPage() {
 
       const validated = validateListingUrl(trimmed);
       if (!validated.ok) {
-        setSlotErrors(previous => ({ ...previous, [slot]: { message: validated.message, recoverable: false } }));
+        const failed = slotAfterFailedImport({
+          currentId: slot === "a" ? leftId : rightId,
+          error: validated.message,
+        });
+        if (slot === "a") setLeftId(failed.slotId); else setRightId(failed.slotId);
+        setUrlFn(failed.inputValue);
+        rawUrlRef.current[slot] = failed.inputValue;
+        setSlotErrors(previous => ({ ...previous, [slot]: { message: failed.error, recoverable: false } }));
         inFlightRef.current[slot] = false;
         return;
       }
@@ -794,7 +868,14 @@ export default function CompareYachtsPage() {
       const clashesWithCatalog = otherYacht && isSameListing(otherYacht.url, validated.url);
       const clashesWithPendingInput = !otherYacht && otherRawUrl && isSameListing(otherRawUrl, validated.url);
       if (clashesWithCatalog || clashesWithPendingInput) {
-        setSlotErrors(previous => ({ ...previous, [slot]: { message: "Pick two different yachts.", recoverable: false } }));
+        const failed = slotAfterFailedImport({
+          currentId: slot === "a" ? leftId : rightId,
+          error: "Pick two different yachts.",
+        });
+        if (slot === "a") setLeftId(failed.slotId); else setRightId(failed.slotId);
+        setUrlFn(failed.inputValue);
+        rawUrlRef.current[slot] = failed.inputValue;
+        setSlotErrors(previous => ({ ...previous, [slot]: { message: failed.error, recoverable: false } }));
         inFlightRef.current[slot] = false;
         return;
       }
@@ -806,13 +887,16 @@ export default function CompareYachtsPage() {
       try {
         const existingMatch = catalog.find(y => isSameListing(y.url, validated.url));
         let yacht: YachtListing;
-        const recoveredPhoto = existingMatch?.imageUrl
+        const localPhoto = directListingPhoto(existingMatch?.imageUrl);
+        const recoveredPhoto = existingMatch?.imageUrl && !localPhoto
           ? await repairPhoto(existingMatch.url, existingMatch.imageUrl).catch(() => null) : null;
-        if (existingMatch && recoveredPhoto) {
-          yacht = { ...existingMatch, imageUrl: recoveredPhoto };
+        if (existingMatch && (localPhoto || recoveredPhoto)) {
+          yacht = { ...existingMatch, imageUrl: localPhoto ?? recoveredPhoto };
         } else {
           const imported = await scrapeYachtFromUrl(validated.url);
-          yacht = existingMatch ? { ...imported, id: existingMatch.id } : imported;
+          yacht = existingMatch
+            ? { ...imported, id: existingMatch.id, savedImportId: imported.savedImportId ?? existingMatch.savedImportId }
+            : imported;
           // Refresh broken old imports while preserving deliberate user edits.
           for (const field of existingMatch?.edited ?? []) {
             Object.assign(yacht, { [field]: existingMatch![field as keyof YachtListing] });
@@ -831,9 +915,11 @@ export default function CompareYachtsPage() {
         const code = err instanceof ScrapeError ? err.code : undefined;
         const message = err instanceof Error ? err.message : friendlyScrapeError("upstream");
         const recoverable = code !== undefined && RECOVERABLE_CODES.has(code);
-        const kept = slotIdAfterImport(currentId, { ok: false });
-        if (slot === "a") setLeftId(kept); else setRightId(kept);
-        setSlotErrors(previous => ({ ...previous, [slot]: { message, recoverable } }));
+        const failed = slotAfterFailedImport({ currentId, error: message });
+        if (slot === "a") setLeftId(failed.slotId); else setRightId(failed.slotId);
+        setUrlFn(failed.inputValue);
+        rawUrlRef.current[slot] = failed.inputValue;
+        setSlotErrors(previous => ({ ...previous, [slot]: { message: failed.error, recoverable } }));
         if (recoverable) {
           autoOpenNonceRef.current += 1;
           setAutoOpenImport({ url: validated.url, side: slot, nonce: autoOpenNonceRef.current });
@@ -869,12 +955,17 @@ export default function CompareYachtsPage() {
             throw new Error('Could not load saved yacht.');
           }
           if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load saved yacht.');
-          const yacht = listingFromScrapeResult(data as never, data.url as string);
+          const yacht = withSavedImportId(
+            listingFromScrapeResult(data as never, data.url as string),
+            savedImport,
+          );
           setCatalog(previous => {
             // Opening a saved link must never overwrite a visitor's edits.
             const existing = previous.find(item => isSameListing(item.url, yacht.url));
             setLeftId(existing?.id ?? yacht.id);
-            return existing ? previous : [...previous, yacht];
+            if (!existing) return [...previous, yacht];
+            if (existing.savedImportId || !yacht.savedImportId) return previous;
+            return previous.map(item => item.id === existing.id ? { ...item, savedImportId: yacht.savedImportId } : item);
           });
           setScrapeError(null);
         } catch (error) {
@@ -899,6 +990,51 @@ export default function CompareYachtsPage() {
     // Intentionally mount-only: the ref guard makes re-runs a no-op anyway.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ?a=<capture-id> reloads through the existing screenshot-import GET.
+  // Fleet slugs are applied in the layout effect, with no network call.
+  const importPreloadHandled = useRef("");
+  useEffect(() => {
+    const imports = (readShareBoot(shareSearch)?.plan.loads ?? []).filter(
+      (load): load is Extract<SharePreloadPlan["loads"][number], { kind: "import" }> => load.kind === "import",
+    );
+    const key = imports.map((load) => `${load.slot}:${load.id}`).join(",");
+    if (!key || importPreloadHandled.current === key) return;
+    importPreloadHandled.current = key;
+    for (const load of imports) {
+      const setLoading = load.slot === "a" ? setLoadingLeft : setLoadingRight;
+      setLoading(true);
+      void (async () => {
+        try {
+          const response = await fetch(`/api/import-yacht-screenshots?id=${encodeURIComponent(load.id)}`);
+          let data: Record<string, unknown>;
+          try {
+            data = await response.json();
+          } catch {
+            throw new Error("Could not load saved yacht.");
+          }
+          if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Could not load saved yacht.");
+          const yacht = withSavedImportId(
+            listingFromScrapeResult(data as never, typeof data.url === "string" ? data.url : ""),
+            load.id,
+          );
+          setCatalog(previous => {
+            const existing = previous.find(item => item.url && yacht.url && isSameListing(item.url, yacht.url));
+            const id = existing?.id ?? yacht.id;
+            if (load.slot === "a") setLeftId(id); else setRightId(id);
+            if (!existing) return [...previous, { ...yacht, id }];
+            if (existing.savedImportId) return previous;
+            return previous.map(item => item.id === existing.id ? { ...item, savedImportId: yacht.savedImportId } : item);
+          });
+          setScrapeError(null);
+        } catch (error) {
+          setScrapeError(error instanceof Error ? error.message : "Could not load saved yacht.");
+        } finally {
+          setLoading(false);
+        }
+      })();
+    }
+  }, [shareSearch]);
 
   // Drag & drop handlers for comparison slots
   const handleDragOver = (slot: "a" | "b") => (e: DragEvent) => {
@@ -995,6 +1131,70 @@ export default function CompareYachtsPage() {
 
   const bothReady = leftYacht?.verified === true && rightYacht?.verified === true;
 
+  const selectFleetBoat = useCallback((slug: string, slot: "a" | "b") => {
+    const other = catalog.find(y => y.id === (slot === "a" ? rightId : leftId));
+    if (other && publishedFleetSlugFromUrl(other.url) === slug) {
+      setSlotErrors(previous => ({ ...previous, [slot]: { message: "Pick two different yachts.", recoverable: false } }));
+      return;
+    }
+    const fresh = listingFromFleetSlug(slug);
+    if (!fresh) {
+      setSlotErrors(previous => ({ ...previous, [slot]: { message: "That boat is not in the fleet.", recoverable: false } }));
+      return;
+    }
+    setSlotErrors(previous => ({ ...previous, [slot]: undefined }));
+    setCatalog(previous => {
+      const match = previous.find(y => isSameListing(y.url, fresh.url));
+      const yacht: YachtListing = match ? { ...fresh, id: match.id } : fresh;
+      if (match) {
+        for (const field of match.edited ?? []) {
+          Object.assign(yacht, { [field]: match[field as keyof YachtListing] });
+        }
+        yacht.edited = match.edited ?? [];
+      }
+      const selectedId = slotIdAfterImport(slot === "a" ? leftId : rightId, { ok: true, yachtId: yacht.id });
+      if (slot === "a") setLeftId(selectedId); else setRightId(selectedId);
+      return match ? previous.map(y => y.id === match.id ? yacht : y) : [...previous, yacht];
+    });
+    if (slot === "a") setUrlLeft(""); else setUrlRight("");
+    rawUrlRef.current[slot] = "";
+  }, [catalog, leftId, rightId]);
+
+  const shareSlots = leftYacht && rightYacht
+    ? {
+        a: { url: leftYacht.url, savedImportId: leftYacht.savedImportId },
+        b: { url: rightYacht.url, savedImportId: rightYacht.savedImportId },
+      }
+    : null;
+
+  const shareNote = shareSlots
+    ? buildCompareShareLink("https://grayyachts.com", shareSlots, isPublishedFleetSlug).note
+    : null;
+
+  const showShareToast = (title: string, detail: string) => {
+    setShareToast({ title, detail });
+    if (shareToastTimer.current) window.clearTimeout(shareToastTimer.current);
+    shareToastTimer.current = window.setTimeout(() => setShareToast(null), 3000);
+  };
+
+  const shareComparison = async () => {
+    if (!leftYacht || !rightYacht) return;
+    const link = buildCompareShareLink(window.location.origin, {
+      a: { url: leftYacht.url, savedImportId: leftYacht.savedImportId },
+      b: { url: rightYacht.url, savedImportId: rightYacht.savedImportId },
+    }, isPublishedFleetSlug);
+    if (link.path === "/compare") {
+      showShareToast(IMPORTED_LISTING_SHARE_NOTE, "");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(link.href);
+      showShareToast("Link copied", link.label);
+    } catch {
+      showShareToast("Could not copy the link", link.label);
+    }
+  };
+
   return (
     <div className="min-h-screen overflow-x-clip bg-bg-primary">
       <div className="mx-auto min-w-0 max-w-7xl px-4 pb-24 pt-32 sm:px-10">
@@ -1056,10 +1256,14 @@ export default function CompareYachtsPage() {
                     type="button"
                     aria-expanded={openRecentSlot === "a"}
                     aria-haspopup="listbox"
+                    disabled={loadingLeft || loadingRight}
                     onClick={() =>
                       setOpenRecentSlot((s) => (s === "a" ? null : "a"))
                     }
-                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+                    className={cn(
+                      "inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold disabled:cursor-not-allowed disabled:opacity-40",
+                      focusRing,
+                    )}
                     title="Pick from recently added yachts"
                   >
                     Recent
@@ -1083,6 +1287,12 @@ export default function CompareYachtsPage() {
                   />
                 )}
               </div>
+              <FleetPicker
+                slot="a"
+                otherSlug={publishedFleetSlugFromUrl(rightYacht?.url ?? "")}
+                disabled={loadingLeft || loadingRight}
+                onSelect={(slug) => selectFleetBoat(slug, "a")}
+              />
               {slotErrors.a && (
                 <p id="compare-url-1-error" role="alert" className="mt-1.5 text-sm text-error">{slotErrors.a.message}</p>
               )}
@@ -1128,10 +1338,14 @@ export default function CompareYachtsPage() {
                     type="button"
                     aria-expanded={openRecentSlot === "b"}
                     aria-haspopup="listbox"
+                    disabled={loadingLeft || loadingRight}
                     onClick={() =>
                       setOpenRecentSlot((s) => (s === "b" ? null : "b"))
                     }
-                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+                    className={cn(
+                      "inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold disabled:cursor-not-allowed disabled:opacity-40",
+                      focusRing,
+                    )}
                     title="Pick from recently added yachts"
                   >
                     Recent
@@ -1155,6 +1369,12 @@ export default function CompareYachtsPage() {
                   />
                 )}
               </div>
+              <FleetPicker
+                slot="b"
+                otherSlug={publishedFleetSlugFromUrl(leftYacht?.url ?? "")}
+                disabled={loadingLeft || loadingRight}
+                onSelect={(slug) => selectFleetBoat(slug, "b")}
+              />
               {slotErrors.b && (
                 <p id="compare-url-2-error" role="alert" className="mt-1.5 text-sm text-error">{slotErrors.b.message}</p>
               )}
@@ -1162,6 +1382,7 @@ export default function CompareYachtsPage() {
             </div>
 
             <button
+              type="button"
               onClick={() => {
                 if (urlLeft.trim())
                   loadUrlToSlot(urlLeft, "a", setLoadingLeft, setUrlLeft);
@@ -1173,14 +1394,17 @@ export default function CompareYachtsPage() {
                 loadingLeft ||
                 loadingRight
               }
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-gold px-6 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover disabled:cursor-not-allowed disabled:opacity-40 lg:mt-6 lg:self-start"
+              className={cn(
+                "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-gold px-6 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover disabled:cursor-not-allowed disabled:opacity-40 lg:mt-6 lg:self-start",
+                focusRing,
+              )}
             >
               {loadingLeft || loadingRight ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <CheckCircle className="h-4 w-4" />
               )}
-              Compare
+              {loadingLeft || loadingRight ? "Importing…" : "Compare"}
             </button>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1234,8 +1458,9 @@ export default function CompareYachtsPage() {
             <AlertTriangle className="h-4 w-4 shrink-0 text-error" />
             <span className="text-sm text-error">{scrapeError}</span>
             <button
+              type="button"
               onClick={() => setScrapeError(null)}
-              className="ml-auto inline-flex min-h-11 items-center px-2 text-sm text-text-secondary hover:text-text-primary"
+              className={cn("ml-auto inline-flex min-h-11 items-center px-2 text-sm text-text-secondary hover:text-text-primary", focusRing)}
             >
               Dismiss
             </button>
@@ -1243,11 +1468,29 @@ export default function CompareYachtsPage() {
         )}
 
         {catalogReady && (leftYacht && rightYacht ? <>
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-          <h2 className="text-xl font-medium text-text-primary">Side-by-side comparison</h2>
-          {SHOW_INTERNAL_REVIEW && (
-            <span className="text-xs text-text-secondary">{bothReady ? "Both yachts reviewed" : "Check listing details before sharing"}</span>
-          )}
+        <div className="mb-5 border-b border-border pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-medium text-text-primary">Side-by-side comparison</h2>
+            {SHOW_INTERNAL_REVIEW && (
+              <span className="text-xs text-text-secondary">{bothReady ? "Both yachts reviewed" : "Check listing details before sharing"}</span>
+            )}
+          </div>
+          <div className="mt-3">
+            <button
+              type="button"
+              onClick={() => { void shareComparison(); }}
+              className={cn(
+                "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-gold bg-transparent px-4 text-sm font-medium text-gold transition-colors hover:bg-gold/10",
+                focusRing,
+              )}
+            >
+              <Link2 className="h-4 w-4 shrink-0" aria-hidden />
+              Share this comparison
+            </button>
+            {shareNote && (
+              <p className="mt-2 text-xs text-text-secondary">{shareNote}</p>
+            )}
+          </div>
         </div>
 
         <p className="mb-4 text-xs leading-relaxed text-text-secondary">
@@ -1256,8 +1499,12 @@ export default function CompareYachtsPage() {
 
         <div className="mb-6 flex items-center justify-center">
           <button
+            type="button"
             onClick={handleSwap}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+            className={cn(
+              "inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold",
+              focusRing,
+            )}
           >
             <ArrowUpDown className="h-3.5 w-3.5" />
             Swap sides
@@ -1308,7 +1555,10 @@ export default function CompareYachtsPage() {
         <div className="mt-12 flex items-center justify-center border-t border-border pt-6">
           <Link
             href="/catalog"
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-bg-card px-5 text-sm font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+            className={cn(
+              "inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-bg-card px-5 text-sm font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold",
+              focusRing,
+            )}
           >
             <Ship className="h-4 w-4" />
             Manage saved yachts
@@ -1327,9 +1577,24 @@ export default function CompareYachtsPage() {
           className="fixed bottom-4 left-1/2 z-50 flex w-[min(100%-2rem,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-gold/40 bg-[#060a12]/90 px-4 py-2 text-sm text-text-primary shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl"
         >
           <p className="min-w-0 flex-1 break-words">Removed {removed.yacht.name}.</p>
-          <button type="button" onClick={undoRemove} className="inline-flex min-h-11 shrink-0 items-center px-3 font-semibold text-gold">
+          <button type="button" onClick={undoRemove} className={cn("inline-flex min-h-11 shrink-0 items-center px-3 font-semibold text-gold", focusRing)}>
             Undo
           </button>
+        </div>
+      )}
+      {shareToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "fixed left-1/2 z-50 w-[min(100%-2rem,28rem)] -translate-x-1/2 rounded-xl border border-gold/40 bg-[#060a12]/90 px-4 py-3 text-center shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl",
+            removed ? "bottom-20" : "bottom-4",
+          )}
+        >
+          <p className="text-sm text-text-primary">{shareToast.title}</p>
+          {shareToast.detail && (
+            <p className="mt-1 break-all text-xs text-text-secondary">{shareToast.detail}</p>
+          )}
         </div>
       )}
     </div>

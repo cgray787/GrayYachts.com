@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Ship } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { YachtListing } from '@/lib/yacht-catalog';
+import { directListingPhoto, type YachtListing } from '@/lib/yacht-catalog';
 import { announcePhoto, repairPhoto } from './use-catalog-photo-updates';
 
 const photoBytes = new Map<string, Promise<string>>();
@@ -31,7 +31,10 @@ export function clearBoatPhotoCache() {
 }
 
 export function YachtImage({ yacht, className, decorative = false }: { yacht: YachtListing; className?: string; decorative?: boolean }) {
-  const stable = yacht.imageUrl?.startsWith('/api/yacht-image?id=') ? yacht.imageUrl : null;
+  const [failedLocal, setFailedLocal] = useState<string | null>(null);
+  const local = directListingPhoto(yacht.imageUrl);
+  const useLocal = local != null && failedLocal !== local;
+  const stable = useLocal ? local : (yacht.imageUrl?.startsWith('/api/yacht-image?id=') ? yacht.imageUrl : null);
   const [resolved, setResolved] = useState<{ id: string; url: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,8 +42,8 @@ export function YachtImage({ yacht, className, decorative = false }: { yacht: Ya
   const [shown, setShown] = useState<string | null>(null);
   const src = stable ?? (resolved?.id === yacht.id ? resolved.url : null);
   useEffect(() => {
-    if (!src) {
-      setShown(null);
+    if (!src || useLocal) {
+      if (!src) setShown(null);
       return;
     }
     let active = true;
@@ -53,7 +56,7 @@ export function YachtImage({ yacht, className, decorative = false }: { yacht: Ya
       }
     });
     return () => { active = false; };
-  }, [src]);
+  }, [src, useLocal]);
   useEffect(() => {
     if (stable || !yacht.url) return;
     let active = true;
@@ -85,6 +88,20 @@ export function YachtImage({ yacht, className, decorative = false }: { yacht: Ya
     finally { setBusy(false); }
   };
   const visible = shown && src !== failed;
+  if (useLocal && local) {
+    return (
+      <div className={cn('absolute inset-0 bg-bg-secondary', className)}>
+        {/* Local fleet file. The archive runs only if this file fails to load. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={local}
+          alt={decorative ? '' : yacht.name}
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setFailedLocal(local)}
+        />
+      </div>
+    );
+  }
   return <div className={cn('absolute inset-0 bg-bg-secondary', className)}>
     {!visible && decorative && <div className="flex h-full items-center justify-center text-text-secondary"><Ship className="h-5 w-5 text-gold/60" /></div>}
     {!visible && !decorative && <div className="flex h-full flex-col items-center justify-center gap-2 px-3 text-center text-text-secondary">

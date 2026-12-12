@@ -60,6 +60,11 @@ export interface YachtListing {
   listingStatus?: "active" | "sold";
   /** The prior asking price, kept for reference once a listing is marked sold. */
   lastAskingPrice?: string;
+  /**
+   * Screenshot-import id already returned by the importer. Stored only in the
+   * browser catalog so a share link can reload it through the existing GET.
+   */
+  savedImportId?: string;
 }
 
 export interface ScrapeResult {
@@ -93,6 +98,8 @@ export interface ScrapeResult {
   lastAskingPrice?: string;
   /** "Price on Request" when the listing has no numeric asking price. */
   priceLabel?: string | null;
+  /** Screenshot capture id, when the importer already returned one. */
+  savedImportId?: string | null;
 }
 
 /** Stable machine-readable error codes from /api/scrape-yacht's error JSON. */
@@ -450,6 +457,11 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
   const listingStatus: YachtListing["listingStatus"] = data.listingStatus === "sold" ? "sold" : "active";
   const location = sanitizeJunkString(data.location) ?? "Unknown";
   const askingPrice = sanitizeJunkString(data.price) ?? sanitizeJunkString(data.priceLabel);
+  const shownPrice = listingStatus === "sold" ? "Sold" : (askingPrice ?? "Price on Request");
+  // A label of "Price on Request" must not keep a number the extractor guessed
+  // beside it. That number would otherwise win the price row.
+  const unpriced = shownPrice === "Price on Request" || shownPrice === "Sold";
+  const savedImportId = savedCaptureId(data.savedImportId);
 
   return {
     id: `scraped-${Date.now()}-${Math.abs(hash)}`,
@@ -461,8 +473,8 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     year: data.year ?? 0,
     // Sold listings never show a dollar figure as if it were still the
     // asking price — the old number survives only in lastAskingPrice.
-    price: listingStatus === "sold" ? "Sold" : (askingPrice ?? "Price on Request"),
-    priceNum: listingStatus === "sold" || !askingPrice ? 0 : (data.priceNum ?? 0),
+    price: shownPrice,
+    priceNum: unpriced ? 0 : (data.priceNum ?? 0),
     length: lengthM && lengthFt ? `${lengthM}m (${lengthFt} ft)` : lengthFt ? `${lengthFt} ft` : lengthM ? `${lengthM}m` : "N/A",
     lengthNum: lengthM ?? 0,
     beam: beamM && beamFt ? `${beamM}m (${beamFt} ft)` : beamFt ? `${beamFt} ft` : beamM ? `${beamM}m` : "N/A",
@@ -482,6 +494,7 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     url,
     gradient: GRADIENTS[Math.abs(hash) % GRADIENTS.length],
     imageUrl: data.imageUrl ?? null,
+    ...(savedImportId ? { savedImportId } : {}),
     flags: data.flags ?? [],
     confidence: data.confidence ?? "medium",
     verified: false,
@@ -554,6 +567,22 @@ export function slotIdAfterImport(
   return outcome.ok ? outcome.yachtId : currentId;
 }
 
+/**
+ * A failed import clears the URL the visitor typed, leaves the boat that was
+ * already in the slot, and keeps the error so the empty field does not look
+ * like a silent success.
+ */
+export function slotAfterFailedImport(input: {
+  currentId: string;
+  error: string;
+}): { slotId: string; inputValue: ""; error: string } {
+  return {
+    slotId: slotIdAfterImport(input.currentId, { ok: false }),
+    inputValue: "",
+    error: input.error,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /*  Input sanitation + validation                                      */
 /* ------------------------------------------------------------------ */
@@ -569,6 +598,42 @@ export function sanitizeJunkString(value: string | null | undefined): string | n
 /** A year of 0 (no year read) must never render as a literal "0". */
 export function displayYear(year: number): string | null {
   return year > 0 ? String(year) : null;
+}
+
+/** Same shape as the screenshot-import GET. Version 4, RFC variant. */
+const SAVED_IMPORT_ID =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+
+/**
+ * A capture id the existing import GET will accept, or undefined.
+ * Anything else is dropped so a share link never points at a dead id.
+ */
+export function savedCaptureId(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return SAVED_IMPORT_ID.test(trimmed) ? trimmed.toLowerCase() : undefined;
+}
+
+/** Keep a valid capture id on a catalog yacht. An invalid id leaves the yacht unchanged. */
+export function withSavedImportId<T extends { savedImportId?: string }>(
+  yacht: T,
+  id: string | null | undefined,
+): T {
+  const saved = savedCaptureId(id);
+  if (!saved || yacht.savedImportId === saved) return yacht;
+  return { ...yacht, savedImportId: saved };
+}
+
+/**
+ * A same-site listing file, such as `/listings/journey/hero.jpg`.
+ * The comparison card shows this file directly and does not call the photo archive.
+ */
+export function directListingPhoto(imageUrl: string | null | undefined): string | null {
+  if (!imageUrl || !imageUrl.startsWith("/listings/")) return null;
+  if (imageUrl.includes("..") || imageUrl.includes("\\") || imageUrl.includes("?") || imageUrl.includes("#")) {
+    return null;
+  }
+  return imageUrl;
 }
 
 /** Asking price for display. Sold stays "Sold"; null, blank, and "null" become "Price on Request". */
