@@ -14,6 +14,7 @@ import {
   MAX_LISTING_URL_LENGTH,
   sanitizeJunkString,
   scrapeYachtFromUrl,
+  slotAfterFailedImport,
   slotIdAfterImport,
   validateListingUrl,
   withoutDemoYachts,
@@ -366,6 +367,63 @@ describe("slotIdAfterImport", () => {
 
   it("P0-3: replaces the slot only after a successful import", () => {
     expect(slotIdAfterImport("serenity-ii", { ok: true, yachtId: "lagoon-42" })).toBe("lagoon-42");
+  });
+});
+
+describe("slotAfterFailedImport", () => {
+  it("clears the typed URL, keeps the boat already in the slot, and keeps the error", () => {
+    const message = "Could not read this listing right now. Please try again.";
+    const next = slotAfterFailedImport({
+      currentId: "journey",
+      error: message,
+    });
+    expect(next.slotId).toBe("journey");
+    expect(next.inputValue).toBe("");
+    expect(next.error).toBe(message);
+  });
+
+  it("keeps an empty slot empty when the first import fails", () => {
+    const next = slotAfterFailedImport({
+      currentId: "",
+      error: "Paste a full https:// listing link.",
+    });
+    expect(next.slotId).toBe("");
+    expect(next.inputValue).toBe("");
+    expect(next.error).toMatch(/https/);
+  });
+});
+
+describe("Price on Request fixture", () => {
+  it("renders Price on Request on the card and the comparison table and never wins the price row", () => {
+    const unpriced = listingFromScrapeResult(
+      draftScrape({
+        name: "M/Y Quiet Ask",
+        price: null,
+        priceNum: 2_500_000,
+        priceLabel: "Price on Request",
+      }),
+      "https://example.com/quiet-ask",
+    );
+    const priced = listingFromScrapeResult(
+      draftScrape({ name: "M/V Journey", price: "$200,000", priceNum: 200_000 }),
+      "https://example.com/journey",
+    );
+
+    // ComparisonCard and ComparisonTable both render displayPrice.
+    expect(unpriced.price).toBe("Price on Request");
+    expect(displayPrice(unpriced.price, unpriced.listingStatus)).toBe("Price on Request");
+    expect(displayPrice(priced.price, priced.listingStatus)).toBe("$200,000");
+    expect(unpriced.priceNum).toBe(0);
+    expect(unpriced.price.toLowerCase()).not.toContain("null");
+    expect(String(unpriced.priceNum)).not.toContain("2500000");
+
+    const unpricedFirst = comparePrice(comparablePriceNum(unpriced), comparablePriceNum(priced));
+    const pricedFirst = comparePrice(comparablePriceNum(priced), comparablePriceNum(unpriced));
+    const neither = comparePrice(comparablePriceNum(unpriced), comparablePriceNum(unpriced));
+    expect(unpricedFirst).not.toBe("a");
+    expect(pricedFirst).not.toBe("b");
+    expect(neither).toBe("tie");
+    expect(comparablePriceNum(unpriced)).toBe(0);
   });
 });
 

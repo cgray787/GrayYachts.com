@@ -450,6 +450,10 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
   const listingStatus: YachtListing["listingStatus"] = data.listingStatus === "sold" ? "sold" : "active";
   const location = sanitizeJunkString(data.location) ?? "Unknown";
   const askingPrice = sanitizeJunkString(data.price) ?? sanitizeJunkString(data.priceLabel);
+  const shownPrice = listingStatus === "sold" ? "Sold" : (askingPrice ?? "Price on Request");
+  // A label of "Price on Request" must not keep a number the extractor guessed
+  // beside it. That number would otherwise win the price row.
+  const unpriced = shownPrice === "Price on Request" || shownPrice === "Sold";
 
   return {
     id: `scraped-${Date.now()}-${Math.abs(hash)}`,
@@ -461,8 +465,8 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     year: data.year ?? 0,
     // Sold listings never show a dollar figure as if it were still the
     // asking price — the old number survives only in lastAskingPrice.
-    price: listingStatus === "sold" ? "Sold" : (askingPrice ?? "Price on Request"),
-    priceNum: listingStatus === "sold" || !askingPrice ? 0 : (data.priceNum ?? 0),
+    price: shownPrice,
+    priceNum: unpriced ? 0 : (data.priceNum ?? 0),
     length: lengthM && lengthFt ? `${lengthM}m (${lengthFt} ft)` : lengthFt ? `${lengthFt} ft` : lengthM ? `${lengthM}m` : "N/A",
     lengthNum: lengthM ?? 0,
     beam: beamM && beamFt ? `${beamM}m (${beamFt} ft)` : beamFt ? `${beamFt} ft` : beamM ? `${beamM}m` : "N/A",
@@ -552,6 +556,22 @@ export function slotIdAfterImport(
   outcome: { ok: true; yachtId: string } | { ok: false },
 ): string {
   return outcome.ok ? outcome.yachtId : currentId;
+}
+
+/**
+ * A failed import clears the URL the visitor typed, leaves the boat that was
+ * already in the slot, and keeps the error so the empty field does not look
+ * like a silent success.
+ */
+export function slotAfterFailedImport(input: {
+  currentId: string;
+  error: string;
+}): { slotId: string; inputValue: ""; error: string } {
+  return {
+    slotId: slotIdAfterImport(input.currentId, { ok: false }),
+    inputValue: "",
+    error: input.error,
+  };
 }
 
 /* ------------------------------------------------------------------ */

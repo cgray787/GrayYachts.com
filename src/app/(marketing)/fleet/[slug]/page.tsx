@@ -198,10 +198,16 @@ export default async function ListingPage({
                 does nothing when no mail handler is registered. */}
             <a
               href="#enquire"
-              className="bg-gold px-7 py-3 text-[10px] font-semibold tracking-[0.2em] text-bg-primary transition-colors duration-300 hover:bg-gold-hover"
+              className="bg-gold px-7 py-3 text-[10px] font-semibold tracking-[0.2em] text-bg-primary transition-colors duration-300 hover:bg-gold-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
             >
               CONTACT CONNOR
             </a>
+            <Link
+              href={`/compare?a=${slug}`}
+              className="inline-flex items-center justify-center border border-gold bg-transparent px-7 py-3 text-[10px] font-semibold tracking-[0.16em] text-gold transition-colors duration-300 hover:bg-gold/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+            >
+              Compare this boat
+            </Link>
           </div>
         </div>
 
@@ -421,7 +427,12 @@ export default async function ListingPage({
         </div>
       </div>
 
-      <ListingStickyBar name={vessel.name} price={vessel.price} brochureHref={vessel.href} />
+      <ListingStickyBar
+        name={vessel.name}
+        price={vessel.price}
+        brochureHref={vessel.href}
+        compareHref={`/compare?a=${slug}`}
+      />
     </>
   );
 }
