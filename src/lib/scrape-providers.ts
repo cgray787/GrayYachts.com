@@ -174,13 +174,21 @@ interface FirecrawlScreenshotResponse {
   error?: string;
 }
 
+/**
+ * Firecrawl v2. v1 was switched off on 2026-12-10 and answers 410
+ * ENDPOINT_REMOVED, which this function used to swallow as "no image found".
+ * The `formats` entries we need here are plain strings in both versions; only
+ * the base path changed.
+ */
+export const FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape";
+
 async function tryFirecrawl(
   url: string,
   timeoutMs: number
 ): Promise<{ ogImage: string | null; screenshot: string | null } | null> {
   const key = process.env.FIRECRAWL_API_KEY;
   if (!key) return null;
-  const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+  const res = await fetch(FIRECRAWL_SCRAPE_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${key}`,
@@ -200,6 +208,9 @@ async function tryFirecrawl(
     } catch {
       /* ignore */
     }
+    // A silently-swallowed non-ok status is how the v1 shutdown looked like
+    // every site simply having no photo. Say what happened; no secrets.
+    console.warn(`[scrape-providers] Firecrawl v2 answered ${res.status}`);
     if (isExhaustion(body)) {
       throw new Error(`firecrawl ${res.status}: ${body.slice(0, 200)}`);
     }

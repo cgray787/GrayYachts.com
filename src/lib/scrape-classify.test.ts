@@ -1,0 +1,229 @@
+import { describe, expect, it } from "vitest";
+import {
+  cityStateLocation,
+  classifyPageProblem,
+  cleanLocation,
+  cleanYear,
+  dedupeAdjacentTokens,
+  ERROR_MESSAGE,
+  ERROR_STATUS,
+  expiredListingPage,
+  loginWallPage,
+  maskGeneratorHours,
+  parseFeetInches,
+  ScrapeError,
+  soldListingPage,
+  stripTrailingYearTail,
+} from "./scrape-classify";
+
+/* Synthetic snippets modelled on the pages the audit hit. Written by hand —
+   no page was fetched to build these. */
+const CRAIGSLIST_EXPIRED =
+  "<title>craigslist | about | help</title><section><h2>This posting has expired.</h2><p>It is no longer available.</p></section>";
+const FACEBOOK_WALL =
+  '<title>Log in or sign up to view</title><div>See posts, photos and more on Facebook.</div>';
+const CLOUDFLARE_BLOCK =
+  "<title>Just a moment...</title><div id=\"cf-challenge-running\">Checking your browser before accessing.</div>";
+const NOT_FOUND = "<title>Page Not Found | Denison Yachting</title><h1>404 - Not Found</h1>";
+
+describe("classifyPageProblem", () => {
+  it("calls a deleted or expired post expired, not blocked", () => {
+    expect(classifyPageProblem(CRAIGSLIST_EXPIRED)).toBe("expired");
+    expect(classifyPageProblem("This posting has been deleted by its author")).toBe("expired");
+    expect(classifyPageProblem(NOT_FOUND)).toBe("expired");
+    expect(classifyPageProblem("<p>This listing has been removed.</p>")).toBe("expired");
+    expect(expiredListingPage(CRAIGSLIST_EXPIRED)).toBe(true);
+  });
+
+  it("treats an upstream 404 or 410 as expired regardless of body", () => {
+    expect(classifyPageProblem("<title>Lovely boat</title>", 404)).toBe("expired");
+    expect(classifyPageProblem("", 410)).toBe("expired");
+  });
+
+  it("calls a sign-in wall login_wall", () => {
+    expect(classifyPageProblem(FACEBOOK_WALL)).toBe("login_wall");
+    expect(loginWallPage("You must log in to view this content")).toBe(true);
+    expect(classifyPageProblem("Please sign in to continue")).toBe("login_wall");
+  });
+
+  it("still calls a bot check blocked", () => {
+    expect(classifyPageProblem(CLOUDFLARE_BLOCK)).toBe("blocked");
+    expect(classifyPageProblem("Access Denied")).toBe("blocked");
+    expect(classifyPageProblem("", 403)).toBe("blocked");
+  });
+
+  it("leaves a real listing page unflagged", () => {
+    expect(
+      classifyPageProblem(
+        "<title>2018 Azimut 55S for sale in Fort Lauderdale</title><p>Beam: 15 ft 5 in</p>",
+        200,
+      ),
+    ).toBeNull();
+  });
+
+  it("prefers the specific reason when a page carries both a tombstone and a 404 chrome", () => {
+    // Craigslist's expired page also says "not found" in its furniture.
+    expect(classifyPageProblem(`${CRAIGSLIST_EXPIRED} 404 not found`)).toBe("expired");
+  });
+});
+
+describe("ScrapeError", () => {
+  it("carries a friendly message and the contract status for each code", () => {
+    expect(ERROR_STATUS.expired).toBe(404);
+    expect(ERROR_STATUS.login_wall).toBe(422);
+    expect(ERROR_STATUS.not_listing).toBe(422);
+    expect(ERROR_STATUS.blocked).toBe(502);
+    expect(ERROR_STATUS.invalid_url).toBe(400);
+    expect(ERROR_STATUS.rate_limited).toBe(429);
+    expect(ERROR_STATUS.upstream).toBe(502);
+    const err = new ScrapeError("expired");
+    expect(err.code).toBe("expired");
+    expect(err.message).toBe(ERROR_MESSAGE.expired);
+    // No raw exception text anywhere in the visitor-facing copy.
+    for (const message of Object.values(ERROR_MESSAGE)) {
+      expect(message).not.toMatch(/error:|Failed to construct|undefined|\bTypeError\b/i);
+    }
+  });
+});
+
+describe("soldListingPage", () => {
+  it("recognises a sold / pending / off-market listing", () => {
+    expect(soldListingPage("Status: Sold")).toBe(true);
+    expect(soldListingPage("This yacht has been sold")).toBe(true);
+    expect(soldListingPage("Sale Pending")).toBe(true);
+    expect(soldListingPage("Under Contract")).toBe(true);
+    expect(soldListingPage("SOLD 2019")).toBe(true);
+    expect(soldListingPage("This listing is no longer available")).toBe(true);
+    expect(soldListingPage("## SOLD")).toBe(true);
+  });
+
+  it("does not call a live listing sold because the page says the word", () => {
+    // A brokerage footer boast must never zero a live boat's asking price.
+    expect(soldListingPage("We have sold over 500 boats since 1948.")).toBe(false);
+    expect(soldListingPage("Contact our sold listings team for comps")).toBe(false);
+    expect(soldListingPage("2018 Azimut 55S — $1,190,000. Asking price firm.")).toBe(false);
+  });
+});
+
+describe("cleanLocation / cleanYear", () => {
+  it("rejects the stringified non-values an extractor returns for a missing field", () => {
+    // Facebook Marketplace imported with location "false".
+    for (const junk of ["false", "true", "null", "undefined", "N/A", "unknown", "—", "0", " "]) {
+      expect(cleanLocation(junk)).toBeNull();
+    }
+    expect(cleanLocation("Fort Lauderdale, FL")).toBe("Fort Lauderdale, FL");
+    expect(cleanLocation("  Seattle, WA  ")).toBe("Seattle, WA");
+    // A place name split across a line break in the markup is one location.
+    expect(cleanLocation("Fort Lauderdale,\n  Florida")).toBe("Fort Lauderdale, Florida");
+    expect(cleanLocation("x".repeat(100))).toBeNull();
+    expect(cleanLocation(null)).toBeNull();
+  });
+
+  it("rejects year 0 and out-of-range years", () => {
+    expect(cleanYear(0, 2028)).toBeNull();
+    expect(cleanYear(1899, 2028)).toBeNull();
+    expect(cleanYear(2099, 2028)).toBeNull();
+    expect(cleanYear(null, 2028)).toBeNull();
+    expect(cleanYear(2018, 2028)).toBe(2018);
+  });
+});
+
+describe("maskGeneratorHours", () => {
+  it("hides generator hours from the engine-hour extractors", () => {
+    // The Denison 55S printed ONLY "Generator Hours: 1,052" and it was
+    // imported as the engine hours.
+    const masked = maskGeneratorHours("Generator Hours: 1,052");
+    expect(masked).not.toContain("1,052");
+    expect(masked).toHaveLength("Generator Hours: 1,052".length);
+    expect(maskGeneratorHours("Gen Hours: 900")).not.toContain("900");
+    expect(maskGeneratorHours("Genset: 1200 hrs")).not.toContain("1200");
+    expect(maskGeneratorHours("450 hours on generator")).not.toContain("450");
+  });
+
+  it("leaves real engine hours alone", () => {
+    expect(maskGeneratorHours("Engine Hours: 1,340")).toContain("1,340");
+    expect(maskGeneratorHours("Hours on the engines: 620")).toContain("620");
+  });
+
+  it("keeps the engine figure on a page that lists BOTH engine and generator hours", () => {
+    /* The regression: the "N hours on generator" branch used to cross a
+       newline, so "Engine Hours: 1,340 \n Generator Hours: 1,052" matched
+       from the 1,340 through to "Generator" and masked the real figure —
+       a page stating both came back with no engine hours at all. */
+    for (const both of [
+      "Engine Hours: 1,340\nGenerator Hours: 1,052",
+      "Engine Hours: 1,340 | Generator Hours: 1,052",
+      "Engine Hours: 1,340\n\nGen Hours: 900",
+    ]) {
+      const masked = maskGeneratorHours(both);
+      expect(masked, both).toContain("1,340");
+      expect(masked, both).not.toMatch(/1,052|\b900\b/);
+    }
+  });
+});
+
+describe("parseFeetInches", () => {
+  const BEAM = /beam/;
+  it("reads a labelled feet-and-inches dimension to decimal feet", () => {
+    expect(parseFeetInches("Beam: 15 ft 5 in", BEAM, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Beam 15' 5\"", BEAM, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Beam | 15’5”", BEAM, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Beam: 15 ft", BEAM, { min: 3, max: 80 })).toBe(15);
+  });
+
+  it("tolerates a label containing alternation or a capture group", () => {
+    // The label is inlined into a bigger pattern; a capture group in it would
+    // otherwise shift the feet/inches group numbers and break the parse.
+    expect(parseFeetInches("Max Beam: 15 ft 5 in", /beam|width/, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Beam: 15 ft 5 in", /(beam)/, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Beam: 15 ft 5 in", /(?:beam)/, { min: 3, max: 80 })).toBe(15.4);
+  });
+
+  it("returns null without the label, out of bounds, or on a bad inches figure", () => {
+    expect(parseFeetInches("15 ft 5 in", BEAM, { min: 3, max: 80 })).toBeNull();
+    expect(parseFeetInches("Beam: 200 ft", BEAM, { min: 3, max: 80 })).toBeNull();
+    // 40 is not an inches figure; drop the dimension rather than report 15 ft
+    // from a line we clearly misread.
+    expect(parseFeetInches("Beam: 15 ft 40 in", BEAM, { min: 3, max: 80 })).toBeNull();
+  });
+});
+
+describe("cityStateLocation", () => {
+  it("reads an unlabelled City, State pair", () => {
+    // Denison prints "Fort Lauderdale, Florida" with no "Location:" label.
+    expect(cityStateLocation("2018 Azimut 55S — Fort Lauderdale, Florida")).toBe(
+      "Fort Lauderdale, Florida",
+    );
+    expect(cityStateLocation("Lying Seattle, WA")).toBe("Seattle, WA");
+  });
+
+  it("does not invent a location from prose or a non-state", () => {
+    expect(cityStateLocation("a lovely boat with teak decks")).toBeNull();
+    expect(cityStateLocation("Seattle, Pacific Northwest")).toBeNull();
+  });
+});
+
+describe("slug token tidying", () => {
+  it("collapses adjacent repeated tokens", () => {
+    // United Yacht: "2024-Viking-54-54-Convertible-NOMAD"
+    expect(dedupeAdjacentTokens(["2024", "Viking", "54", "54", "Convertible", "Nomad"])).toEqual([
+      "2024", "Viking", "54", "Convertible", "Nomad",
+    ]);
+    expect(dedupeAdjacentTokens(["Azimut", "azimut", "55s"])).toEqual(["Azimut", "55s"]);
+    // Non-adjacent repeats are left alone — they may be meaningful.
+    expect(dedupeAdjacentTokens(["54", "Viking", "54"])).toEqual(["54", "Viking", "54"]);
+  });
+
+  it("truncates a slug model at a trailing year, dropping the location tail", () => {
+    // Denison: "55-Azimut-55s-2018-Fort-Lauderdale-Florida"
+    expect(stripTrailingYearTail(["55s", "2018", "Fort", "Lauderdale", "Florida"], 2028)).toEqual([
+      "55s",
+    ]);
+    // Nothing before the year: leave it, it may be the model itself.
+    expect(stripTrailingYearTail(["2018", "Azimut"], 2028)).toEqual(["2018", "Azimut"]);
+    // A 4-digit model that is not a plausible year survives.
+    expect(stripTrailingYearTail(["Trophy", "2352", "Cuddy"], 2028)).toEqual([
+      "Trophy", "2352", "Cuddy",
+    ]);
+  });
+});
