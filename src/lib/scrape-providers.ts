@@ -19,6 +19,7 @@ import { photosFromHtml, normalizePhotoUrl } from "./yacht-photo-candidates";
  * provider for every listing in a session. Workers recycle isolates
  * often enough that recovery is automatic.
  */
+import { isGenericShareImage } from "@/lib/listing-share-image";
 import { GENERIC_IMAGE_RE, assertPublicHttpUrl } from "@/lib/scrape-shared";
 
 const EXHAUSTION_MARKERS = [
@@ -155,7 +156,7 @@ function firstListingImageFromMarkdown(md: string): string | null {
   while ((m = MD_IMAGE_RE.exec(md))) {
     const u = m[1];
     if (!u) continue;
-    if (GENERIC_IMAGE_RE.test(u)) continue;
+    if (GENERIC_IMAGE_RE.test(u) || isGenericShareImage(u)) continue;
     // Skip flags/SVG icons that slip past GENERIC_IMAGE_RE
     if (/\/flags?\//i.test(u) || /\.svg(\?|$)/i.test(u)) continue;
     return u;
@@ -310,6 +311,8 @@ export async function heroImageFor(
     try {
       const fc = await tryFirecrawl(listingUrl, firecrawlTimeout);
       const candidate = normalizePhotoUrl(fc?.ogImage, listingUrl);
+      // normalizePhotoUrl already drops site-wide share cards; the next provider
+      // (or the next HTML candidate, above) supplies a real listing photo.
       if (candidate && (!opts.accept || await opts.accept(candidate))) {
         lastUsed = "firecrawl-og";
         return { imageUrl: candidate, provider: "firecrawl-og" };

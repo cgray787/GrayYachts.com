@@ -3,6 +3,7 @@ import { capturedYacht } from "@/lib/captured-yacht";
 import { extractWithVision } from "@/lib/yacht-screenshot-extract";
 import { photoBucket } from "@/lib/yacht-photo-store";
 import { resolveYachtPhoto } from "@/lib/resolve-yacht-photo";
+import { isGenericShareImage } from "@/lib/listing-share-image";
 import { blockedListingPage, photosFromHtml } from "@/lib/yacht-photo-candidates";
 import { NextRequest, NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, SCRAPE_LIMIT } from "@/lib/rate-limit";
@@ -19,6 +20,7 @@ import {
   dedupeAdjacentTokens,
   ERROR_MESSAGE,
   ERROR_STATUS,
+  engineHoursCorroborated,
   maskGeneratorHours,
   parseFeetInches,
   ScrapeError,
@@ -470,11 +472,11 @@ function extractLocation(html: string, jsonLd: Record<string, unknown> | null): 
 }
 
 function extractImage(html: string, og: Record<string, string>, jsonLd: Record<string, unknown> | null): string | null {
-  // OG image first
-  if (og["og:image"]) return og["og:image"];
+  // OG image first. A marketplace's site-wide share card is not this boat.
+  if (og["og:image"] && !isGenericShareImage(og["og:image"])) return og["og:image"];
 
   // Twitter card image
-  if (og["twitter:image"]) return og["twitter:image"];
+  if (og["twitter:image"] && !isGenericShareImage(og["twitter:image"])) return og["twitter:image"];
 
   // JSON-LD
   if (jsonLd?.image) {
@@ -831,7 +833,8 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
         const html = json?.data?.html ?? "";
         const markdown = json?.data?.markdown ?? null;
         const firecrawlExtract = json?.data?.json ?? null;
-        const firecrawlImageUrl = json?.data?.metadata?.ogImage ?? null;
+        const ogImage = json?.data?.metadata?.ogImage ?? null;
+        const firecrawlImageUrl = ogImage && !isGenericShareImage(ogImage) ? ogImage : null;
         const firecrawlScreenshot = json?.data?.screenshot ?? null;
         const upstreamStatus = json?.data?.metadata?.statusCode ?? null;
         const title = json?.data?.metadata?.title ?? "";
@@ -1893,6 +1896,10 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     year: rawAi.year || null,
   } : null;
 
+  /* Page text the JSON extract is checked against. The extract is a bare
+     number, so the generator-hour mask on the regex path never sees it. */
+  const hoursEvidence = [fetchResult.markdown ?? "", html ? htmlToText(html) : ""].join("\n");
+
   // Sanity checks on AI-extracted numeric values
   if (ai) {
     // Beam must be significantly less than length (typically 15-35% of length)
@@ -1906,6 +1913,11 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     if (ai.range && (ai.range < 10 || ai.range > 20000)) ai.range = null;
     // Engine hours (1-50000)
     if (ai.engineHours && (ai.engineHours < 1 || ai.engineHours > 50000)) ai.engineHours = null;
+    /* Reject the figure when the page only gives it as generator or genset
+       hours (Denison: "generator 21.5 kW - 1052 hours"). A real engine figure
+       in the text is kept, and the HTML extractor can still supply a different
+       engine-hour number below. */
+    ai.engineHours = engineHoursCorroborated(ai.engineHours, hoursEvidence);
   }
 
   // Await vision extraction (kicked off in parallel earlier)
@@ -2049,7 +2061,7 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     guests: finalGuests,
     range: finalRange,
     engine: finalEngine,
-    engineHours: vision?.engineHours ?? ai?.engineHours ?? htmlEngineHours ?? null,
+    engineHours: engineHoursCorroborated(vision?.engineHours, hoursEvidence) ?? ai?.engineHours ?? htmlEngineHours ?? null,
     location: cleanLocation(vision?.location && !/various|multiple/i.test(vision.location) ? vision.location : null)
       ?? cleanLocation(ai?.location && !/various|multiple/i.test(ai.location) ? ai.location : null)
       ?? cleanLocation(isClean(htmlLocation) ? htmlLocation : null)
@@ -2507,8 +2519,10 @@ export async function GET(request: NextRequest) {
          and isolated numbers on pages that are not single listings.
      v3: sail-aware speed ceiling, and reject a top speed that is really the
          engine's horsepower read twice.
-     v7: Firecrawl v2, typed error codes, sold detection, estimatedFields. */
-  const SCRAPE_LOGIC_VERSION = 7;
+     v7: Firecrawl v2, typed error codes, sold detection, estimatedFields.
+     v8: JSON-extract engine hours are cross-checked against generator hours,
+         and site-wide share images are not listing photos. */
+  const SCRAPE_LOGIC_VERSION = 8;
   /* Key on the listing URL and the version alone. Keying on the whole request
      URL let any extra query value (`&cb=12345`) mint a fresh key and bypass
      the shared cache, so a caller could make every request pay Firecrawl +

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyPageProblem } from "./scrape-classify";
-import { blockedListingPage, listingPageTitle, photosFromHtml } from "./yacht-photo-candidates";
+import { blockedListingPage, listingPageTitle, normalizePhotoUrl, photosFromHtml } from "./yacht-photo-candidates";
 
 const listing = "https://broker.example/yacht/123";
 
@@ -52,6 +52,44 @@ describe("blockedListingPage", () => {
       classifyPageProblem(listingPageTitle("<title>Log in or sign up to view</title>")),
     ).toBe("login_wall");
     expect(classifyPageProblem(listingPageTitle("<title>Access Denied</title>"))).toBe("blocked");
+  });
+});
+
+describe("site-wide share images", () => {
+  it("skips a marketplace share card and keeps the next listing photo", () => {
+    const listing = "https://seattle.craigslist.org/sno/boa/d/boat/1.html";
+    expect(photosFromHtml(
+      '<meta property="og:image" content="https://www.craigslist.org/images/peace.jpg">'
+        + '<meta name="twitter:image" content="https://images.craigslist.org/00a0a_boat_600x450.jpg">',
+      listing,
+    )).toEqual(["https://images.craigslist.org/00a0a_boat_600x450.jpg"]);
+
+    expect(photosFromHtml(
+      '<meta property="og:image" content="https://www.boattrader.com/static/social-card.jpg">'
+        + '<script type="application/ld+json">{"image":"https://images.boattrader.com/resize/1/2/photo.jpg"}</script>',
+      "https://www.boattrader.com/boat/2018-lagoon-50-9727102/",
+    )).toEqual(["https://images.boattrader.com/resize/1/2/photo.jpg"]);
+
+    expect(photosFromHtml(
+      '<meta property="og:image" content="https://www.yachtworld.com/assets/yachtworld-logo-c.svg">'
+        + '<meta property="og:image" content="https://images.yachtworld.com/resize/1/83/boat.jpg">',
+      "https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/",
+    )).toEqual(["https://images.yachtworld.com/resize/1/83/boat.jpg"]);
+  });
+
+  it("drops an og:image that is the same card the homepage uses, and keeps the gallery photo", () => {
+    const card = "https://cdn.example/cards/site.jpg";
+    const html = `<meta property="og:image" content="${card}"><img class="gallery" src="/boat.jpg">`;
+    expect(photosFromHtml(html, listing)).toEqual([
+      card,
+      "https://broker.example/boat.jpg",
+    ]);
+    expect(photosFromHtml(html, listing, [
+      { url: "https://broker.example/", html: `<meta property="og:image" content="${card}">` },
+    ])).toEqual(["https://broker.example/boat.jpg"]);
+    expect(normalizePhotoUrl("https://www.unitedyacht.com/wp-content/uploads/2024/05/viking-54.jpg", listing))
+      .toBe("https://www.unitedyacht.com/wp-content/uploads/2024/05/viking-54.jpg");
+    expect(normalizePhotoUrl("https://www.craigslist.org/images/peace.jpg", listing)).toBeNull();
   });
 });
 

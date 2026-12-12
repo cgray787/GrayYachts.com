@@ -1,12 +1,13 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { archivePhoto, photoKey, fetchPhoto, type PhotoBucket } from './yacht-photo-store';
+import { archivePhoto, isPlaceholderPhoto, photoKey, photoPixelSize, fetchPhoto, type PhotoBucket } from './yacht-photo-store';
 import { heroFromHtml, heroImageFor } from './scrape-providers';
 import { loadCatalog, SEED_YACHTS, STORAGE_KEY } from './yacht-catalog';
+import { GIF_2X2, listingJpeg, paddedPng } from '@/test/listing-photo';
 
 vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: vi.fn() }));
 
-const jpeg = new Uint8Array([255, 216, 255, 224, 1, 2, 3]).buffer;
+const jpeg = listingJpeg();
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('permanent original photo storage', () => {
@@ -41,6 +42,33 @@ describe('permanent original photo storage', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>Denied</html>', { headers: { 'content-type': 'image/png' } })));
     await expect(fetchPhoto('https://cdn.broker.com/photo.jpg', 'https://broker.com')).rejects.toThrow('not a supported photo');
     expect(bucket.put).not.toHaveBeenCalled();
+  });
+  it('rejects tiny and low-resolution placeholders and never stores them', async () => {
+    expect(GIF_2X2).toHaveLength(43);
+    expect(photoPixelSize(GIF_2X2)).toEqual({ width: 2, height: 2 });
+    expect(isPlaceholderPhoto(GIF_2X2)).toBe(true);
+    expect(isPlaceholderPhoto(paddedPng(2, 2))).toBe(true);
+    expect(isPlaceholderPhoto(new Uint8Array(jpeg))).toBe(false);
+    expect(photoPixelSize(new Uint8Array(jpeg))).toEqual({ width: 200, height: 200 });
+
+    const bucket = { get: async () => null, put: vi.fn() };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(GIF_2X2)));
+    await expect(archivePhoto(bucket, 'key', 'https://cdn.broker.com/spacer.gif', 'https://broker.com')).rejects.toThrow('placeholder');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(paddedPng(2, 2).buffer)));
+    await expect(fetchPhoto('https://cdn.broker.com/pixel.png', 'https://broker.com')).rejects.toThrow('placeholder');
+    expect(bucket.put).not.toHaveBeenCalled();
+  });
+  it('replaces a stored placeholder with a real listing photo', async () => {
+    const disk = new Map<string, { data: ArrayBuffer; contentType: string }>();
+    const bucket: PhotoBucket = {
+      get: async key => { const value = disk.get(key); return value ? { arrayBuffer: async () => value.data, httpMetadata: { contentType: value.contentType } } : null; },
+      put: async (key, data, options) => { disk.set(key, { data, contentType: options.httpMetadata.contentType }); },
+    };
+    disk.set('key', { data: GIF_2X2.buffer, contentType: 'image/gif' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(jpeg)));
+    await archivePhoto(bucket, 'key', 'https://cdn.broker.com/original.jpg', 'https://broker.com/yacht/123');
+    expect(disk.get('key')!.contentType).toBe('image/jpeg');
+    expect(disk.get('key')!.data).toEqual(jpeg);
   });
   it('rejects redirects to private hosts', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } }));
