@@ -194,5 +194,74 @@ describe("saved listings survive a verifier that says nothing is stated", () => 
     expect(body.maxSpeed).toBeNull();
     expect(body.range).toBeNull();
     expect(body.priceNum).toBe(25000);
+    expect(body.approx).toBeUndefined();
+  });
+});
+
+describe("live boats.com pages that arrived without a spec table", () => {
+  function liveExtract(name: string) {
+    const saved = JSON.parse(fixture(name)) as { data: { json: Record<string, unknown> } };
+    return saved.data.json;
+  }
+
+  async function importLive(url: string, stem: string, title: string) {
+    const markdown = fixture(`${stem}.live-20261212.md`);
+    const html = fixture(`${stem}.live-20261212.html`);
+    const json = liveExtract(`${stem}.live-20261212.response.json`);
+    fetchMock.mockImplementation(async (input: unknown) => {
+      if (String(input).includes("api.firecrawl.dev")) {
+        return Response.json({
+          success: true,
+          data: {
+            html,
+            markdown,
+            json,
+            screenshot: null,
+            metadata: { title, ogImage: null, statusCode: 200 },
+          },
+        });
+      }
+      return new Response("nope", { status: 503 });
+    });
+    const res = await GET(req(url));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(jev)).toHaveBeenCalled();
+    return res.json();
+  }
+
+  it("boats.com 2000 Nordhavn 46 without Boat Details", async () => {
+    const body = await importLive(
+      "https://www.boats.com/power-boats/2000-nordhavn-46-10001500/",
+      "boats-com-2000-nordhavn-46",
+      "2000 Nordhavn 46, Seward Alaska - boats.com",
+    );
+    expect(body.year).toBe(2000);
+    expect(body.lengthFt).toBe(46);
+    expect(body.approx).toContain("length");
+    expect(body.engine).toMatch(/Lugger/);
+    expect(body.engine).toMatch(/668D/);
+    expect(body.engine).not.toMatch(/Yanmar|wing/i);
+    expect(body.engineHours).toBe(8953);
+    expect(body.beamFt).toBeNull();
+    expect(body.maxSpeed).toBeNull();
+    expect(body.range).toBeNull();
+  });
+
+  it("boats.com 1988 Catalina 34 without Boat Details", async () => {
+    const body = await importLive(
+      "https://www.boats.com/sailing-boats/1988-catalina-34-10222983/",
+      "boats-com-1988-catalina-34",
+      "1988 Catalina 34, Falmouth Maine - boats.com",
+    );
+    expect(body.year).toBe(1988);
+    expect(body.lengthFt).toBe(34);
+    expect(body.approx).toContain("length");
+    expect(body.engine).toBe("Universal M-25 XP 23 hp");
+    expect(body.guests).toBe(7);
+    expect(body.cabins).toBeNull();
+    expect(body.engineHours).toBeNull();
+    expect(body.beamFt).toBeNull();
+    expect(body.maxSpeed).toBeNull();
+    expect(body.range).toBeNull();
   });
 });

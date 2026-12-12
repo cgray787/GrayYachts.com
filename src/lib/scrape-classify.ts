@@ -532,9 +532,14 @@ function distinctHorsepower(text: string): number[] {
 
 function cleanEngineModel(model: string, horsepower: readonly number[]): string {
   const makes = new Set(ENGINE_MAKES.map((make) => make.toLowerCase()));
-  const stop = /^(?:diesel|diesels|gas|gasoline|inboard|outboard|engine|engines|hp|bhp|horsepower|each|total|power)$/i;
+  const stop = /^(?:diesel|diesels|gas|gasoline|inboard|outboard|engine|engines|hp|bhp|horsepower|each|total|power|main|wing|auxiliary|kicker|generator|genset)$/i;
   const parts = model.split(/\s+/).filter(Boolean);
-  while (parts.length > 1 && (stop.test(parts[parts.length - 1]) || makes.has(parts[parts.length - 1].toLowerCase()))) {
+  while (
+    parts.length > 1 &&
+    (stop.test(parts[parts.length - 1]) ||
+      makes.has(parts[parts.length - 1].toLowerCase()) ||
+      /^\d+hp$/i.test(parts[parts.length - 1]))
+  ) {
     parts.pop();
   }
   while (
@@ -555,14 +560,25 @@ function statedEngineCount(text: string): number | null {
   return n >= 1 && n <= 8 ? n : null;
 }
 
-function enginePhrase(text: string): { count: number | null; make: string; model: string } | null {
+/**
+ * The propulsion engine, not the wing, get-home, or generator sitting next
+ * to it. "Lugger 668D main engine" outranks "Yanmar 3GM 30hp wing engine".
+ */
+function engineDuty(around: string): number {
+  if (/\b(?:wing|auxiliary|kicker|get-?home)\b/i.test(around)) return -80;
+  if (/\b(?:generator|genset)\b/i.test(around)) return -80;
+  if (/\bmain\b/i.test(around)) return 80;
+  return 0;
+}
+
+function enginePhrase(text: string): { count: number | null; make: string; model: string; index: number; raw: string } | null {
   const makes = [...ENGINE_MAKES].sort((a, b) => b.length - a.length).map((make) => make.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const re = new RegExp(
     `(?:(\\d+)[ \\t]*[x×][ \\t]*|\\b(triple|twin|quad|single)[ \\t]+)?\\b(${makes.join("|")})[ \\t]+([A-Za-z0-9][A-Za-z0-9./+-]*(?:[ \\t]+[A-Za-z0-9][A-Za-z0-9./+-]*){0,2})`,
     "gi",
   );
   const horsepower = distinctHorsepower(text);
-  let best: { count: number | null; make: string; model: string; score: number } | null = null;
+  let best: { count: number | null; make: string; model: string; index: number; raw: string; score: number } | null = null;
   for (const match of text.matchAll(re)) {
     const model = cleanEngineModel(match[4], horsepower);
     if (!/\d/.test(model)) continue;
@@ -571,10 +587,32 @@ function enginePhrase(text: string): { count: number | null; make: string; model
       : match[2]
         ? ENGINE_COUNT_WORD[match[2].toLowerCase()] ?? null
         : null;
-    const score = (count != null && count > 1 ? 2 : 0) + model.length;
-    if (!best || score > best.score) best = { count, make: match[3], model, score };
+    const raw = match[0];
+    const index = match.index ?? 0;
+    /* Stay on this line. The next bullet is often the wing engine, and a
+       window that crosses it would punish the main engine for its neighbour. */
+    const lineEnd = text.indexOf("\n", index);
+    const around = text.slice(index, lineEnd === -1 ? text.length : lineEnd);
+    const score = (count != null && count > 1 ? 2 : 0) + model.length + engineDuty(around);
+    if (!best || score > best.score) best = { count, make: match[3], model, index, raw, score };
   }
-  return best ? { count: best.count, make: best.make, model: best.model } : null;
+  return best ? { count: best.count, make: best.make, model: best.model, index: best.index, raw: best.raw } : null;
+}
+
+/**
+ * The one horsepower figure on the page, unless it belongs to the wing,
+ * thruster, or generator rather than the engine we picked.
+ */
+function horsepowerForPhrase(text: string, phraseAt: number, phraseRaw: string): number | null {
+  const all = distinctHorsepower(text);
+  if (all.length !== 1) return null;
+  const n = all[0];
+  const hpAt = text.search(new RegExp(`\\b${n}\\s*(?:hp|bhp|horsepower)\\b`, "i"));
+  if (hpAt < 0) return null;
+  const around = text.slice(Math.max(0, hpAt - 60), hpAt + 24);
+  const onThisEngine = hpAt >= phraseAt - 8 && hpAt <= phraseAt + phraseRaw.length + 80;
+  if (!onThisEngine && /\b(?:wing|auxiliary|kicker|generator|genset|thruster|outboard)\b/i.test(around)) return null;
+  return n;
 }
 
 function formatEngineLine(count: number | null, make: string, model: string, horsepower: number | null): string {
@@ -594,9 +632,80 @@ export function engineFromListing(text: string): string | null {
   if (structured.make || structured.model) return formatStructuredEngine(structured);
   const phrase = enginePhrase(text);
   if (!phrase) return null;
-  const horsepower = distinctHorsepower(text);
   const count = statedEngineCount(text) ?? phrase.count;
-  return formatEngineLine(phrase.make ? count : null, phrase.make, phrase.model, horsepower.length === 1 ? horsepower[0] : null);
+  return formatEngineLine(
+    phrase.make ? count : null,
+    phrase.make,
+    phrase.model,
+    horsepowerForPhrase(text, phrase.index, phrase.raw),
+  );
+}
+
+/**
+ * Hours on the main propulsion engine as written in a description,
+ * e.g. "Lugger 668D main engine (8953 hrs.)".
+ * A wing-engine clock and a generator clock do not count, and neither does
+ * "replaced approx. 30 hrs ago".
+ */
+export function mainEngineHours(text: string): number | null {
+  if (!text) return null;
+  const masked = maskGeneratorHours(text);
+  const match = masked.match(/\bmain\s+engine\b[^\n]{0,40}?\(\s*(\d[\d,]*)\s*hrs?\.?\s*\)/i);
+  if (!match) return null;
+  const n = parseInt(match[1].replace(/,/g, ""), 10);
+  return n >= 1 && n <= 50000 ? n : null;
+}
+
+/**
+ * True when the captured page actually rendered a spec block (Boat Details,
+ * Measurements, a spec table). A prose mention of "the specifications below"
+ * is not one — boats.com sometimes returns the gallery and the description
+ * with that block missing entirely.
+ */
+export function pageHasSpecSection(text: string): boolean {
+  if (!text) return false;
+  if (/spec-table|name=["']bdp-specs["']|id=["'](?:boat-details|measurements|propulsion)["']/i.test(text)) return true;
+  if (/\bboat\s+details\b/i.test(text) && /\b(?:length|beam|loa|engine\s+make)\b/i.test(text)) return true;
+  return /(?:^|[\n|])\s*(?:length(?:\s*overall)?|overall\s*length|l\.?o\.?a\.?|beam|engine\s+make)\s*(?:\||:)\s*\d/i.test(text);
+}
+
+/**
+ * Length to keep when the page never rendered a spec table.
+ * A figure the page prints as feet is a fact. Otherwise keep the extract
+ * when it agrees with the model number (Nordhavn 46 → 46), else the model
+ * number, else the extract — and mark it approximate. Never drop it to null
+ * just because no spec row exists.
+ */
+export function lengthWhenPageHasNoSpecTable(input: {
+  hasSpecTable: boolean;
+  statedFt: number | null;
+  extractedFt: number | null;
+  modelFt: number | null;
+}): { lengthFt: number | null; approximate: boolean } {
+  if (input.hasSpecTable || input.statedFt != null) return { lengthFt: null, approximate: false };
+  const { extractedFt, modelFt } = input;
+  if (extractedFt != null && modelFt != null && Math.abs(extractedFt - modelFt) <= 1.05) {
+    return { lengthFt: extractedFt, approximate: true };
+  }
+  if (modelFt != null) return { lengthFt: modelFt, approximate: true };
+  if (extractedFt != null) return { lengthFt: extractedFt, approximate: true };
+  return { lengthFt: null, approximate: false };
+}
+
+/**
+ * An unstated beam is shown only when it agrees with the extract (within
+ * half a foot) and the caller lists it as approximate. A profile beam the
+ * extract does not support, or an extract beam nothing else supports, stays
+ * off the card so a fabricated width is never a fact.
+ */
+export function approximateBeamFt(
+  statedFt: number | null,
+  extractedFt: number | null,
+  otherFt: number | null,
+): number | null {
+  if (statedFt != null || extractedFt == null || otherFt == null) return null;
+  if (Math.abs(extractedFt - otherFt) > 0.5) return null;
+  return extractedFt;
 }
 
 /** Drop an hp figure whose only support on the page is an amp reading. */
@@ -672,7 +781,9 @@ function engineHoursOnPage(text: string, hours: number): boolean {
       `\\b${n}\\b[^\\n]{0,24}engine\\s*hours?`,
       `hours?\\s*(?:on\\s*(?:the\\s*)?engines?)[^\\n]{0,24}${n}\\b`,
       `\\b${n}\\b[^\\n]{0,20}hours?\\s*(?:on\\s*(?:the\\s*)?engines?)`,
-      `\\b${n}\\s*(?:engine\\s*)?hours?\\b`,
+      `\\b${n}\\s*(?:engine\\s*)?(?:hours?|hrs?)\\b`,
+      `main\\s+engine[^\\n]{0,48}\\(\\s*${n}\\s*hrs?\\.?\\s*\\)`,
+      `\\(\\s*${n}\\s*hrs?\\.?\\s*\\)`,
     ].join("|"),
     "i",
   ).test(text);

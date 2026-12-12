@@ -101,11 +101,24 @@ const ESTIMATE_KEYS: Partial<Record<string, string[]>> = {
   cabins: ["cabins", "guests"],
 };
 
+function fieldKeys(field: SpecField): string[] {
+  return ESTIMATE_KEYS[field.numKey as string] ?? [field.numKey as string, field.key as string];
+}
+
 /** True when this field's value on this yacht was estimated, not read from the listing. */
 function isEstimated(yacht: YachtListing, field: SpecField): boolean {
   const estimated = yacht.estimatedFields ?? [];
-  const keys = ESTIMATE_KEYS[field.numKey as string] ?? [field.numKey as string, field.key as string];
-  return keys.some(key => estimated.includes(key));
+  return fieldKeys(field).some(key => estimated.includes(key));
+}
+
+/** Length (or beam) kept because the page had no spec table. */
+function isApproximate(yacht: YachtListing, field: SpecField): boolean {
+  const approx = yacht.approx ?? [];
+  return fieldKeys(field).some(key => approx.includes(key));
+}
+
+function unconfirmed(yacht: YachtListing, field: SpecField): boolean {
+  return isEstimated(yacht, field) || isApproximate(yacht, field);
 }
 
 /** "Viking · Sportfisher · 2024", marking an estimated year or type with "(estimate)". */
@@ -136,8 +149,8 @@ function specVerdict(left: YachtListing, right: YachtListing, field: SpecField):
   const rightNum = typeof right[field.numKey] === "number" ? (right[field.numKey] as number) : 0;
   return compareFieldWinner(leftNum, rightNum, {
     lowerIsBetter: field.lowerIsBetter,
-    mineEstimated: isEstimated(left, field),
-    theirsEstimated: isEstimated(right, field),
+    mineEstimated: unconfirmed(left, field),
+    theirsEstimated: unconfirmed(right, field),
   });
 }
 
@@ -161,11 +174,15 @@ function WinnerMark({ show }: { show: boolean }) {
   );
 }
 
-function EstimateLabel({ show }: { show: boolean }) {
-  if (!show) return null;
+function EstimateLabel({ show, approximate }: { show: boolean; approximate?: boolean }) {
+  if (!show && !approximate) return null;
+  const approx = approximate === true;
   return (
-    <span className="ml-1.5 text-[10px] font-medium text-text-secondary" title="Not stated on the listing — estimated">
-      Estimate
+    <span
+      className="ml-1.5 text-[10px] font-medium text-text-secondary"
+      title={approx ? "Not printed in a spec table — approximate" : "Not stated on the listing — estimated"}
+    >
+      {approx ? "approx." : "Estimate"}
     </span>
   );
 }
@@ -220,6 +237,7 @@ function SpecRow({
   side,
   isLocation,
   estimated,
+  approximate,
 }: {
   label: string;
   value: string;
@@ -227,6 +245,7 @@ function SpecRow({
   side: "a" | "b";
   isLocation?: boolean;
   estimated?: boolean;
+  approximate?: boolean;
 }) {
   const isWinner = winner === side;
   const isLoser = winner !== undefined && winner !== "tie" && winner !== side;
@@ -242,8 +261,8 @@ function SpecRow({
       >
         {isLocation && <MapPin className="mr-1 inline h-3 w-3" />}
         <span>{value}</span>
-        <WinnerMark show={isWinner && !isLocation && !estimated} />
-        <EstimateLabel show={estimated === true} />
+        <WinnerMark show={isWinner && !isLocation && !estimated && !approximate} />
+        <EstimateLabel show={estimated === true && !approximate} approximate={approximate} />
       </span>
     </div>
   );
@@ -361,6 +380,7 @@ function StackedValue({
   winner,
   side,
   estimated,
+  approximate,
   location,
   lower,
 }: {
@@ -368,6 +388,7 @@ function StackedValue({
   winner: Winner;
   side: "a" | "b";
   estimated?: boolean;
+  approximate?: boolean;
   location?: boolean;
   lower?: boolean;
 }) {
@@ -376,8 +397,8 @@ function StackedValue({
       {location && <MapPin className="mr-0.5 inline h-3 w-3" />}
       {text}
       {lower && winner === side && <span className="ml-1 text-xs text-gold">(lower)</span>}
-      <WinnerMark show={!location && !estimated && winner === side} />
-      <EstimateLabel show={estimated === true} />
+      <WinnerMark show={!location && !estimated && !approximate && winner === side} />
+      <EstimateLabel show={estimated === true && !approximate} approximate={approximate} />
     </p>
   );
 }
@@ -442,8 +463,8 @@ function ComparisonTable({
           <div key={field.label} className="border-t border-border/50 px-3 py-3">
             <p className="text-xs text-text-secondary">{field.label}</p>
             <div className="mt-1.5 grid grid-cols-2 gap-3">
-              <StackedValue text={fieldText(left, field)} winner={winner} side="a" estimated={isEstimated(left, field)} location={field.isLocation} />
-              <StackedValue text={fieldText(right, field)} winner={winner} side="b" estimated={isEstimated(right, field)} location={field.isLocation} />
+              <StackedValue text={fieldText(left, field)} winner={winner} side="a" estimated={isEstimated(left, field)} approximate={isApproximate(left, field)} location={field.isLocation} />
+              <StackedValue text={fieldText(right, field)} winner={winner} side="b" estimated={isEstimated(right, field)} approximate={isApproximate(right, field)} location={field.isLocation} />
             </div>
           </div>
         );
@@ -576,6 +597,7 @@ function ComparisonCard({
         <div className="space-y-0">
           {comparisonFields(yacht, other).map((field) => {
             const myEstimated = isEstimated(yacht, field);
+            const myApproximate = isApproximate(yacht, field);
             const raw = specVerdict(yacht, other, field);
             const winner: Winner = raw === "a" ? side : raw === "b" ? (side === "a" ? "b" : "a") : "tie";
 
@@ -588,6 +610,7 @@ function ComparisonCard({
                 side={side}
                 isLocation={field.isLocation}
                 estimated={myEstimated}
+                approximate={myApproximate}
               />
             );
           })}
