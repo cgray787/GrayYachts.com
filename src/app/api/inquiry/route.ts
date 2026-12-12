@@ -20,7 +20,20 @@ type Body = {
   company?: string;
   faq_consent?: boolean;
   faq_consent_version?: string;
+  /**
+   * Compare-page text consent. Absent on the listing and contact forms.
+   * Stored as a boolean on the notification only — there is no consent column.
+   * True only when the value is the boolean `true`.
+   */
+  sms_consent?: boolean;
 };
+
+/** Line for the email when the caller sent a consent boolean. Non-booleans count as not granted. */
+function smsConsentLine(body: Body): string {
+  if (!Object.prototype.hasOwnProperty.call(body, "sms_consent")) return "";
+  const granted = body.sms_consent === true;
+  return `<p><strong>sms_consent:</strong> ${granted ? "true" : "false"}</p>`;
+}
 
 function esc(s: string) {
   return s
@@ -43,13 +56,15 @@ export async function POST(req: Request) {
   const message = (body.message ?? "").trim();
   const vessel = (body.vessel ?? "").trim();
 
-  if (!name || !email) {
+  // Name, plus at least one way to reply. Listing forms still require email
+  // in the browser; the compare card accepts a phone number on its own.
+  if (!name || (!email && !phone)) {
     return NextResponse.json(
-      { ok: false, error: "Name and email are required." },
+      { ok: false, error: "Name and an email or phone number are required." },
       { status: 422 },
     );
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return NextResponse.json(
       { ok: false, error: "That email address doesn't look right." },
       { status: 422 },
@@ -104,9 +119,10 @@ export async function POST(req: Request) {
 
   const html = [
     `<p><strong>Name:</strong> ${esc(name)}</p>`,
-    `<p><strong>Email:</strong> ${esc(email)}</p>`,
+    email ? `<p><strong>Email:</strong> ${esc(email)}</p>` : "",
     phone ? `<p><strong>Phone:</strong> ${esc(phone)}</p>` : "",
     vessel ? `<p><strong>Vessel:</strong> ${esc(vessel)}</p>` : "",
+    smsConsentLine(body),
     message ? `<p><strong>Message:</strong><br>${esc(message).replace(/\n/g, "<br>")}</p>` : "",
     `<hr><p style="color:#888;font-size:12px">Sent from grayyachts.com</p>`,
   ].join("");
@@ -121,7 +137,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         from: FROM,
         to: [TO],
-        reply_to: email,
+        ...(email ? { reply_to: email } : {}),
         subject,
         html,
       }),
