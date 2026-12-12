@@ -5,6 +5,7 @@
  * adding a yacht in one tab is immediately available in the other.
  */
 
+import { formatFeetInches } from "@/lib/scrape-classify";
 import { BOAT_LIST_MESSAGE, MAX_LISTING_URL_LENGTH } from "@/lib/scrape-listing-evidence";
 import { canonicalListingUrl } from "@/lib/yacht-photo-candidates";
 
@@ -420,7 +421,7 @@ async function throwScrapeError(res: Response): Promise<never> {
 export async function scrapeYachtFromUrl(url: string): Promise<YachtListing> {
   let res: Response;
   try {
-    res = await fetch(`/api/scrape-yacht?url=${encodeURIComponent(url)}&v=6`, { signal: AbortSignal.timeout(90_000) });
+    res = await fetch(`/api/scrape-yacht?url=${encodeURIComponent(url)}&v=10`, { signal: AbortSignal.timeout(90_000) });
   } catch {
     // Network failure, aborted request, or the 90s client-side timeout —
     // never let a DOMException/TypeError message reach the visitor.
@@ -454,6 +455,12 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
   const beamFt = data.beamFt ?? (data.beamM ? Math.round(data.beamM * 3.281 * 10) / 10 : null);
   const cabinsN = data.cabins ?? 0;
   const guestsN = data.guests ?? 0;
+  const cabinPart = cabinsN > 0 ? `${cabinsN} cabin${cabinsN === 1 ? "" : "s"}` : "";
+  const guestPart = guestsN > 0 ? `${guestsN} guest${guestsN === 1 ? "" : "s"}` : "";
+  const cabinsLabel = [cabinPart, guestPart].filter(Boolean).join(" / ");
+  const beamLabel = beamFt && beamFt > 0
+    ? (beamM && beamM > 0 ? `${formatFeetInches(beamFt)} (${beamM} m)` : formatFeetInches(beamFt))
+    : beamM && beamM > 0 ? `${beamM} m` : "N/A";
   const listingStatus: YachtListing["listingStatus"] = data.listingStatus === "sold" ? "sold" : "active";
   const location = sanitizeJunkString(data.location) ?? "Unknown";
   const askingPrice = sanitizeJunkString(data.price) ?? sanitizeJunkString(data.priceLabel);
@@ -477,13 +484,11 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     priceNum: unpriced ? 0 : (data.priceNum ?? 0),
     length: lengthM && lengthFt ? `${lengthM}m (${lengthFt} ft)` : lengthFt ? `${lengthFt} ft` : lengthM ? `${lengthM}m` : "N/A",
     lengthNum: lengthM ?? 0,
-    beam: beamM && beamFt ? `${beamM}m (${beamFt} ft)` : beamFt ? `${beamFt} ft` : beamM ? `${beamM}m` : "N/A",
+    beam: beamLabel,
     beamNum: beamM ?? 0,
     maxSpeed: data.maxSpeed ? `${data.maxSpeed} knots` : "N/A",
     maxSpeedNum: data.maxSpeed ?? 0,
-    cabins: cabinsN
-      ? `${cabinsN} cabin${cabinsN === 1 ? "" : "s"}${guestsN ? ` / ${guestsN} guest${guestsN === 1 ? "" : "s"}` : ""}`
-      : "N/A",
+    cabins: cabinsLabel || "N/A",
     cabinsNum: cabinsN,
     range: data.range ? `${data.range.toLocaleString()} nm` : "N/A",
     rangeNum: data.range ?? 0,

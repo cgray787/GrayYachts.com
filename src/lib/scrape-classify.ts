@@ -331,13 +331,22 @@ export function engineHoursCorroborated(
 /*  Feet-and-inches dimensions                                        */
 /* ------------------------------------------------------------------ */
 
+/** Labels a brokerage spec table uses for beam. Shared by HTML and markdown. */
+export const BEAM_LABEL = /beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width/;
+
 /**
  * Parse a labelled feet-and-inches dimension to decimal feet.
  *
  * Brokerage spec tables write beam as `15 ft 5 in`, `15' 5"` or `15’5”`, and
  * the existing single-number patterns either missed it entirely or truncated
- * the inches. Returns null when the label is absent or the figure is outside
- * `min`..`max` feet.
+ * the inches. boats.com puts the label and the figure in adjacent cells, which
+ * become a newline (`Beam\n11 ft 9 in`) or a broken markdown row
+ * (`| Beam |\n| 11 ft 9 in |`). The gap may cross that break. A first match
+ * that is not a real dimension (40 inches, 2 ft) is skipped so it cannot hide
+ * the spec row further down the page.
+ *
+ * The returned feet keep inch precision (`11 + 9/12`), so the card can render
+ * `11' 9"` again. Rounding to one decimal turned 11' 9" into 11.8 ft.
  */
 export function parseFeetInches(
   text: string,
@@ -350,20 +359,297 @@ export function parseFeetInches(
      drops the capture. */
   const labelSource = label.source.replace(/\((?!\?)/g, "(?:");
   const re = new RegExp(
-    `(?:${labelSource})[^0-9a-zA-Z\\n]{0,24}` +
+    `(?:${labelSource})[^0-9a-zA-Z]{0,80}` +
       `(\\d{1,3}(?:\\.\\d+)?)\\s*(?:'|’|´|ft\\b|feet\\b|foot\\b)` +
       `(?:\\s*[-–]?\\s*(\\d{1,2}(?:\\.\\d+)?)\\s*(?:"|”|''|in\\b|ins\\b|inch(?:es)?\\b))?`,
+    "gi",
+  );
+  for (const m of text.matchAll(re)) {
+    const feet = parseFloat(m[1]);
+    if (!Number.isFinite(feet)) continue;
+    const inches = m[2] ? parseFloat(m[2]) : 0;
+    if (!Number.isFinite(inches) || inches >= 12) continue;
+    const total = Math.round((feet + inches / 12) * 12) / 12;
+    if (total < bounds.min || total > bounds.max) continue;
+    return total;
+  }
+  return null;
+}
+
+/** `15' 5"` when the figure has inches, `15 ft` when it does not. */
+export function formatFeetInches(ft: number): string {
+  if (!Number.isFinite(ft) || ft <= 0) return "N/A";
+  const totalInches = Math.round(ft * 12);
+  const feet = Math.floor(totalInches / 12);
+  const inches = totalInches % 12;
+  return inches === 0 ? `${feet} ft` : `${feet}' ${inches}"`;
+}
+
+/**
+ * Beam stated on the page, in feet. Feet-and-inches win. A metres row is
+ * accepted when that is all the page printed.
+ */
+export function pageBeamFeet(text: string): number | null {
+  const fi = parseFeetInches(text, BEAM_LABEL, { min: 3, max: 80 });
+  if (fi) return fi;
+  const m = text.match(
+    /(?:beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width)\s*(?:\||:|-)?\s*(\d+(?:\.\d+)?)\s*m(?:eter|etre)?s?\b/i,
+  );
+  if (!m) return null;
+  const meters = parseFloat(m[1]);
+  if (!Number.isFinite(meters) || meters <= 1 || meters >= 25) return null;
+  return Math.round(meters * 3.28084 * 12) / 12;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page evidence: year, engine, and specs the page actually states   */
+/* ------------------------------------------------------------------ */
+
+/** First model year in a title. A historical year beats a trailing copyright. */
+export function yearFromTitle(title: string | null | undefined, maxYear: number): number | null {
+  if (!title) return null;
+  const years = [...title.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map((m) => parseInt(m[1], 10));
+  const current = new Date().getFullYear();
+  const historical = years.filter((y) => y < current && y <= maxYear && y >= 1900);
+  const pick = historical[0] ?? years.find((y) => y >= 1900 && y <= maxYear);
+  // "© 2026" is the site footer, not a model year. "2026 Riva" is.
+  if (pick != null && pick >= current && historical.length === 0 && /©|copyright/i.test(title)) return null;
+  return pick ?? null;
+}
+
+/**
+ * The labelled Year / Year Built / Model Year cell.
+ * `| Year | 2000 |` and `Year: 2000` both count. A bare "2000" in the title
+ * does not — that is `yearFromTitle`.
+ */
+export function labelledYear(text: string, maxYear: number): number | null {
+  const m = text.match(
+    /(?:^|[\n|])\s*(?:year\s*built|year\s*of\s*manufacture|model\s*year|year)\s*(?:\||:|-)?\s*(19[5-9]\d|20[0-4]\d)\b/i,
+  );
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  return n >= 1900 && n <= maxYear ? n : null;
+}
+
+/**
+ * True when `n` appears as amps (160-amp, 160 amp, 160A) and the page never
+ * states that same number as horsepower.
+ */
+export function numberIsOnlyAmps(text: string, n: number): boolean {
+  if (!Number.isFinite(n)) return false;
+  const amp = new RegExp(
+    `\\b${n}\\s*[-–]?\\s*(?:amps?|amperes?)\\b|\\b${n}\\s*[-–]?\\s*A\\b`,
+    "i",
+  );
+  const hp = new RegExp(`\\b${n}\\s*[-–]?\\s*(?:hp|bhp|horsepower)\\b`, "i");
+  return amp.test(text) && !hp.test(text);
+}
+
+export interface StructuredEngine {
+  make: string | null;
+  model: string | null;
+  horsepower: number | null;
+}
+
+function specCell(text: string, label: string): string | null {
+  const re = new RegExp(
+    `(?:^|[\\n|])\\s*(?:${label})\\s*(?:\\||:|-|\\s)\\s*([^\\n|]{1,48})`,
     "i",
   );
   const m = re.exec(text);
   if (!m) return null;
-  const feet = parseFloat(m[1]);
-  if (!Number.isFinite(feet)) return null;
-  const inches = m[2] ? parseFloat(m[2]) : 0;
-  if (inches >= 12) return null; // not an inches figure
-  const total = Math.round((feet + inches / 12) * 10) / 10;
-  if (total < bounds.min || total > bounds.max) return null;
-  return total;
+  const value = m[1].replace(/\*+/g, "").replace(/\s+/g, " ").trim();
+  if (!value || value.length > 40) return null;
+  if (/^(?:n\/a|na|none|unknown|-+|—+)$/i.test(value)) return null;
+  return value;
+}
+
+/** A row whose label is exactly "Power", not "power steering" or "Total Power". */
+function powerRow(text: string): string | null {
+  const m = text.match(/(?:^|[\n|])\s*power\s*(?:\||:)\s*([^\n|]{1,48})/i);
+  if (!m) return null;
+  const value = m[1].replace(/\*+/g, "").replace(/\s+/g, " ").trim();
+  return value || null;
+}
+
+function horsepowerCell(cell: string): number | null {
+  if (/\b(?:amps?|amperes?)\b/i.test(cell) && !/\b(?:hp|bhp|horsepower)\b/i.test(cell)) return null;
+  const m = cell.match(/(\d{2,5})/);
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  if (n < 5 || n > 20000) return null;
+  if (numberIsOnlyAmps(cell, n)) return null;
+  return n;
+}
+
+/**
+ * Make, model, and horsepower from a boats.com / YachtWorld spec table.
+ * Free-text "160hp" copied off a "160-amp" alternator never qualifies.
+ */
+export function parseStructuredEngine(text: string): StructuredEngine {
+  const make = specCell(text, "engine\\s*make|engine\\s*manufacturer|engine\\s*brand");
+  const model = specCell(text, "engine\\s*model(?!\\s*year)");
+  const hpCell =
+    specCell(text, "total\\s*power") ??
+    specCell(text, "total\\s*hp") ??
+    specCell(text, "engine\\s*horsepower") ??
+    specCell(text, "horse\\s*power") ??
+    specCell(text, "horsepower") ??
+    specCell(text, "engine\\s*power") ??
+    powerRow(text);
+  return {
+    make: make && /[A-Za-z]/.test(make) ? make : null,
+    model: model && /[A-Za-z0-9]/.test(model) && !/^(?:year|hours?)$/i.test(model) ? model : null,
+    horsepower: hpCell ? horsepowerCell(hpCell) : null,
+  };
+}
+
+export function formatStructuredEngine(engine: StructuredEngine): string | null {
+  if (!engine.make && !engine.model && engine.horsepower == null) return null;
+  const parts = [engine.make, engine.model, engine.horsepower != null ? `${engine.horsepower} hp` : null]
+    .filter((part): part is string => Boolean(part));
+  return parts.length ? parts.join(" ") : null;
+}
+
+/** Drop an hp figure whose only support on the page is an amp reading. */
+export function stripAmpHorsepower(engine: string | null, pageText: string): string | null {
+  if (!engine) return null;
+  const stripped = engine
+    .replace(/(\d{2,4})\s*(?:hp|bhp|horsepower)\b/gi, (full, digits: string) =>
+      numberIsOnlyAmps(pageText, parseInt(digits, 10)) ? "" : full,
+    )
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,;])/g, "$1")
+    .trim();
+  return stripped.length > 2 ? stripped : null;
+}
+
+function commaNumber(n: number): string {
+  const rounded = Math.round(n);
+  const digits = String(Math.abs(rounded));
+  if (Math.abs(n - rounded) > 0.05) return String(n).replace(".", "\\.");
+  if (digits.length <= 3) return digits;
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",?");
+}
+
+function speedOnPage(text: string, speed: number): boolean {
+  const n = commaNumber(speed);
+  return new RegExp(
+    `\\b${n}\\s*(?:knots?|kn|kts)\\b|(?:max(?:imum)?|top|cruis(?:e|ing))?\\s*speed\\s*(?:\\||:|-)?\\s*${n}\\b`,
+    "i",
+  ).test(text);
+}
+
+function rangeOnPage(text: string, range: number): boolean {
+  const n = commaNumber(range);
+  return new RegExp(
+    `\\b${n}\\s*(?:nm|nmi|nautical)\\b|(?:cruising\\s*)?range\\s*(?:\\||:|-)?\\s*${n}\\b`,
+    "i",
+  ).test(text);
+}
+
+function countOnPage(text: string, n: number, label: string): boolean {
+  const num = String(Math.round(n));
+  return new RegExp(
+    `\\b${num}\\s*(?:${label})\\b|(?:${label})\\s*(?:\\||:|-)?\\s*${num}\\b`,
+    "i",
+  ).test(text);
+}
+
+/** Guests, including the "Sleeps N" line brokerage pages use instead of "N guests". */
+export function guestsOnPage(text: string, guests: number): boolean {
+  const num = String(Math.round(guests));
+  if (countOnPage(text, guests, "guests?|passengers?")) return true;
+  return new RegExp(
+    `\\bsleeps\\s*(?:up\\s*to\\s*)?(?:\\||:|-)?\\s*${num}\\b|\\bsleeping\\s*(?:capacity\\s*)?(?:\\||:|-)?\\s*${num}\\b|\\baccommodates\\s*(?:up\\s*to\\s*)?(?:\\||:|-)?\\s*${num}\\b`,
+    "i",
+  ).test(text);
+}
+
+function engineHoursOnPage(text: string, hours: number): boolean {
+  if (engineHoursCorroborated(hours, text) == null) return false;
+  const n = commaNumber(hours);
+  return new RegExp(
+    `engine\\s*hours?[^\\n]{0,40}${n}\\b|\\b${n}\\b[^\\n]{0,24}engine\\s*hours?|hours?\\s*(?:on\\s*(?:the\\s*)?engines?)[^\\n]{0,24}${n}\\b|\\b${n}\\b[^\\n]{0,20}hours?\\s*(?:on\\s*(?:the\\s*)?engines?)`,
+    "i",
+  ).test(text);
+}
+
+function engineOnPage(engine: string, text: string): boolean {
+  const hp = [...engine.matchAll(/(\d{2,5})\s*(?:hp|bhp|horsepower)\b/gi)].map((m) => parseInt(m[1], 10));
+  for (const n of hp) {
+    if (numberIsOnlyAmps(text, n)) return false;
+    if (!new RegExp(`\\b${n}\\s*(?:hp|bhp|horsepower)\\b`, "i").test(text)) return false;
+  }
+  const words = engine.match(/[A-Za-z][A-Za-z0-9/+-]{2,}/g) ?? [];
+  const skip = /^(?:hp|bhp|the|and|with|twin|single|diesel|engine|engines|inboard|outboard)$/i;
+  const significant = words.filter((word) => !skip.test(word));
+  if (significant.length === 0) return hp.length > 0;
+  return significant.some((word) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text));
+}
+
+export interface PageSpecRecord {
+  maxSpeed: number | null;
+  range: number | null;
+  cabins: number | null;
+  guests: number | null;
+  beamFt: number | null;
+  beamM: number | null;
+  engineHours: number | null;
+  engine: string | null;
+  estimatedFields?: string[];
+}
+
+/**
+ * Numeric specs the page text does not state become null (the card shows N/A).
+ * A beam the page states as feet-and-inches replaces a rounded model figure.
+ * Guests survive when the page says "Sleeps N".
+ */
+export function nullUnsupportedPageSpecs<T extends PageSpecRecord>(record: T, pageText: string): T {
+  const out: T = { ...record };
+  const drop = new Set<string>();
+  const text = pageText ?? "";
+
+  const beam = pageBeamFeet(text);
+  if (beam != null) {
+    out.beamFt = beam;
+    out.beamM = Math.round(beam * 0.3048 * 10) / 10;
+    drop.add("beam");
+  } else if (out.beamFt != null) {
+    out.beamFt = null;
+    out.beamM = null;
+    drop.add("beam");
+  }
+
+  if (out.maxSpeed != null && !speedOnPage(text, out.maxSpeed)) {
+    out.maxSpeed = null;
+    drop.add("maxSpeed");
+  }
+  if (out.range != null && !rangeOnPage(text, out.range)) {
+    out.range = null;
+    drop.add("range");
+  }
+  if (out.cabins != null && !countOnPage(text, out.cabins, "cabins?|staterooms?")) {
+    out.cabins = null;
+    drop.add("cabins");
+  }
+  if (out.guests != null && !guestsOnPage(text, out.guests)) {
+    out.guests = null;
+    drop.add("guests");
+  }
+  if (out.engineHours != null && !engineHoursOnPage(text, out.engineHours)) {
+    out.engineHours = null;
+  }
+  if (out.engine && !engineOnPage(out.engine, text)) {
+    out.engine = null;
+    drop.add("engine");
+  }
+
+  if (out.estimatedFields?.length) {
+    const next = out.estimatedFields.filter((key) => !drop.has(key));
+    out.estimatedFields = next.length ? next : undefined;
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */

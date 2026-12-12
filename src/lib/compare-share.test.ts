@@ -48,19 +48,24 @@ describe("buildCompareShareLink", () => {
     expect(link.omittedSlots).toEqual([]);
   });
 
-  it("omits an imported listing that has no saved capture id", () => {
+  it("shares a link import by the canonical listing URL the scrape GET reloads", () => {
     const link = buildCompareShareLink(
       "https://grayyachts.com/",
       {
         a: { url: "https://grayyachts.com/fleet/journey" },
-        b: { url: "https://www.yachtworld.com/yacht/2022-benetti-8267590" },
+        b: { url: "https://www.yachtworld.com/yacht/2022-benetti-8267590/" },
       },
       known,
     );
-    expect(link.path).toBe("/compare?a=journey");
-    expect(link.href).toBe("https://grayyachts.com/compare?a=journey");
-    expect(link.omittedSlots).toEqual(["b"]);
-    expect(link.note).toBe(IMPORTED_LISTING_SHARE_NOTE);
+    const listing = "https://yachtworld.com/yacht/2022-benetti-8267590";
+    expect(link.path).toBe(`/compare?a=journey&b=${encodeURIComponent(listing)}`);
+    expect(link.omittedSlots).toEqual([]);
+    expect(link.note).toBeNull();
+    const plan = planSharePreload(parseCompareShareSearch(link.path), known);
+    expect(plan.loads).toEqual([
+      { slot: "a", kind: "fleet", slug: "journey" },
+      { slot: "b", kind: "listing", url: listing },
+    ]);
   });
 
   it("uses a capture id only when the listing already has one", () => {
@@ -73,9 +78,9 @@ describe("buildCompareShareLink", () => {
       },
       known,
     );
-    expect(withId.path).toBe(`/compare?a=${id}`);
-    expect(withId.omittedSlots).toEqual(["b"]);
-    expect(withId.label).toBe(`localhost:3000/compare?a=${id}`);
+    expect(withId.path).toBe(`/compare?a=${id}&b=${encodeURIComponent("https://boattrader.com/boat/2")}`);
+    expect(withId.omittedSlots).toEqual([]);
+    expect(withId.label).toBe(`localhost:3000/compare?a=${id}&b=${encodeURIComponent("https://boattrader.com/boat/2")}`);
   });
 
   it("shares an imported boat by the capture id stored on the yacht", () => {
@@ -106,12 +111,27 @@ describe("buildCompareShareLink", () => {
     ]);
   });
 
-  it("shares nothing when both boats are ordinary imports", () => {
+  it("shares two link imports by their canonical URLs", () => {
     const link = buildCompareShareLink(
       "https://grayyachts.com",
       {
         a: { url: "https://www.yachtworld.com/yacht/1" },
         b: { url: "https://www.boattrader.com/boat/2" },
+      },
+      known,
+    );
+    expect(link.omittedSlots).toEqual([]);
+    expect(link.note).toBeNull();
+    expect(link.path).toContain("yachtworld.com");
+    expect(link.path).toContain("boattrader.com");
+  });
+
+  it("still omits a listing that is not a public https URL", () => {
+    const link = buildCompareShareLink(
+      "https://grayyachts.com",
+      {
+        a: { url: "http://www.yachtworld.com/yacht/1" },
+        b: { url: "https://127.0.0.1/secret" },
       },
       known,
     );
