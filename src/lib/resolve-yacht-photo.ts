@@ -1,4 +1,4 @@
-import { archivePhoto, photoKey, savedPhotoUrl, type PhotoBucket } from './yacht-photo-store';
+import { archivePhoto, isPlaceholderPhoto, photoKey, savedPhotoUrl, type PhotoBucket } from './yacht-photo-store';
 import { canonicalListingUrl, normalizePhotoUrl } from './yacht-photo-candidates';
 import { heroImageFor } from './scrape-providers';
 
@@ -29,11 +29,23 @@ const MISSING_PREFIX = 'no-photo:';
 /** How long a "no photo found" answer suppresses another provider lookup. */
 export const PHOTO_MISSING_TTL_MS = 15 * 60_000;
 
+type StoredObject = NonNullable<Awaited<ReturnType<PhotoBucket['get']>>>;
+
+/** Bytes of a stored listing photo, or null when the object is missing or a placeholder. */
+async function realPhotoBytes(saved: StoredObject | null): Promise<{ bytes: ArrayBuffer; contentType: string } | null> {
+  if (!saved) return null;
+  const contentType = saved.httpMetadata?.contentType ?? '';
+  if (!contentType.startsWith('image/')) return null;
+  const bytes = await saved.arrayBuffer();
+  if (isPlaceholderPhoto(new Uint8Array(bytes))) return null;
+  return { bytes, contentType };
+}
+
 /** One identity for imports, legacy cards and repairs. Old object IDs remain readable. */
 export async function resolveYachtPhoto(bucket: PhotoBucket, listing: string, sources: (string | null | undefined)[] = [], options: boolean | ResolveOptions = true): Promise<string | null> {
   const { discover = true, index = true, legacySources = [] } = typeof options === 'boolean' ? { discover: options } : options;
   const key = await photoKey(canonicalListingUrl(listing));
-  if (await bucket.get(key)) return savedPhotoUrl(key);
+  if (await realPhotoBytes(await bucket.get(key))) return savedPhotoUrl(key);
   const candidates = [...new Set(sources.map(s => normalizePhotoUrl(s, listing)).filter((s): s is string => !!s))];
   const legacyKeys = new Map<string, boolean>([[await photoKey(listing), true]]);
   const addLegacy = async (source: string | null | undefined, trusted: boolean) => {
@@ -48,13 +60,13 @@ export async function resolveYachtPhoto(bucket: PhotoBucket, listing: string, so
   }
   for (const [legacyKey, trusted] of legacyKeys) {
     if (legacyKey === key) continue;
-    const saved = await bucket.get(legacyKey);
+    const saved = await realPhotoBytes(await bucket.get(legacyKey));
     if (saved) {
       // Serve in place rather than promoting to the canonical key: copying
       // bytes found via caller input would make it the listing's photo for
-      // every visitor.
+      // every visitor. A stored spacer is not a photo, so keep looking.
       if (!index || !trusted) return savedPhotoUrl(legacyKey);
-      await bucket.put(key, await saved.arrayBuffer(), { httpMetadata: { contentType: saved.httpMetadata?.contentType ?? 'image/jpeg' } });
+      await bucket.put(key, saved.bytes, { httpMetadata: { contentType: saved.contentType } });
       return savedPhotoUrl(key);
     }
   }
@@ -65,9 +77,9 @@ export async function resolveYachtPhoto(bucket: PhotoBucket, listing: string, so
     if (!candidate || tried.has(candidate) || tried.size >= 12) return false;
     tried.add(candidate);
     const target = index ? key : await photoKey(UNINDEXED_PREFIX + canonicalListingUrl(listing) + '\n' + candidate);
-    const legacy = await bucket.get(await photoKey(listing + '\n' + candidate));
+    const legacy = await realPhotoBytes(await bucket.get(await photoKey(listing + '\n' + candidate)));
     if (legacy) {
-      await bucket.put(target, await legacy.arrayBuffer(), { httpMetadata: { contentType: legacy.httpMetadata?.contentType ?? 'image/jpeg' } });
+      await bucket.put(target, legacy.bytes, { httpMetadata: { contentType: legacy.contentType } });
       stored = target;
       return true;
     }
@@ -85,7 +97,7 @@ export async function resolveYachtPhoto(bucket: PhotoBucket, listing: string, so
  */
 export async function savedListingPhoto(bucket: PhotoBucket, listing: string): Promise<string | null> {
   const key = await photoKey(canonicalListingUrl(listing));
-  return await bucket.get(key) ? savedPhotoUrl(key) : null;
+  return await realPhotoBytes(await bucket.get(key)) ? savedPhotoUrl(key) : null;
 }
 
 /**

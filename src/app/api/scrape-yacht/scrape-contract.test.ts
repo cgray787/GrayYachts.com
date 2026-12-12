@@ -13,6 +13,7 @@ import { capturedYacht } from "@/lib/captured-yacht";
 import { vessels } from "@/lib/fleet";
 import { ERROR_MESSAGE } from "@/lib/scrape-classify";
 import { fakeLimiterNamespace } from "@/test/limiter-namespace";
+import { extractWithVision } from "@/lib/yacht-screenshot-extract";
 import { GET } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
@@ -98,6 +99,7 @@ function firecrawlV2Response(opts: {
   json?: Record<string, unknown> | null;
   title?: string;
   statusCode?: number;
+  screenshot?: string | null;
 }) {
   return Response.json({
     success: true,
@@ -106,7 +108,7 @@ function firecrawlV2Response(opts: {
       markdown: opts.markdown ?? "",
       // v2 answers structured extraction in data.json, not data.extract.
       json: opts.json ?? null,
-      screenshot: null,
+      screenshot: opts.screenshot ?? null,
       metadata: {
         title: opts.title ?? "",
         ogImage: null,
@@ -365,6 +367,69 @@ describe("A5 sold detection and Denison parsing", () => {
   it("does not read generator hours as engine hours", async () => {
     const body = await denison();
     expect(body.engineHours).toBeNull();
+  });
+
+  it("drops engine hours the Firecrawl JSON extract copied from a generator line", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown:
+          "# 2018 Azimut 55S\n\nFort Lauderdale, Florida\n\nLOA: 55 ft\nYear: 2018\nPrice: $1,190,000\n- Cummins Onan generator 21.5 kW - 1052 hours\n",
+        title: "2018 Azimut 55S",
+        json: {
+          name: "2018 Azimut 55S",
+          year: 2018,
+          lengthFt: 55,
+          price: "$1,190,000",
+          priceNum: 1190000,
+          engineHours: 1052,
+        },
+      }),
+    );
+    const res = await GET(req(DENISON));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.engineHours).toBeNull();
+    expect(body.priceNum).toBe(1190000);
+  });
+
+  it("also drops that generator figure when the screenshot read returns it", async () => {
+    vi.mocked(extractWithVision).mockResolvedValueOnce({ engineHours: 1052 } as never);
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown: "# 2018 Azimut 55S\n\nLOA: 55 ft\nYear: 2018\nPrice: $1,190,000\n- Cummins Onan generator 21.5 kW - 1052 hours\n",
+        title: "2018 Azimut 55S",
+        screenshot: "https://cdn.firecrawl.dev/screenshot.png",
+        json: { name: "2018 Azimut 55S", year: 2018, lengthFt: 55, price: "$1,190,000", priceNum: 1190000, engineHours: 1052 },
+      }),
+    );
+    const body = await (await GET(req(DENISON))).json();
+    expect(body.engineHours).toBeNull();
+  });
+
+  it("keeps JSON engine hours when the page states that figure for the engines too", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown:
+          "# 2018 Azimut 55S\n\nLOA: 55 ft\nYear: 2018\nPrice: $1,190,000\nEngine Hours: 1,052\n- Cummins Onan generator 21.5 kW - 1052 hours\n",
+        title: "2018 Azimut 55S",
+        json: { name: "2018 Azimut 55S", year: 2018, lengthFt: 55, price: "$1,190,000", priceNum: 1190000, engineHours: 1052 },
+      }),
+    );
+    const body = await (await GET(req(DENISON))).json();
+    expect(body.engineHours).toBe(1052);
+  });
+
+  it("falls back to the real engine hours after rejecting the generator figure", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown:
+          "# 2018 Azimut 55S\n\nLOA: 55 ft\nYear: 2018\nPrice: $1,190,000\nEngine Hours: 1,340\n- Cummins Onan generator 21.5 kW - 1052 hours\n",
+        title: "2018 Azimut 55S",
+        json: { name: "2018 Azimut 55S", year: 2018, lengthFt: 55, price: "$1,190,000", priceNum: 1190000, engineHours: 1052 },
+      }),
+    );
+    const body = await (await GET(req(DENISON))).json();
+    expect(body.engineHours).toBe(1340);
   });
 
   it("still reports real engine hours when the page lists both kinds", async () => {

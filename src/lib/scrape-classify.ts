@@ -268,6 +268,65 @@ export function maskGeneratorHours(text: string): string {
   return text.replace(GENERATOR_HOURS_RE, (match) => "·".repeat(match.length));
 }
 
+/**
+ * Patterns whose capture is the hours figure, not a nearby rating.
+ * "generator 21.5 kW - 1052 hours" must yield 1052, never 21.5.
+ */
+const GENERATOR_HOUR_VALUE_RES = [
+  /* "Cummins Onan generator 21.5 kW - 1052 hours", "genset ... 1200 hrs". */
+  /(?:generator|genset|gen[ \t.]?set)(?:(?!engine)[^\n]){0,80}?(\d[\d,]*(?:\.\d+)?)[ \t]*(?:hours?|hrs?)\b/gi,
+  /* "Generator Hours: 1,052", "Gen Hours: 900". */
+  /(?:generator|genset|gen[ \t.]?set|\bgen\b)[ \t]*hours?[ \t]*[:\-]?[ \t]*(\d[\d,]*(?:\.\d+)?)/gi,
+  /* "450 hours on generator". */
+  /(\d[\d,]*(?:\.\d+)?)[ \t]*(?:hours?|hrs?)[ \t]*(?:on[ \t]+(?:the[ \t]+)?)?(?:generator|genset|gen[ \t.]?set)\b/gi,
+];
+
+const ENGINE_HOUR_VALUE_RES = [
+  /(?:engine|propulsion)[ \t]*hours?[ \t]*[:\-]?[ \t]*(\d[\d,]*(?:\.\d+)?)/gi,
+  /hours?[ \t]*(?:on[ \t]+(?:the[ \t]+)?)?(?:the[ \t]+)?engines?[ \t]*[:\-]?[ \t]*(\d[\d,]*(?:\.\d+)?)/gi,
+  /(\d[\d,]*(?:\.\d+)?)[ \t]*(?:engine|propulsion)[ \t]*hours?\b/gi,
+  /(\d[\d,]*(?:\.\d+)?)[ \t]*hours?[ \t]*(?:on[ \t]+(?:the[ \t]+)?)?engines?\b/gi,
+];
+
+function hourFigures(text: string, patterns: readonly RegExp[]): number[] {
+  const found: number[] = [];
+  for (const pattern of patterns) {
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) {
+      const raw = match[1];
+      if (!raw) continue;
+      const n = Number(raw.replace(/,/g, ""));
+      if (Number.isFinite(n)) found.push(n);
+    }
+  }
+  return found;
+}
+
+function sameHourFigure(claimed: number, found: number): boolean {
+  return Math.abs(claimed - found) < 0.001;
+}
+
+/**
+ * Cross-check an engine-hour figure from the Firecrawl v2 JSON extract.
+ *
+ * The extract is a bare number, so the text mask never sees it. On the
+ * Denison 55S the model returned 1052 from "generator 21.5 kW - 1052 hours".
+ * Drop the figure when the page gives it only as generator or genset hours.
+ * Keep it when the same number is also stated for the engines, or when the
+ * page text does not mention it in generator context at all.
+ */
+export function engineHoursCorroborated(
+  hours: number | null | undefined,
+  pageText: string,
+): number | null {
+  if (typeof hours !== "number" || !Number.isFinite(hours) || hours <= 0) return null;
+  if (!pageText) return hours;
+  const generator = hourFigures(pageText, GENERATOR_HOUR_VALUE_RES);
+  if (!generator.some((n) => sameHourFigure(hours, n))) return hours;
+  const engine = hourFigures(pageText, ENGINE_HOUR_VALUE_RES);
+  return engine.some((n) => sameHourFigure(hours, n)) ? hours : null;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Feet-and-inches dimensions                                        */
 /* ------------------------------------------------------------------ */

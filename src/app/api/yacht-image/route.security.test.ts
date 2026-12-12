@@ -7,10 +7,11 @@ import { PHOTO_RESOLVE_LIMIT } from '@/lib/rate-limit';
 import { PHOTO_MISSING_TTL_MS, trustedPhotoSource } from '@/lib/resolve-yacht-photo';
 import { fakeLimiterNamespace } from '@/test/limiter-namespace';
 import { GET, sameOriginRequest } from './route';
+import { GIF_2X2, listingJpeg } from '@/test/listing-photo';
 
 vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: vi.fn() }));
 
-const jpeg = new Uint8Array([255, 216, 255, 224, 1, 2, 3]).buffer;
+const jpeg = listingJpeg();
 const listing = 'https://broker.example/yacht/123';
 const attacker = 'https://evil.example/troll.jpg';
 const base = 'https://grayyachts.com/api/yacht-image';
@@ -92,6 +93,17 @@ describe('GET by content id stays public and cacheable', () => {
     expect(await res.arrayBuffer()).toEqual(jpeg);
     expect(res.headers.get('cache-control')).toBe('public, max-age=604800, immutable');
     expect(ns.fetches).toBe(0);
+  });
+
+  it('treats a stored placeholder as missing so the card can show its empty state', async () => {
+    const id = await photoKey('uploaded-photo:spacer');
+    disk.set(id, { bytes: GIF_2X2.buffer, contentType: 'image/gif' });
+    const res = await GET(new NextRequest(`${base}?id=${id}`));
+    expect(res.status).toBe(404);
+    expect(res.headers.get('x-image-fallback')).toBe('photo unavailable');
+    const json = await GET(new NextRequest(`${base}?id=${id}&format=json`));
+    expect(json.status).toBe(502);
+    expect(await json.json()).toMatchObject({ imageUrl: null });
   });
 
   it('still rejects a malformed id and refuses to serve non-image bookkeeping objects', async () => {
@@ -188,7 +200,7 @@ describe('a caller-chosen source cannot pick a listing photo (photo hijack)', ()
     // caller's, and the two live under different ids.
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url === listing
       ? new Response('<meta property="og:image" content="https://broker.example/real.jpg">')
-      : new Response(new Uint8Array([255, 216, 255, 224, 9, 9, 9]).buffer)));
+      : new Response(listingJpeg(9))));
     const second = await GET(resolveRequest(SAME_ORIGIN, '&format=json'));
     expect((await second.json()).imageUrl).toBe('/api/yacht-image?id=' + canonical);
   });
