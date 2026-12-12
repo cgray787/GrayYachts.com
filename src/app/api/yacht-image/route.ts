@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { assertPublicHttpUrl } from '@/lib/scrape-shared';
-import { photoBucket, photoKey, savedPhotoUrl, photoContentType } from '@/lib/yacht-photo-store';
+import { photoBucket, photoKey, savedPhotoUrl, photoContentType, isPlaceholderPhoto } from '@/lib/yacht-photo-store';
 import {
   resolveYachtPhoto, savedListingPhoto, trustedPhotoSource,
   photoMissingRecently, rememberPhotoMissing,
@@ -78,12 +78,16 @@ export async function GET(request: NextRequest) {
     const saved = await bucket.get(key);
     const contentType = saved?.httpMetadata?.contentType ?? 'image/jpeg';
     // Internal bookkeeping objects (e.g. the negative-cache marker) live in the
-    // same bucket under their own hashed keys and are never photos.
+    // same bucket under their own hashed keys and are never photos. A stored
+    // spacer (tiny GIF/PNG) is not a photo either: the card then shows
+    // "No photo yet" instead of a blank image that loaded successfully.
     if (!saved || !contentType.startsWith('image/')) return unavailable(request);
+    const bytes = await saved.arrayBuffer();
+    if (isPlaceholderPhoto(new Uint8Array(bytes))) return unavailable(request);
     if (request.nextUrl.searchParams.get('format') === 'json') {
       return NextResponse.json({ imageUrl }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    return new NextResponse(await saved.arrayBuffer(), { headers: {
+    return new NextResponse(bytes, { headers: {
       'Content-Type': contentType,
       'Cache-Control': 'public, max-age=604800, immutable',
       'X-Content-Type-Options': 'nosniff',

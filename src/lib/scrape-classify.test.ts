@@ -5,6 +5,7 @@ import {
   cleanLocation,
   cleanYear,
   dedupeAdjacentTokens,
+  engineHoursCorroborated,
   ERROR_MESSAGE,
   ERROR_STATUS,
   expiredListingPage,
@@ -159,6 +160,35 @@ describe("maskGeneratorHours", () => {
       expect(masked, both).toContain("1,340");
       expect(masked, both).not.toMatch(/1,052|\b900\b/);
     }
+  });
+});
+
+describe("engineHoursCorroborated", () => {
+  const DENISON = "- Cummins Onan generator 21.5 kW - 1052 hours";
+
+  it("rejects the Denison generator figure the JSON extract reported as engine hours", () => {
+    expect(engineHoursCorroborated(1052, DENISON)).toBeNull();
+    expect(engineHoursCorroborated(1052, "Northern Lights genset - 1,052 hours")).toBeNull();
+    expect(engineHoursCorroborated(450, "450 hours on generator")).toBeNull();
+    expect(engineHoursCorroborated(900, "Gen Hours: 900")).toBeNull();
+  });
+
+  it("keeps the figure when the page also states it for the engines", () => {
+    const both = `${DENISON}\nEngine Hours: 1,052`;
+    expect(engineHoursCorroborated(1052, both)).toBe(1052);
+    expect(engineHoursCorroborated(1340, "Engine Hours: 1,340\nGenerator Hours: 1,052")).toBe(1340);
+  });
+
+  it("rejects a generator figure even when a different engine figure is on the page", () => {
+    const text = "Engine Hours: 1,340\n" + DENISON;
+    expect(engineHoursCorroborated(1052, text)).toBeNull();
+    expect(engineHoursCorroborated(1340, text)).toBe(1340);
+  });
+
+  it("keeps an extract figure the page does not mention as generator hours", () => {
+    expect(engineHoursCorroborated(420, "LOA 55 ft\nTwin Volvo IPS")).toBe(420);
+    expect(engineHoursCorroborated(1340, "Twin Volvo IPS with Onan generator, engine hours 1,340")).toBe(1340);
+    expect(engineHoursCorroborated(null, DENISON)).toBeNull();
   });
 });
 

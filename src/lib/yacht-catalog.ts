@@ -5,8 +5,11 @@
  * adding a yacht in one tab is immediately available in the other.
  */
 
-/** Longest listing URL the compare page will send. Matches the server cap. */
-export const MAX_LISTING_URL_LENGTH = 2048;
+import { BOAT_LIST_MESSAGE, MAX_LISTING_URL_LENGTH } from "@/lib/scrape-listing-evidence";
+import { canonicalListingUrl } from "@/lib/yacht-photo-candidates";
+
+/** Longest listing URL the compare page will send. One cap, shared with the server. */
+export { MAX_LISTING_URL_LENGTH };
 
 /** Shown under the slot when a pasted link is longer than a real listing URL. */
 export const LISTING_URL_TOO_LONG =
@@ -88,6 +91,8 @@ export interface ScrapeResult {
   estimatedFields?: string[];
   listingStatus?: "active" | "sold";
   lastAskingPrice?: string;
+  /** "Price on Request" when the listing has no numeric asking price. */
+  priceLabel?: string | null;
 }
 
 /** Stable machine-readable error codes from /api/scrape-yacht's error JSON. */
@@ -121,7 +126,7 @@ const ERROR_MESSAGES: Record<ScrapeErrorCode, string> = {
   login_wall: "This site needs a login, so it can't be imported by link.",
   not_listing: "That link isn't a single yacht listing.",
   invalid_url: "Paste a full https:// listing link.",
-  rate_limited: "Too many imports right now — wait a minute and try again.",
+  rate_limited: "You've hit the limit of 10 imports an hour. Try again later.",
   upstream: "Could not read this listing right now. Please try again.",
 };
 
@@ -379,9 +384,11 @@ export function extractFirstNumber(text: string): number {
 /** Parse the contract's error JSON — or synthesize a friendly one — and throw. */
 async function throwScrapeError(res: Response): Promise<never> {
   let code: ScrapeErrorCode | undefined;
+  let serverError: unknown;
   try {
     const data: ScrapeResult = await res.json();
     code = data.code;
+    serverError = data.error;
   } catch {
     // Non-JSON error page (proxy timeout page, HTML 502, etc). Fall through
     // to the status-based guess below rather than ever surfacing raw text.
@@ -394,7 +401,13 @@ async function throwScrapeError(res: Response): Promise<never> {
       res.status === 422 ? "not_listing" :
       "upstream";
   }
-  throw new ScrapeError(friendlyScrapeError(code), code);
+  // The list-page sentence is the one case where the server's wording is
+  // more specific than the shared not_listing line. Any other body stays
+  // on the friendly map so a raw exception never reaches the visitor.
+  const message = serverError === BOAT_LIST_MESSAGE
+    ? BOAT_LIST_MESSAGE
+    : friendlyScrapeError(code);
+  throw new ScrapeError(message, code);
 }
 
 export async function scrapeYachtFromUrl(url: string): Promise<YachtListing> {
@@ -436,7 +449,7 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
   const guestsN = data.guests ?? 0;
   const listingStatus: YachtListing["listingStatus"] = data.listingStatus === "sold" ? "sold" : "active";
   const location = sanitizeJunkString(data.location) ?? "Unknown";
-  const askingPrice = sanitizeJunkString(data.price);
+  const askingPrice = sanitizeJunkString(data.price) ?? sanitizeJunkString(data.priceLabel);
 
   return {
     id: `scraped-${Date.now()}-${Math.abs(hash)}`,
@@ -589,25 +602,14 @@ export function validateListingUrl(raw: string): { ok: true; url: string } | { o
 }
 
 /**
- * Form used only to decide "is this the same yacht twice?".
- * www, any query string, any hash, and a trailing slash do not count.
- */
-export function comparableListingUrl(raw: string): string {
-  const url = new URL(raw.trim());
-  url.hash = "";
-  url.search = "";
-  url.hostname = url.hostname.replace(/^www\./i, "");
-  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
-  return url.href;
-}
-
-/**
- * Two listing URLs are the same yacht when they match after dropping www,
- * the query string, the hash, and a trailing slash.
+ * Two listing URLs are "the same boat" if they canonicalize to the same
+ * link (ignoring www, tracking params, trailing slash, and hash). Used to
+ * block comparing a boat with itself regardless of which host, tracking
+ * params, or trailing slash each copy of the link happened to carry.
  */
 export function isSameListing(a: string, b: string): boolean {
   try {
-    return comparableListingUrl(a) === comparableListingUrl(b);
+    return canonicalListingUrl(a) === canonicalListingUrl(b);
   } catch {
     return a.trim() === b.trim();
   }

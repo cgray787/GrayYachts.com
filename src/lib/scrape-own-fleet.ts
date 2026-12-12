@@ -8,6 +8,7 @@
  * null. We are the source of truth for our own boats; there is no reason to
  * ask the network about them.
  */
+import { brochures, type BrochureContent } from "@/lib/brochures";
 import { vessels, type Vessel } from "@/lib/fleet";
 
 /** Our own listing hosts. `fleet/<slug>` on any of these is ours. */
@@ -102,8 +103,12 @@ export interface OwnFleetRecord {
   url: string;
   flags: string[];
   confidence: "high" | "medium" | "low";
+  /** Empty: every figure below is a published listing fact, not an estimate. */
+  estimatedFields: [];
   listingStatus: "active" | "sold";
   lastAskingPrice?: string;
+  /** Set when there is no numeric asking price. */
+  priceLabel?: string;
 }
 
 /**
@@ -117,30 +122,191 @@ function fleetVesselSold(vessel: Vessel): boolean {
   return /\b(?:sold|sale\s*pending|under\s*contract)\b/i.test(vessel.badge ?? "");
 }
 
-function toRecord(vessel: Vessel, url: string): OwnFleetRecord {
-  const { builder, model } = splitFleetMake(vessel.make);
-  const lengthFt = parseFleetLength(vessel.length);
-  const sold = fleetVesselSold(vessel);
-  const price = vessel.price || null;
-  return {
-    name: vessel.name,
-    builder,
-    model,
-    // We do not record these per vessel; never invent them for our own boats.
-    type: null,
-    year: vessel.year > 0 ? vessel.year : null,
-    price: sold ? "Sold" : price,
-    priceNum: sold ? 0 : parseFleetPrice(vessel.price),
-    lengthFt,
-    lengthM: lengthFt ? Math.round(lengthFt * 0.3048 * 10) / 10 : null,
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+
+function firstNumber(value: string): number | null {
+  const m = value.replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  return Number.isFinite(n) ? n : null;
+}
+
+function brochureBlob(brochure: BrochureContent): string {
+  return [
+    brochure.tagline.lead,
+    brochure.tagline.emphasis,
+    brochure.tagline.tail,
+    ...brochure.specStrip.map((cell) => `${cell.value} ${cell.label}`),
+    ...brochure.highlights,
+    ...brochure.narrative,
+  ].join("\n");
+}
+
+/**
+ * Beam, speed, cabins, range, engine, and hours published in the brochure.
+ * Anything the brochure does not state stays null — we do not estimate our
+ * own boats. What we do state is a listing fact (`estimatedFields` stays
+ * empty), including a cruise speed when that is the speed the brochure prints.
+ */
+export function fleetListingFacts(brochure: BrochureContent | undefined): {
+  beamFt: number | null;
+  beamM: number | null;
+  maxSpeed: number | null;
+  cabins: number | null;
+  range: number | null;
+  engine: string | null;
+  engineHours: number | null;
+} {
+  const empty = {
     beamFt: null,
     beamM: null,
     maxSpeed: null,
     cabins: null,
-    guests: null,
     range: null,
     engine: null,
     engineHours: null,
+  };
+  if (!brochure) return empty;
+  const text = brochureBlob(brochure);
+
+  let beamFt: number | null = null;
+  for (const cell of brochure.specStrip) {
+    if (!/beam/i.test(cell.label)) continue;
+    const parts = cell.value.split(/\s*[×x]\s*/i);
+    beamFt = parseFleetLength(parts[parts.length - 1].trim());
+    if (beamFt) break;
+  }
+  if (!beamFt) {
+    const m = text.match(
+      /(\d{1,2}(?:\.\d+)?\s*'(?:\s*\d{1,2}\s*")?)\s*beam/i,
+    );
+    if (m) beamFt = parseFleetLength(m[1].replace(/\s+/g, ""));
+  }
+
+  let maxSpeed: number | null = null;
+  for (const cell of brochure.specStrip) {
+    const cellText = `${cell.value} ${cell.label}`;
+    if (!/speed|cruise|knot|\bkt\b/i.test(cellText)) continue;
+    const n = firstNumber(cell.value);
+    if (n && n >= 4 && n <= 80 && /kt|knot/i.test(cellText)) {
+      maxSpeed = n;
+      break;
+    }
+  }
+  if (!maxSpeed) {
+    const m = text.match(/(\d{1,2}(?:\.\d+)?)\s*-?\s*knots?\b/i);
+    if (m) {
+      const n = parseFloat(m[1]);
+      if (n >= 4 && n <= 80) maxSpeed = n;
+    }
+  }
+
+  let cabins: number | null = null;
+  for (const cell of brochure.specStrip) {
+    if (!/cabin|stateroom/i.test(cell.label)) continue;
+    const n = firstNumber(cell.value);
+    if (n && n >= 1 && n <= 20) {
+      cabins = n;
+      break;
+    }
+  }
+  if (!cabins) {
+    const m = text.match(
+      /\b(one|two|three|four|\d{1,2})\s+(?:private\s+|trunk\s+|separate\s+)*(?:cabins?|staterooms?)\b/i,
+    );
+    if (m) {
+      const raw = m[1].toLowerCase();
+      const n = NUMBER_WORDS[raw] ?? parseInt(raw, 10);
+      if (n >= 1 && n <= 20) cabins = n;
+    } else if (/second\s+private\s+cabin/i.test(text)) {
+      cabins = 2;
+    }
+  }
+
+  let range: number | null = null;
+  for (const cell of brochure.specStrip) {
+    if (!/\brange\b/i.test(cell.label)) continue;
+    const n = firstNumber(cell.value);
+    if (n && n >= 10 && n <= 20000) {
+      range = n;
+      break;
+    }
+  }
+  if (!range) {
+    const m = text.match(/(\d[\d,]*)\s*-?\s*miles?\s+range/i);
+    if (m) {
+      const n = parseInt(m[1].replace(/,/g, ""), 10);
+      if (n >= 10 && n <= 20000) range = n;
+    }
+  }
+
+  const engine =
+    brochure.highlights.find(
+      (line) =>
+        /volvo|mercruiser|mercury|yanmar|saab|yamaha|crusader|outboard|diesel|gasoline/i.test(
+          line,
+        ) && !/heater|generator|genset|stove/i.test(line),
+    ) ?? null;
+
+  let engineHours: number | null = null;
+  for (const cell of brochure.specStrip) {
+    if (!/hour/i.test(cell.label)) continue;
+    const n = firstNumber(cell.value);
+    if (n && n >= 50 && n <= 30000) {
+      engineHours = n;
+      break;
+    }
+  }
+  if (!engineHours) {
+    const m =
+      text.match(/~?\s*(\d{1,3}(?:,\d{3})*|\d{2,5})\s*engine hours/i) ??
+      text.match(/(\d{1,3}(?:,\d{3})*|\d{2,5})\s*hours logged/i) ??
+      text.match(/(\d{1,3}(?:,\d{3})*|\d{2,5})\s*hours\b/i);
+    if (m) {
+      const n = parseInt(m[1].replace(/,/g, ""), 10);
+      if (n >= 50 && n <= 30000) engineHours = n;
+    }
+  }
+
+  return {
+    beamFt,
+    beamM: beamFt ? Math.round(beamFt * 0.3048 * 10) / 10 : null,
+    maxSpeed,
+    cabins,
+    range,
+    engine,
+    engineHours,
+  };
+}
+
+function toRecord(vessel: Vessel, url: string): OwnFleetRecord {
+  const { builder, model } = splitFleetMake(vessel.make);
+  const lengthFt = parseFleetLength(vessel.length);
+  const sold = fleetVesselSold(vessel);
+  const priceNum = sold ? 0 : parseFleetPrice(vessel.price);
+  const displayPrice = vessel.price?.trim() || "";
+  const priceOnRequest = !sold && priceNum === null;
+  const facts = fleetListingFacts(vessel.slug ? brochures[vessel.slug] : undefined);
+  return {
+    name: vessel.name,
+    builder,
+    model,
+    // Hull type is not a field we publish per vessel.
+    type: null,
+    year: vessel.year > 0 ? vessel.year : null,
+    price: sold ? "Sold" : priceOnRequest ? null : displayPrice || null,
+    priceNum,
+    ...(priceOnRequest ? { priceLabel: "Price on Request" } : {}),
+    lengthFt,
+    lengthM: lengthFt ? Math.round(lengthFt * 0.3048 * 10) / 10 : null,
+    beamFt: facts.beamFt,
+    beamM: facts.beamM,
+    maxSpeed: facts.maxSpeed,
+    cabins: facts.cabins,
+    guests: null,
+    range: facts.range,
+    engine: facts.engine,
+    engineHours: facts.engineHours,
     location: vessel.location || null,
     /* Absolute, not the site-relative path the fleet module stores: a
        consumer that is not rendering on grayyachts.com cannot resolve
@@ -151,8 +317,9 @@ function toRecord(vessel: Vessel, url: string): OwnFleetRecord {
     url,
     flags: [],
     confidence: "high",
+    estimatedFields: [],
     listingStatus: sold ? "sold" : "active",
-    ...(sold && price ? { lastAskingPrice: price } : {}),
+    ...(sold && displayPrice ? { lastAskingPrice: displayPrice } : {}),
   };
 }
 

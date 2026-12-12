@@ -6,9 +6,10 @@ import { GET, POST } from '@/app/api/yacht-image/route';
 import { photoKey, type PhotoBucket } from './yacht-photo-store';
 import { resolveYachtPhoto } from './resolve-yacht-photo';
 import { photosFromHtml, normalizePhotoUrl, canonicalListingUrl, blockedListingPage } from './yacht-photo-candidates';
+import { GIF_2X2, listingJpeg } from '@/test/listing-photo';
 vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: vi.fn() }));
 import { fakeLimiterNamespace } from '@/test/limiter-namespace';
-const jpeg = new Uint8Array([255, 216, 255, 224, 1, 2, 3]).buffer;
+const jpeg = listingJpeg();
 const listing = 'https://broker.example/yacht/123';
 function storage() {
   const disk = new Map<string, { bytes: ArrayBuffer; contentType: string }>();
@@ -61,6 +62,18 @@ describe('photo import recovery regressions', () => {
       ? new Response('<meta property="og:image" content="/expired.jpg"><meta name="twitter:image" content="/boat.jpg">')
       : url.includes('expired') ? new Response('<html>denied</html>') : new Response(jpeg)));
     expect(await resolveYachtPhoto(bucket, listing)).toMatch(/id=/);
+  });
+  it('does not keep a stored placeholder, and fetches the next real photo instead', async () => {
+    const { bucket, disk } = storage();
+    const key = await photoKey(canonicalListingUrl(listing));
+    disk.set(key, { bytes: GIF_2X2.buffer, contentType: 'image/gif' });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('dot.gif')
+      ? new Response(GIF_2X2)
+      : new Response(jpeg)));
+    const saved = await resolveYachtPhoto(bucket, listing, ['https://cdn.example/dot.gif', 'https://cdn.example/boat.jpg'], false);
+    expect(saved).toBe('/api/yacht-image?id=' + key);
+    expect(disk.get(key)!.contentType).toBe('image/jpeg');
+    expect(disk.get(key)!.bytes).toEqual(jpeg);
   });
   it('reports missing stored images as failures rather than successful placeholders', async () => {
     storage();

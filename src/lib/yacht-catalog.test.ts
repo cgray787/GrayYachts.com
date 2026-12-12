@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
+import { BOAT_LIST_MESSAGE } from "./scrape-listing-evidence";
 import {
   compareFieldWinner,
   comparePrice,
@@ -96,7 +97,9 @@ describe("friendlyScrapeError", () => {
     expect(friendlyScrapeError("login_wall")).toBe("This site needs a login, so it can't be imported by link.");
     expect(friendlyScrapeError("not_listing")).toBe("That link isn't a single yacht listing.");
     expect(friendlyScrapeError("invalid_url")).toBe("Paste a full https:// listing link.");
-    expect(friendlyScrapeError("rate_limited")).toMatch(/wait/i);
+    expect(friendlyScrapeError("rate_limited")).toBe(
+      "You've hit the limit of 10 imports an hour. Try again later.",
+    );
   });
 
   it("falls back to the upstream message for unknown/missing codes — never raw exception text", () => {
@@ -132,6 +135,17 @@ describe("scrapeYachtFromUrl error handling", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Gateway Timeout</html>", { status: 502 })));
     await expect(scrapeYachtFromUrl("https://example.com/boat")).rejects.toMatchObject({
       code: "upstream",
+    });
+  });
+
+  it("shows the list-of-boats sentence for an inventory index", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ error: BOAT_LIST_MESSAGE, code: "not_listing" }),
+      { status: 422 },
+    )));
+    await expect(scrapeYachtFromUrl("https://www.unitedyacht.com/used-yachts-for-sale/viking")).rejects.toMatchObject({
+      message: BOAT_LIST_MESSAGE,
+      code: "not_listing",
     });
   });
 
@@ -193,6 +207,20 @@ describe("listingFromScrapeResult", () => {
     expect(listing.price).toBe("Sold");
     expect(listing.priceNum).toBe(0);
     expect(listing.lastAskingPrice).toBe("$500,000");
+  });
+
+  it("never keeps the string null or a blank price", () => {
+    const listing = listingFromScrapeResult(
+      draftScrape({ price: "null", priceNum: null, priceLabel: "Price on Request" }),
+      "https://example.com/boat",
+    );
+    expect(listing.price).toBe("Price on Request");
+    expect(listing.price).not.toBe("null");
+    const blank = listingFromScrapeResult(
+      draftScrape({ price: "", priceNum: null }),
+      "https://example.com/boat",
+    );
+    expect(blank.price).toBe("Price on Request");
   });
 
   it("defaults listingStatus to active", () => {
@@ -360,6 +388,17 @@ describe("isSameListing", () => {
     expect(isSameListing(base, base + "#gallery")).toBe(true);
   });
 
+  it("treats www and the apex host as the same boat, including Gray Yachts", () => {
+    expect(isSameListing(
+      "https://www.grayyachts.com/fleet/journey/",
+      "https://grayyachts.com/fleet/journey?utm_source=newsletter#photos",
+    )).toBe(true);
+    expect(isSameListing(
+      "https://www.yachtworld.com/yacht/2018-lagoon-50-9727102/",
+      "https://yachtworld.com/yacht/2018-lagoon-50-9727102",
+    )).toBe(true);
+  });
+
   it("does not match two different listings", () => {
     expect(isSameListing(base, "https://www.yachtworld.com/yacht/other-999")).toBe(false);
   });
@@ -369,9 +408,9 @@ describe("isSameListing", () => {
     expect(isSameListing("not a url", "also not a url")).toBe(false);
   });
 
-  it("P1-1: treats www, a trailing slash, any query, and a hash as the same yacht", () => {
+  it("P1-1: treats www, a trailing slash, tracking params, and a hash as the same yacht", () => {
     const plain = "https://yachtworld.com/yacht/2022-benetti-8267590";
-    const decorated = "https://www.yachtworld.com/yacht/2022-benetti-8267590/?ref=share&utm_source=fb#gallery";
+    const decorated = "https://www.yachtworld.com/yacht/2022-benetti-8267590/?utm_source=fb&fbclid=abc#gallery";
     expect(isSameListing(plain, decorated)).toBe(true);
     expect(isSameListing(plain + "/", "HTTPS://WWW.YachtWorld.com/yacht/2022-benetti-8267590?fbclid=abc")).toBe(true);
   });

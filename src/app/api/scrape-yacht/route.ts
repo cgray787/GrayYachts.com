@@ -3,7 +3,8 @@ import { capturedYacht } from "@/lib/captured-yacht";
 import { extractWithVision } from "@/lib/yacht-screenshot-extract";
 import { photoBucket } from "@/lib/yacht-photo-store";
 import { resolveYachtPhoto } from "@/lib/resolve-yacht-photo";
-import { blockedListingPage, photosFromHtml } from "@/lib/yacht-photo-candidates";
+import { isGenericShareImage } from "@/lib/listing-share-image";
+import { blockedListingPage, canonicalListingUrl, photosFromHtml } from "@/lib/yacht-photo-candidates";
 import { NextRequest, NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, SCRAPE_LIMIT } from "@/lib/rate-limit";
 import { jev, jevAvailable } from "@/lib/jev";
@@ -19,6 +20,7 @@ import {
   dedupeAdjacentTokens,
   ERROR_MESSAGE,
   ERROR_STATUS,
+  engineHoursCorroborated,
   maskGeneratorHours,
   parseFeetInches,
   ScrapeError,
@@ -27,6 +29,13 @@ import {
   type ErrorCode,
 } from "@/lib/scrape-classify";
 import { isOwnUrl, ownFleetListing } from "@/lib/scrape-own-fleet";
+import {
+  BOAT_LIST_MESSAGE,
+  MAX_LISTING_URL_LENGTH,
+  isBoatListPage,
+  normalizeAskingPrice,
+  sourceBacksListing,
+} from "@/lib/scrape-listing-evidence";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -77,6 +86,8 @@ interface ScrapedYacht {
   listingStatus?: "active" | "sold";
   /** The figure a sold listing still displays, kept out of `price`. */
   lastAskingPrice?: string;
+  /** "Price on Request" when there is no numeric asking price. Absent when sold or priced. */
+  priceLabel?: string;
 }
 
 /** Data fields that can carry an estimated rather than a published value. */
@@ -470,11 +481,11 @@ function extractLocation(html: string, jsonLd: Record<string, unknown> | null): 
 }
 
 function extractImage(html: string, og: Record<string, string>, jsonLd: Record<string, unknown> | null): string | null {
-  // OG image first
-  if (og["og:image"]) return og["og:image"];
+  // OG image first. A marketplace's site-wide share card is not this boat.
+  if (og["og:image"] && !isGenericShareImage(og["og:image"])) return og["og:image"];
 
   // Twitter card image
-  if (og["twitter:image"]) return og["twitter:image"];
+  if (og["twitter:image"] && !isGenericShareImage(og["twitter:image"])) return og["twitter:image"];
 
   // JSON-LD
   if (jsonLd?.image) {
@@ -709,9 +720,9 @@ interface FetchResult {
 const YACHT_EXTRACT_SCHEMA = {
   type: "object",
   properties: {
-    name: { type: "string", description: "Full listing title (e.g. '2022 Benetti Oasis 40M')" },
-    builder: { type: "string", description: "Manufacturer/builder/make (e.g. 'Benetti', 'Prestige', 'True North')" },
-    model: { type: "string", description: "Model name/number (e.g. 'Oasis 40M', 'F4.3', '34')" },
+    name: { type: "string", description: "Full listing title exactly as printed for this one vessel (e.g. 'YEAR BUILDER MODEL'). Return null when the page does not name a single vessel." },
+    builder: { type: "string", description: "Manufacturer/builder/make exactly as printed. Return null when absent." },
+    model: { type: "string", description: "Model name/number exactly as printed. Return null when absent." },
     year: { type: "integer", description: "Model year as integer" },
     price: { type: "string", description: "Asking price as displayed including currency symbol" },
     priceNum: { type: "number", description: "Numeric price value only, no currency or commas" },
@@ -732,7 +743,7 @@ const YACHT_EXTRACT_SCHEMA = {
 };
 
 const FIRECRAWL_PROMPT =
-  "This is a yacht/boat listing page. Extract ALL available specifications for THIS specific yacht. Look EVERYWHERE on the page: specification tables, sidebars, collapsed/tabbed sections (Specs, Features, Details, Equipment), AND the long-form prose description — descriptions sometimes state cruising speed, range, or engine in sentences. The length is LOA or Length Overall (convert meters to feet if needed). Beam is the width. Engine: capture the exact count + make + model + total HP as printed on the page (e.g. preserve quad/triple/twin/single — do not collapse a quad into a twin). Engine hours means hours on the propulsion engines — NEVER report generator or genset hours as engine hours. Cabins = staterooms. Guests = sleeping capacity. maxSpeed and range can appear anywhere in description text — but only capture them if they are explicitly stated for THIS yacht; never guess or use a typical value. imageUrl MUST be the URL of the hero/primary photo of THIS yacht (from the photo gallery); never a logo, icon, or placeholder. Return null for any field genuinely not mentioned — do NOT return 0, empty strings, placeholder values, or invented numbers.";
+  "This is a yacht/boat listing page. Extract ALL available specifications for THIS specific yacht. Look EVERYWHERE on the page: specification tables, sidebars, collapsed/tabbed sections (Specs, Features, Details, Equipment), AND the long-form prose description — descriptions sometimes state cruising speed, range, or engine in sentences. The length is LOA or Length Overall (convert meters to feet if needed). Beam is the width. Engine: capture the exact count + make + model + total HP as printed on the page (e.g. preserve quad/triple/twin/single — do not collapse a quad into a twin). Engine hours means hours on the propulsion engines — NEVER report generator or genset hours as engine hours. Cabins = staterooms. Guests = sleeping capacity. maxSpeed and range can appear anywhere in description text — but only capture them if they are explicitly stated for THIS yacht; never guess or use a typical value. imageUrl MUST be the URL of the hero/primary photo of THIS yacht (from the photo gallery); never a logo, icon, or placeholder. If this page is not one boat for sale — an article, a homepage, a search, or a brand index — return null for every field. Return null for any field that is not printed on the page. Do NOT return 0, empty strings, the string \"null\", placeholder values, or invented numbers, and never copy an example from this prompt.";
 
 /**
  * Firecrawl v2 request body.
@@ -831,7 +842,8 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
         const html = json?.data?.html ?? "";
         const markdown = json?.data?.markdown ?? null;
         const firecrawlExtract = json?.data?.json ?? null;
-        const firecrawlImageUrl = json?.data?.metadata?.ogImage ?? null;
+        const ogImage = json?.data?.metadata?.ogImage ?? null;
+        const firecrawlImageUrl = ogImage && !isGenericShareImage(ogImage) ? ogImage : null;
         const firecrawlScreenshot = json?.data?.screenshot ?? null;
         const upstreamStatus = json?.data?.metadata?.statusCode ?? null;
         const title = json?.data?.metadata?.title ?? "";
@@ -1577,6 +1589,14 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     throw new ScrapeError(fetchResult.problem ?? "blocked");
   }
 
+  /* A brand or inventory index (United Yacht's Viking page, a boats-for-sale
+     root) is a list of boats. Reject it before vision or photo storage so we
+     save nothing and do not import one of the rows as the boat. */
+  const earlyText = [fetchResult.markdown ?? "", html ? htmlToText(html) : ""].join("\n");
+  if (isBoatListPage(url, earlyText)) {
+    throw new ScrapeError("not_listing", BOAT_LIST_MESSAGE);
+  }
+
   // Vision extraction: send the Firecrawl screenshot to Claude Haiku 4.5 and
   // read specs the same way a human would. Highest-quality source when present.
   const visionPromise = fetchResult.firecrawlScreenshot
@@ -1859,7 +1879,7 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
 
   // Detect if the page is a search/category page (not a listing) — discard AI data if so.
   // Require >=2 strong signals to avoid false positives: the phrase "boats for sale"
-  // appears on legitimate listing titles like "2022 Benetti 40M for sale".
+  // appears on legitimate listing titles like "YEAR BUILDER 40M for sale".
   const pageText = fetchResult.markdown ?? "";
   const head = pageText.slice(0, 3000);
   const searchSignals = [
@@ -1893,6 +1913,10 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     year: rawAi.year || null,
   } : null;
 
+  /* Page text the JSON extract is checked against. The extract is a bare
+     number, so the generator-hour mask on the regex path never sees it. */
+  const hoursEvidence = [fetchResult.markdown ?? "", html ? htmlToText(html) : ""].join("\n");
+
   // Sanity checks on AI-extracted numeric values
   if (ai) {
     // Beam must be significantly less than length (typically 15-35% of length)
@@ -1906,6 +1930,11 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     if (ai.range && (ai.range < 10 || ai.range > 20000)) ai.range = null;
     // Engine hours (1-50000)
     if (ai.engineHours && (ai.engineHours < 1 || ai.engineHours > 50000)) ai.engineHours = null;
+    /* Reject the figure when the page only gives it as generator or genset
+       hours (Denison: "generator 21.5 kW - 1052 hours"). A real engine figure
+       in the text is kept, and the HTML extractor can still supply a different
+       engine-hour number below. */
+    ai.engineHours = engineHoursCorroborated(ai.engineHours, hoursEvidence);
   }
 
   // Await vision extraction (kicked off in parallel earlier)
@@ -1973,8 +2002,12 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      beside a genuine asking figure.
      A labelled guess is still a guess. "Price on request" is the truth, and it
      leaves priceNum null so the comparison declines to pick a winner. */
-  const finalPrice = vision?.price ?? ai?.price ?? htmlPrice ?? null;
-  const finalPriceNum = vision?.priceNum ?? ai?.priceNum ?? htmlPriceNum ?? null;
+  const rawPrice = vision?.price ?? ai?.price ?? htmlPrice ?? null;
+  const rawPriceNum = vision?.priceNum ?? ai?.priceNum ?? htmlPriceNum ?? null;
+  const finalPriceNum =
+    typeof rawPriceNum === "number" && Number.isFinite(rawPriceNum) && rawPriceNum > 0
+      ? rawPriceNum
+      : null;
 
   /* A sold boat's last price is not an asking price.
      Denison's 2018 Azimut 55S sold in 2019 and the page still shows
@@ -1991,6 +2024,26 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   const statusText = [pageTitle ?? "", md ?? "", pageAsText]
     .join("\n").slice(0, 20000);
   const isSold = soldListingPage(statusText);
+
+  /* Not a single vessel listing — say so instead of returning a card, and
+     say so before any photo is stored. AI-extracted length, year, or price
+     do not count: the year, price, or make has to be printed in the page,
+     and the page has to carry a listing signal (asking price, LOA, a listing
+     id, or a marketplace listing URL). example.com and an encyclopedia
+     article fail that test even when the model invents a complete boat. */
+  const evidenceBuilder =
+    vision?.builder || ai?.builder || (isClean(htmlBuilder) ? htmlBuilder : null) || urlData.builder || null;
+  const evidenceText = [pageTitle ?? "", md ?? "", pageAsText].join("\n");
+  if (!sourceBacksListing({
+    url,
+    text: evidenceText,
+    year: listingYear,
+    priceNum: finalPriceNum,
+    builder: evidenceBuilder,
+  })) {
+    throw new ScrapeError("not_listing");
+  }
+  const asking = normalizeAskingPrice(rawPrice, finalPriceNum);
 
   let finalImageUrl: string | null = null;
   try {
@@ -2038,8 +2091,9 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     model: vision?.model || ai?.model || (isClean(htmlModel) ? htmlModel : null) || urlData.model || null,
     type: finalType,
     year: listingYear,
-    price: finalPrice,
-    priceNum: finalPriceNum,
+    price: asking.price,
+    priceNum: asking.priceNum,
+    ...(asking.priceLabel ? { priceLabel: asking.priceLabel } : {}),
     lengthFt: mergedLengthFt,
     lengthM: mergedLengthM,
     beamFt: finalBeamFt,
@@ -2049,7 +2103,7 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     guests: finalGuests,
     range: finalRange,
     engine: finalEngine,
-    engineHours: vision?.engineHours ?? ai?.engineHours ?? htmlEngineHours ?? null,
+    engineHours: engineHoursCorroborated(vision?.engineHours, hoursEvidence) ?? ai?.engineHours ?? htmlEngineHours ?? null,
     location: cleanLocation(vision?.location && !/various|multiple/i.test(vision.location) ? vision.location : null)
       ?? cleanLocation(ai?.location && !/various|multiple/i.test(ai.location) ? ai.location : null)
       ?? cleanLocation(isClean(htmlLocation) ? htmlLocation : null)
@@ -2089,30 +2143,6 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     sourceUrl: url,
   });
 
-  /* Not a single vessel listing — say so instead of returning a card.
-     The sanity pass already recognises this page, but the route still
-     answered 200 and the compare tool rendered a row of N/A under whatever
-     the title happened to be: "Log in or sign up to view" and "Hostinger
-     Horizons" both reached production as vessel names that way.
-
-     The test is whether the page stated ANY fact that identifies a vessel.
-     Estimates do not count — they are derived from the URL slug, so a
-     builder profile would otherwise vouch for a page it never read. A
-     search/index page fails outright however much it mentions.
-
-     A price of 0 is the sold sentinel, never a published figure, so it
-     cannot count as a fact: a broker's "Recently Sold" index page otherwise
-     claimed one and sailed straight past this guard. (The sold override runs
-     below, after this test, for exactly that reason.) */
-  const publishedPrice =
-    checked.priceNum !== null && checked.priceNum > 0 ? checked.priceNum : null;
-  const identifyingFacts = [
-    checked.lengthFt, publishedPrice, checked.year, listingEngine, listingBeamFt,
-  ].filter((v) => v !== null && v !== undefined && v !== "");
-  if (identifyingFacts.length === 0 || (isSearchPage && publishedPrice === null)) {
-    throw new ScrapeError("not_listing");
-  }
-
   const result = verifyFlags.length === 0
     ? checked
     : {
@@ -2122,8 +2152,14 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
       };
 
   /* Sold last: every null-sensitive check upstream has now run against the
-     real published price. */
+     real published price. A missing asking price is null plus a label, never
+     the string "null" or an empty string. */
   applyListingStatus(result, isSold);
+  if (result.listingStatus !== "sold" && !(typeof result.priceNum === "number" && result.priceNum > 0)) {
+    result.price = null;
+    result.priceNum = null;
+    result.priceLabel = "Price on Request";
+  }
   return result;
 }
 
@@ -2429,6 +2465,7 @@ function applyListingStatus(data: Partial<ScrapedYacht>, sold: boolean): void {
   }
   data.price = "Sold";
   data.priceNum = 0;
+  delete data.priceLabel;
 }
 
 /** The contract error body + status for a code. */
@@ -2439,8 +2476,22 @@ function errorResponse(code: ErrorCode, message = ERROR_MESSAGE[code]) {
   );
 }
 
-/** Longest listing URL we will accept; past this it is not a real listing. */
-const MAX_LISTING_URL_LENGTH = 2048;
+/** How long a cached scrape may stand in for a live import. */
+export const SCRAPE_FRESH_MS = 24 * 60 * 60 * 1000;
+export const SCRAPED_AT_HEADER = "x-scraped-at";
+
+/**
+ * True when this cached response was scraped less than 24 hours ago.
+ * A missing or unreadable stamp is stale: re-importing it must refresh the
+ * price and name rather than repeat them.
+ */
+export function cachedScrapeIsFresh(headers: Headers, now = Date.now()): boolean {
+  const raw = headers.get(SCRAPED_AT_HEADER);
+  if (!raw) return false;
+  const t = Date.parse(raw);
+  if (!Number.isFinite(t)) return false;
+  return t <= now + 60_000 && now - t < SCRAPE_FRESH_MS;
+}
 
 export async function GET(request: NextRequest) {
   const url = request.nextUrl.searchParams.get("url");
@@ -2507,19 +2558,30 @@ export async function GET(request: NextRequest) {
          and isolated numbers on pages that are not single listings.
      v3: sail-aware speed ceiling, and reject a top speed that is really the
          engine's horsepower read twice.
-     v7: Firecrawl v2, typed error codes, sold detection, estimatedFields. */
-  const SCRAPE_LOGIC_VERSION = 7;
-  /* Key on the listing URL and the version alone. Keying on the whole request
-     URL let any extra query value (`&cb=12345`) mint a fresh key and bypass
-     the shared cache, so a caller could make every request pay Firecrawl +
-     Claude. `retry=1` is the one intentional bypass. */
+     v7: Firecrawl v2, typed error codes, sold detection, estimatedFields.
+     v8: JSON-extract engine hours are cross-checked against generator hours,
+         and site-wide share images are not listing photos.
+     v9: cache keys use the canonical listing URL (www, tracking params, hash,
+         trailing slash). A cached scrape older than 24h is fetched again;
+         refresh=1 and retry=1 bypass the cache. */
+  const SCRAPE_LOGIC_VERSION = 9;
+  /* Key on the canonical listing URL and the version alone. Keying on the
+     whole request URL let any extra query value (`&cb=12345`) mint a fresh
+     key and bypass the shared cache, so a caller could make every request
+     pay Firecrawl + Claude. `retry=1` and `refresh=1` are the intentional
+     bypasses. www and the apex host share one entry. */
+  let identity = parsed.href;
+  try { identity = canonicalListingUrl(parsed.href); } catch { /* parsed.href is already valid */ }
   const cacheKey = new Request(
-    `https://scrape-yacht.cache/v${SCRAPE_LOGIC_VERSION}?url=${encodeURIComponent(parsed.href)}`,
+    `https://scrape-yacht.cache/v${SCRAPE_LOGIC_VERSION}?url=${encodeURIComponent(identity)}`,
     { method: "GET" },
   );
-  if (edgeCache && request.nextUrl.searchParams.get("retry") !== "1") {
+  const forceRefresh =
+    request.nextUrl.searchParams.get("retry") === "1" ||
+    request.nextUrl.searchParams.get("refresh") === "1";
+  if (edgeCache && !forceRefresh) {
     const cached = await edgeCache.match(cacheKey);
-    if (cached) return cached;
+    if (cached && cachedScrapeIsFresh(cached.headers)) return cached;
   }
 
   // Every uncached scrape pays Firecrawl + Claude vision and writes to R2, so
@@ -2527,7 +2589,7 @@ export async function GET(request: NextRequest) {
   // hits) and before the first upstream call. Shared KV counter; see
   // src/lib/rate-limit.ts.
   const rl = await rateLimited(clientIp(request), SCRAPE_LIMIT);
-  if (rl.limited) return rateLimitResponse(rl);
+  if (rl.limited) return rateLimitResponse(rl, ERROR_MESSAGE.rate_limited);
 
   try {
     // Configured official feed takes priority. Absent credentials make no request.
@@ -2552,8 +2614,10 @@ export async function GET(request: NextRequest) {
       headers: {
         // Public, 24h shared cache. The frontend talks to /api/scrape-yacht
         // through fetch (no credentials) so "public" is safe; "s-maxage"
-        // controls Cloudflare's edge cache lifetime.
+        // controls Cloudflare's edge cache lifetime. x-scraped-at is how a
+        // later import tells a fresh hit from one that has to be scraped again.
         "Cache-Control": data.imageUrl ? "public, max-age=300, s-maxage=86400" : "no-store",
+        [SCRAPED_AT_HEADER]: new Date().toISOString(),
       },
     });
     if (edgeCache && data.imageUrl) {
@@ -2595,6 +2659,6 @@ export async function GET(request: NextRequest) {
     /* Friendly text only — a raw exception string ("Failed to construct
        'URL'") is not something to show a buyer. NEVER cache errors; a
        transient Firecrawl blip shouldn't poison the cache for 24h. */
-    return errorResponse(code);
+    return errorResponse(code, err instanceof ScrapeError ? err.message : ERROR_MESSAGE[code]);
   }
 }

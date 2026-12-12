@@ -1,5 +1,8 @@
 import { assertPublicHttpUrl, GENERIC_IMAGE_RE } from './scrape-shared';
 import { blockedPage, expiredListingPage, loginWallPage } from './scrape-classify';
+import {
+  isGenericShareImage, repeatedOnNonListingPages, type SitePage,
+} from './listing-share-image';
 
 /** The page's title, or its opening text when there is no title tag. */
 export function listingPageTitle(html: string): string {
@@ -32,13 +35,20 @@ export function normalizePhotoUrl(raw: string | null | undefined, listing: strin
       url.hostname = 'grayyachts.com'; url.port = ''; url.protocol = 'https:';
     }
     assertPublicHttpUrl(url.href);
-    if (GENERIC_IMAGE_RE.test(url.href) || /screenshot|firecrawl|unsplash/i.test(url.href)) return null;
+    if (GENERIC_IMAGE_RE.test(url.href) || isGenericShareImage(url.href)
+      || /screenshot|firecrawl|unsplash/i.test(url.href)) return null;
     return url.href;
   } catch { return null; }
 }
 
-/** Ordered candidates from the listing itself; never model-search or stock photos. */
-export function photosFromHtml(html: string, listing: string): string[] {
+/**
+ * Ordered candidates from the listing itself; never model-search or stock photos.
+ *
+ * `sitePages` are other pages of the same site (home, search, about). An
+ * og:image or twitter:image that those pages also use is the site's share
+ * card, so it is skipped and the next real listing photo is kept.
+ */
+export function photosFromHtml(html: string, listing: string, sitePages: readonly SitePage[] = []): string[] {
   if (blockedListingPage(html)) return [];
   const found: string[] = [];
   const add = (raw: unknown) => {
@@ -46,9 +56,14 @@ export function photosFromHtml(html: string, listing: string): string[] {
     const url = normalizePhotoUrl(raw, listing);
     if (url && !found.includes(url)) found.push(url);
   };
+  /** og:image / twitter:image only. A site-wide card must not hide the gallery photo behind it. */
+  const addShare = (raw: string | undefined) => {
+    if (!raw || isGenericShareImage(raw) || repeatedOnNonListingPages(raw, listing, sitePages)) return;
+    add(raw);
+  };
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
     if (/(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["']/i.test(tag))
-      add(/content=["']([^"']+)["']/i.exec(tag)?.[1]);
+      addShare(/content=["']([^"']+)["']/i.exec(tag)?.[1]);
   }
   const walk = (node: unknown, image = false) => {
     if (typeof node === 'string') { if (image) add(node); return; }
@@ -74,11 +89,23 @@ export function photosFromHtml(html: string, listing: string): string[] {
   return found.slice(0, 12);
 }
 
+const TRACKING_PARAM =
+  /^(?:utm_.+|fbclid|gclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|_ga|_gl|igshid|yclid|ttclid|twclid|li_fat_id|gad_source|gad_campaignid|srsltid|fb_action_ids|fb_action_types|fb_source|ref_src)$/i;
+
+/**
+ * One identity for a listing link: no www, no hash, no trailing slash, no
+ * tracking params. www.grayyachts.com and grayyachts.com are the same boat,
+ * and so are the two hosts of any other listing. Photo keys, the saved-capture
+ * archive, compare dedupe, and the scrape cache all use this.
+ */
 export function canonicalListingUrl(raw: string): string {
   const url = new URL(raw);
   url.hash = '';
+  if (url.hostname.toLowerCase().startsWith('www.')) {
+    url.hostname = url.hostname.slice(4);
+  }
   for (const key of [...url.searchParams.keys()]) {
-    if (/^utm_|^(fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
+    if (TRACKING_PARAM.test(key)) url.searchParams.delete(key);
   }
   url.pathname = url.pathname.replace(/\/$/, '') || '/';
   url.searchParams.sort();

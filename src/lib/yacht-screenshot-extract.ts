@@ -35,9 +35,9 @@ export async function extractScreenshots(sources: VisionSource[]): Promise<Visio
   const prompt = `You are reading a screenshot of a single yacht/boat listing page. Extract the specifications visible in the screenshot and return them as a single JSON object with EXACTLY these keys (use null for anything not visible):
 
 {
-  "name": string | null,           // Full listing title, e.g. "2022 Benetti Oasis 40M"
-  "builder": string | null,        // Manufacturer, e.g. "Benetti", "Prestige", "Jeanneau"
-  "model": string | null,          // Model name/number, e.g. "Oasis 40M", "520", "Leader 12.5"
+  "name": string | null,           // Full listing title exactly as printed, e.g. "YEAR BUILDER MODEL". Null when this is not one vessel.
+  "builder": string | null,        // Manufacturer exactly as printed. Null when absent.
+  "model": string | null,          // Model name or number exactly as printed. Null when absent.
   "year": integer | null,          // Model year as integer
   "price": string | null,          // Displayed price including currency, e.g. "US$449,000"
   "priceNum": number | null,       // Numeric price only, no currency/commas
@@ -66,8 +66,8 @@ Rules:
 - Cruising speed and range are sometimes only mentioned in the description prose (e.g. phrases describing cruising or range) — capture those if and only if they are explicitly stated for THIS yacht.
 - maxSpeed means explicitly stated maximum/top speed. A cruising speed is NOT maximum speed; leave maxSpeed null if only cruise is visible.
 - range must be nautical miles. Convert explicit statute miles to nautical miles (multiply by 0.868976); leave null if units are unclear.
-- DO NOT GUESS. If a field is not clearly visible or stated on the page, return null. Never invent typical/plausible values.
-- DO NOT echo example values from these instructions. Only return values you can read from the screenshot.
+- DO NOT GUESS. If a field is not clearly visible or stated on the page, return null. Never invent typical/plausible values. If the screenshot is not a single boat listing, return null for every field.
+- DO NOT echo example values from these instructions. Only return values you can read from the screenshot. Never return the string "null"; use JSON null.
 - If the page shows "Price on Request" or similar, return null for price/priceNum.
 - NEVER return 0, "N/A", empty string, "Unknown", "Various", or placeholder values — always use null.
 - If both ft and m appear for length or beam, populate BOTH keys.
@@ -94,6 +94,7 @@ Rules:
     // Sanity scrubs — treat 0/empty/"N/A" as null (Haiku occasionally slips)
     const clean = <T,>(v: T): T | null => {
       if (v === 0 || v === "" || v === "N/A" || v === "Unknown" || v === "various" || v === "Various") return null;
+      if (typeof v === "string" && /^(?:null|undefined|none|n\/?a|false|true)$/i.test(v.trim())) return null;
       return v ?? null;
     };
     const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
