@@ -1,9 +1,23 @@
 import { assertPublicHttpUrl, GENERIC_IMAGE_RE } from './scrape-shared';
+import { blockedPage, expiredListingPage, loginWallPage } from './scrape-classify';
 
-export function blockedListingPage(html: string): boolean {
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]
+/** The page's title, or its opening text when there is no title tag. */
+export function listingPageTitle(html: string): string {
+  return /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]
     ?? /^Title:\s*(.*)$/im.exec(html)?.[1] ?? html.slice(0, 180);
-  return /access denied|just a moment|page not found|captcha|security check|403 forbidden|404 not found|attention required/i.test(title)
+}
+
+/**
+ * No usable listing on this page — a bot check, a removed post, or a login
+ * wall. All three mean "take no photo from here", which is all this module
+ * needs; WHY the page was unusable is a different question, answered by
+ * `classifyPageProblem` in scrape-classify, because a visitor told "the site
+ * blocked us" about their own deleted Craigslist post has been told the wrong
+ * thing. The name is kept — every caller means "is this page unusable".
+ */
+export function blockedListingPage(html: string): boolean {
+  const title = listingPageTitle(html);
+  return blockedPage(title) || expiredListingPage(title) || loginWallPage(title)
     || /cf-challenge|Target URL returned error/i.test(html);
 }
 

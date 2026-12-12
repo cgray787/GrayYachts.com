@@ -3,7 +3,7 @@
 import type { DragEvent } from "react";
 import { GripVertical, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { YachtListing } from "@/lib/yacht-catalog";
+import { displayYear, type YachtListing } from "@/lib/yacht-catalog";
 import { YachtImage } from "./yacht-image";
 
 /**
@@ -58,7 +58,7 @@ export function CatalogCard({
           {yacht.name}
         </p>
         <p className="truncate text-xs text-text-secondary">
-          {yacht.builder} &middot; {yacht.year} &middot; {yacht.price}
+          {[yacht.builder, displayYear(yacht.year), yacht.price].filter(Boolean).join(" · ")}
         </p>
       </div>
 

@@ -33,7 +33,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
 it("still answers 400 without a url or for a private host, without consulting the limiter", async () => {
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: await limiterSeeded(0) } } as never);
-  expect(await (await GET(new NextRequest(base))).json()).toEqual({ error: "Missing url parameter" });
+  expect(await (await GET(new NextRequest(base))).json()).toEqual({ error: "Missing url parameter", code: "invalid_url" });
   expect((await GET(new NextRequest(`${base}?url=${encodeURIComponent("http://169.254.169.254/latest")}`))).status).toBe(400);
   expect(getCloudflareContext).not.toHaveBeenCalled();
   expect(fetchBoatsGroupListing).not.toHaveBeenCalled();

@@ -17,7 +17,7 @@ export function YachtImage({ yacht, className }: { yacht: YachtListing; classNam
     let active = true;
     repairPhoto(yacht.url, yacht.imageUrl).then(imageUrl => {
       if (active) { setResolved({ id: yacht.id, url: imageUrl }); announcePhoto(yacht.id, imageUrl, yacht.imageUrl); }
-    }).catch(() => { if (active) setMessage('Photo unavailable'); });
+    }).catch(() => { if (active) setMessage('No photo yet'); });
     return () => { active = false; };
   }, [stable, yacht.id, yacht.url, yacht.imageUrl]);
   const retry = async () => {
@@ -56,7 +56,7 @@ export function YachtImage({ yacht, className }: { yacht: YachtListing; classNam
     {visible && (
       /* eslint-disable-next-line @next/next/no-img-element */
       <img key={src} src={src} alt={yacht.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover"
-        onError={() => { setFailed(src); setMessage('Photo unavailable'); }} />
+        onError={() => { setFailed(src); setMessage('No photo yet'); }} />
     )}
   </div>;
 }

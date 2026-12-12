@@ -1,6 +1,5 @@
 "use client";
 
-import { canonicalListingUrl } from "@/lib/yacht-photo-candidates";
 import { ScreenshotImport } from "@/components/yachts/screenshot-import";
 import { useCatalogPhotoUpdates, repairPhoto } from "@/components/yachts/use-catalog-photo-updates";
 
@@ -21,12 +20,19 @@ import {
 import { cn } from "@/lib/utils";
 import {
   type YachtListing,
+  type Winner,
   SLOTS_KEY,
   loadCatalog,
   saveCatalog,
   scrapeYachtFromUrl,
   listingFromScrapeResult,
   comparePrice,
+  compareFieldWinner,
+  validateListingUrl,
+  isSameListing,
+  friendlyScrapeError,
+  displayYear,
+  ScrapeError,
 } from "@/lib/yacht-catalog";
 import { YachtImage } from "@/components/yachts/yacht-image";
 import { ToolShell } from "@/components/yachts/tool-shell";
@@ -36,14 +42,6 @@ import { CatalogStrip } from "@/components/yachts/catalog-strip";
 /* ------------------------------------------------------------------ */
 /*  Comparison helpers                                                 */
 /* ------------------------------------------------------------------ */
-
-type Winner = "a" | "b" | "tie";
-
-function compareSpec(a: number, b: number, lowerIsBetter = false): Winner {
-  if (a === b) return "tie";
-  if (lowerIsBetter) return a < b ? "a" : "b";
-  return a > b ? "a" : "b";
-}
 
 interface SpecField {
   label: string;
@@ -64,6 +62,39 @@ const SPEC_FIELDS: SpecField[] = [
   { label: "Location", key: "location", numKey: "location", isLocation: true },
 ];
 
+/**
+ * Maps a displayed spec row to the contract's estimatedFields keys. Most rows
+ * are 1:1 with their numKey, but "Cabins" renders both cabins and guests in
+ * one row, so either key being estimated marks the whole row.
+ */
+const ESTIMATE_KEYS: Partial<Record<string, string[]>> = {
+  cabins: ["cabins", "guests"],
+};
+
+/** True when this field's value on this yacht was estimated, not read from the listing. */
+function isEstimated(yacht: YachtListing, field: SpecField): boolean {
+  const estimated = yacht.estimatedFields ?? [];
+  const keys = ESTIMATE_KEYS[field.numKey as string] ?? [field.numKey as string, field.key as string];
+  return keys.some(key => estimated.includes(key));
+}
+
+/** "Viking · Sportfisher · 2024", marking an estimated year/type with "(est.)". */
+function builderSubtitle(yacht: YachtListing): string {
+  const typeLabel = (yacht.estimatedFields ?? []).includes("type") ? `${yacht.type} (est.)` : yacht.type;
+  const yearLabel = displayYear(yacht.year);
+  const yearText = yearLabel && (yacht.estimatedFields ?? []).includes("year") ? `${yearLabel} (est.)` : yearLabel;
+  return [yacht.builder, typeLabel, yearText].filter(Boolean).join(" · ");
+}
+
+/** A friendly per-slot error message, plus whether screenshots can recover it (C5). */
+interface SlotError {
+  message: string;
+  recoverable: boolean;
+}
+
+/** Codes screenshot import can actually work around — a link the site itself refuses. */
+const RECOVERABLE_CODES = new Set(["blocked", "login_wall", "upstream"]);
+
 
 /**
  * Read-only spec row. Compare Yachts is a *reference* surface: every
@@ -77,12 +108,14 @@ function SpecRow({
   winner,
   side,
   isLocation,
+  estimated,
 }: {
   label: string;
   value: string;
   winner?: Winner;
   side: "a" | "b";
   isLocation?: boolean;
+  estimated?: boolean;
 }) {
   const isWinner = winner === side;
   const isLoser = winner !== undefined && winner !== "tie" && winner !== side;
@@ -106,6 +139,14 @@ function SpecRow({
         <span>{value}</span>
         {isWinner && !isLocation && (
           <span className="ml-1.5 text-[10px] text-success">&#9650;</span>
+        )}
+        {estimated && (
+          <span
+            className="ml-1.5 rounded-full bg-text-secondary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-text-secondary"
+            title="Not stated on the listing — estimated"
+          >
+            Estimate
+          </span>
         )}
       </span>
     </div>
@@ -226,7 +267,9 @@ function ComparisonTable({
   left: YachtListing;
   right: YachtListing;
 }) {
-  // Oriented left-vs-right, matching winnerColor's "a"/"b" sides below.
+  // Oriented left-vs-right, matching winnerColor's "a"/"b" sides below. A
+  // "sold" price (0, "Sold") never wins — compareFieldWinner already treats
+  // 0 as missing.
   const priceWinner = comparePrice(left.priceNum, right.priceNum);
 
   const winnerColor = (winner: Winner, side: "a" | "b") =>
@@ -247,13 +290,18 @@ function ComparisonTable({
               <span className={cn("absolute left-2 top-2 z-10 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm", yacht.sourceBadgeColor)}>
                 {yacht.source}
               </span>
+              {yacht.listingStatus === "sold" && (
+                <span className="absolute right-2 top-2 z-10 rounded-full bg-error/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">
+                  Sold
+                </span>
+              )}
             </div>
             <div className="px-3 py-2">
               <p className="font-[family-name:var(--font-cormorant)] text-base font-light text-text-primary truncate">
                 {yacht.name}
               </p>
               <p className="text-[11px] text-text-secondary truncate">
-                {yacht.builder} &middot; {yacht.type} &middot; {yacht.year}
+                {builderSubtitle(yacht)}
               </p>
             </div>
           </div>
@@ -280,22 +328,27 @@ function ComparisonTable({
             const rightVal = String(right[field.key]);
             const leftNum = typeof left[field.numKey] === "number" ? (left[field.numKey] as number) : 0;
             const rightNum = typeof right[field.numKey] === "number" ? (right[field.numKey] as number) : 0;
+            const leftEstimated = isEstimated(left, field);
+            const rightEstimated = isEstimated(right, field);
 
-            let winner: Winner | undefined;
-            if (!field.isLocation && leftNum !== 0 && rightNum !== 0) {
-              winner = compareSpec(leftNum, rightNum, field.lowerIsBetter);
-            }
+            const winner: Winner = field.isLocation ? "tie" : compareFieldWinner(leftNum, rightNum, {
+              lowerIsBetter: field.lowerIsBetter,
+              mineEstimated: leftEstimated,
+              theirsEstimated: rightEstimated,
+            });
 
             return (
               <tr key={field.label} className="border-t border-border/50">
                 <td className="px-3 py-2.5 text-xs text-text-secondary">{field.label}</td>
-                <td className={cn("px-2 py-2.5 text-center text-xs truncate", field.isLocation ? "text-gold" : winner ? winnerColor(winner, "a") : "text-text-primary")}>
+                <td className={cn("px-2 py-2.5 text-center text-xs truncate", field.isLocation ? "text-gold" : winner !== "tie" ? winnerColor(winner, "a") : "text-text-primary")}>
                   {field.isLocation && <MapPin className="mr-0.5 inline h-3 w-3" />}
                   {leftVal}
+                  {leftEstimated && <span className="ml-1 text-[9px] uppercase tracking-wide text-text-secondary">(est.)</span>}
                 </td>
-                <td className={cn("px-2 py-2.5 text-center text-xs truncate", field.isLocation ? "text-gold" : winner ? winnerColor(winner, "b") : "text-text-primary")}>
+                <td className={cn("px-2 py-2.5 text-center text-xs truncate", field.isLocation ? "text-gold" : winner !== "tie" ? winnerColor(winner, "b") : "text-text-primary")}>
                   {field.isLocation && <MapPin className="mr-0.5 inline h-3 w-3" />}
                   {rightVal}
+                  {rightEstimated && <span className="ml-1 text-[9px] uppercase tracking-wide text-text-secondary">(est.)</span>}
                 </td>
               </tr>
             );
@@ -348,7 +401,8 @@ function ComparisonCard({
   /* Relative to THIS card: "a" means this yacht is the cheaper one. The badge
      used to test `priceWinner === side`, but "b" means the *other* boat won —
      so the right-hand card rendered "(lower)" exactly when it lost, and both
-     cards claimed the lower price at once. */
+     cards claimed the lower price at once. A sold listing's price is 0/"Sold"
+     and never wins or loses — comparePrice already treats 0 as missing. */
   const priceVerdict = comparePrice(yacht.priceNum, other.priceNum);
   const thisYachtIsCheaper = priceVerdict === "a";
 
@@ -389,6 +443,11 @@ function ComparisonCard({
         >
           {yacht.source}
         </span>
+        {yacht.listingStatus === "sold" && (
+          <span className="absolute right-4 top-4 z-10 rounded-full bg-error/90 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-white backdrop-blur-sm">
+            Sold
+          </span>
+        )}
       </div>
 
       {/* Content */}
@@ -397,7 +456,7 @@ function ComparisonCard({
           {yacht.name}
         </h2>
         <p className="mt-1 text-sm text-text-secondary">
-          {yacht.builder} &middot; {yacht.type} &middot; {yacht.year}
+          {builderSubtitle(yacht)}
         </p>
 
         {/* Price */}
@@ -415,11 +474,16 @@ function ComparisonCard({
             {yacht.price}
           </span>
           <span className="ml-2 text-xs text-text-secondary">
-            asking price
+            {yacht.listingStatus === "sold" ? "no longer for sale" : "asking price"}
             {thisYachtIsCheaper && (
               <span className="ml-1 text-success">(lower)</span>
             )}
           </span>
+          {yacht.listingStatus === "sold" && yacht.lastAskingPrice && (
+            <p className="mt-1 text-xs text-text-secondary">
+              Last asking price: {yacht.lastAskingPrice}
+            </p>
+          )}
         </div>
 
         {/* Spec rows */}
@@ -428,14 +492,18 @@ function ComparisonCard({
             const val = String(yacht[field.key]);
             const myNum = typeof yacht[field.numKey] === "number" ? (yacht[field.numKey] as number) : 0;
             const otherNum = typeof other[field.numKey] === "number" ? (other[field.numKey] as number) : 0;
+            const myEstimated = isEstimated(yacht, field);
+            const otherEstimated = isEstimated(other, field);
 
-            let winner: Winner | undefined;
-            if (!field.isLocation && typeof yacht[field.numKey] === "number") {
-              // Compare this card's value vs the other card's value
-              // Result "a" means first arg wins => this card wins => side wins
-              const raw = compareSpec(myNum, otherNum, field.lowerIsBetter);
-              winner = raw === "a" ? side : raw === "b" ? (side === "a" ? "b" : "a") : "tie";
-            }
+            // Compare this card's value vs the other card's value, then
+            // reorient the result ("a"/"b" of the raw compare) onto which
+            // SIDE of the page this card actually renders on.
+            const raw = field.isLocation ? "tie" : compareFieldWinner(myNum, otherNum, {
+              lowerIsBetter: field.lowerIsBetter,
+              mineEstimated: myEstimated,
+              theirsEstimated: otherEstimated,
+            });
+            const winner: Winner = raw === "a" ? side : raw === "b" ? (side === "a" ? "b" : "a") : "tie";
 
             return (
               <SpecRow
@@ -445,6 +513,7 @@ function ComparisonCard({
                 winner={winner}
                 side={side}
                 isLocation={field.isLocation}
+                estimated={myEstimated}
               />
             );
           })}
@@ -513,7 +582,7 @@ function RecentDropdown({
                     {yacht.name}
                   </p>
                   <p className="truncate text-[11px] text-text-secondary">
-                    {yacht.builder} &middot; {yacht.year} &middot; {yacht.price}
+                    {[yacht.builder, displayYear(yacht.year), yacht.price].filter(Boolean).join(" · ")}
                   </p>
                 </div>
                 <span
@@ -563,11 +632,27 @@ export default function CompareYachtsPage() {
   const [urlRight, setUrlRight] = useState("");
   const [loadingLeft, setLoadingLeft] = useState(false);
   const [loadingRight, setLoadingRight] = useState(false);
-  const [slotErrors, setSlotErrors] = useState<Partial<Record<"a" | "b", string>>>({});
+  const [slotErrors, setSlotErrors] = useState<Partial<Record<"a" | "b", SlotError>>>({});
   const [scrapeError, setScrapeError] = useState<string | null>(null);
   const [openRecentSlot, setOpenRecentSlot] = useState<"a" | "b" | null>(null);
   const recentRefA = useRef<HTMLDivElement | null>(null);
   const recentRefB = useRef<HTMLDivElement | null>(null);
+  // Belt-and-suspenders against double submission: React state updates are
+  // async, so two Enter presses (or a drop + an Enter) in the same tick can
+  // both read loadingLeft/loadingRight as false and both start a scrape. A
+  // plain ref updates synchronously, so the second call always sees it.
+  const inFlightRef = useRef<Record<"a" | "b", boolean>>({ a: false, b: false });
+  // Mirrors urlLeft/urlRight synchronously (state updates are async) so the
+  // same-boat-twice check can see what's in the OTHER box even before it has
+  // been submitted — e.g. pasting the identical link into both fields then
+  // clicking Compare once, which fires both loads in the same tick.
+  const rawUrlRef = useRef<Record<"a" | "b", string>>({ a: "", b: "" });
+  // Set when a link import fails in a way screenshots can recover from
+  // (blocked / login_wall / upstream) — opens the screenshot importer with
+  // the failed link prefilled. `nonce` forces the effect to re-fire even if
+  // the same URL/side fails twice in a row.
+  const [autoOpenImport, setAutoOpenImport] = useState<{ url: string; side: "a" | "b"; nonce: number } | null>(null);
+  const autoOpenNonceRef = useRef(0);
   // Header-level catalog dropdown — quick read-only view of the catalog
   // anchored to the page title, so the user can pin LEFT/RIGHT without
   // scrolling. The full management UI lives at /catalog.
@@ -609,6 +694,35 @@ export default function CompareYachtsPage() {
     ) => {
       const trimmed = url.trim();
       if (!trimmed) return;
+      // Ref-based guard: state (loadingLeft/loadingRight) updates async, so
+      // two Enter presses in the same tick both see "not loading" and both
+      // fire a scrape. The ref is read-then-written synchronously here.
+      if (inFlightRef.current[slot]) return;
+      inFlightRef.current[slot] = true;
+
+      const validated = validateListingUrl(trimmed);
+      if (!validated.ok) {
+        setSlotErrors(previous => ({ ...previous, [slot]: { message: validated.message, recoverable: false } }));
+        inFlightRef.current[slot] = false;
+        return;
+      }
+
+      // Never let a visitor compare a boat against itself. Two cases:
+      // (1) the other slot already holds a resolved yacht with this link —
+      //     catalog lookup catches that; (2) the other box has the SAME
+      //     pasted text and hasn't resolved yet (the common "pasted the
+      //     same link twice" case) — the raw-url ref, updated synchronously
+      //     by both inputs' onChange, catches that one.
+      const otherId = slot === "a" ? rightId : leftId;
+      const otherYacht = catalog.find(y => y.id === otherId);
+      const otherRawUrl = slot === "a" ? rawUrlRef.current.b : rawUrlRef.current.a;
+      const clashesWithCatalog = otherYacht && isSameListing(otherYacht.url, validated.url);
+      const clashesWithPendingInput = !otherYacht && otherRawUrl && isSameListing(otherRawUrl, validated.url);
+      if (clashesWithCatalog || clashesWithPendingInput) {
+        setSlotErrors(previous => ({ ...previous, [slot]: { message: "Pick two different boats.", recoverable: false } }));
+        inFlightRef.current[slot] = false;
+        return;
+      }
 
       // A new request replaces this slot, not the saved catalog. Failed links
       // must never leave an unrelated yacht looking like the imported result.
@@ -616,16 +730,14 @@ export default function CompareYachtsPage() {
       setSlotErrors(previous => ({ ...previous, [slot]: undefined }));
       setLoadingFn(true);
       try {
-        const parsed = new URL(trimmed);
-        if (!["https:", "http:"].includes(parsed.protocol)) throw new Error("Enter an https:// listing URL.");
-        const existingMatch = catalog.find(y => canonicalListingUrl(y.url) === canonicalListingUrl(trimmed));
+        const existingMatch = catalog.find(y => isSameListing(y.url, validated.url));
         let yacht: YachtListing;
         const recoveredPhoto = existingMatch?.imageUrl
           ? await repairPhoto(existingMatch.url, existingMatch.imageUrl).catch(() => null) : null;
         if (existingMatch && recoveredPhoto) {
           yacht = { ...existingMatch, imageUrl: recoveredPhoto };
         } else {
-          const imported = await scrapeYachtFromUrl(trimmed);
+          const imported = await scrapeYachtFromUrl(validated.url);
           yacht = existingMatch ? { ...imported, id: existingMatch.id } : imported;
           // Refresh broken old imports while preserving deliberate user edits.
           for (const field of existingMatch?.edited ?? []) {
@@ -634,19 +746,28 @@ export default function CompareYachtsPage() {
           yacht.edited = existingMatch?.edited ?? [];
         }
         setCatalog(previous => {
-          const match = previous.find(y => canonicalListingUrl(y.url) === canonicalListingUrl(trimmed));
+          const match = previous.find(y => isSameListing(y.url, validated.url));
           const selectedId = match?.id ?? yacht.id;
           if (slot === "a") setLeftId(selectedId); else setRightId(selectedId);
           return match ? previous.map(y => y.id === match.id ? { ...yacht, id: match.id } : y) : [...previous, yacht];
         });
         setUrlFn("");
+        rawUrlRef.current[slot] = "";
       } catch (err) {
-        setSlotErrors(previous => ({ ...previous, [slot]: err instanceof Error ? err.message : "Could not load this listing." }));
+        const code = err instanceof ScrapeError ? err.code : undefined;
+        const message = err instanceof Error ? err.message : friendlyScrapeError("upstream");
+        const recoverable = code !== undefined && RECOVERABLE_CODES.has(code);
+        setSlotErrors(previous => ({ ...previous, [slot]: { message, recoverable } }));
+        if (recoverable) {
+          autoOpenNonceRef.current += 1;
+          setAutoOpenImport({ url: validated.url, side: slot, nonce: autoOpenNonceRef.current });
+        }
       } finally {
         setLoadingFn(false);
+        inFlightRef.current[slot] = false;
       }
     },
-    [catalog]
+    [catalog, leftId, rightId]
   );
 
   // Deep link: the public homepage hands us a listing URL as ?add=<url> so a
@@ -668,12 +789,17 @@ export default function CompareYachtsPage() {
       void (async () => {
         try {
           const response = await fetch(`/api/import-yacht-screenshots?id=${encodeURIComponent(savedImport)}`);
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error ?? 'Could not load saved yacht.');
-          const yacht = listingFromScrapeResult(data, data.url);
+          let data: Record<string, unknown>;
+          try {
+            data = await response.json();
+          } catch {
+            throw new Error('Could not load saved yacht.');
+          }
+          if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load saved yacht.');
+          const yacht = listingFromScrapeResult(data as never, data.url as string);
           setCatalog(previous => {
             // Opening a saved link must never overwrite a visitor's edits.
-            const existing = previous.find(item => item.url === yacht.url);
+            const existing = previous.find(item => isSameListing(item.url, yacht.url));
             setLeftId(existing?.id ?? yacht.id);
             return existing ? previous : [...previous, yacht];
           });
@@ -692,7 +818,11 @@ export default function CompareYachtsPage() {
 
     // Fill whichever slot is still empty; default to the left.
     const slot: "a" | "b" = leftId && !rightId ? "b" : "a";
-    void loadUrlToSlot(incoming, slot, () => {}, () => {});
+    // Wire the real setters so the spinner actually shows while this
+    // deep-linked import runs, same as a pasted URL would.
+    const setLoadingFn = slot === "a" ? setLoadingLeft : setLoadingRight;
+    const setUrlFn = slot === "a" ? setUrlLeft : setUrlRight;
+    void loadUrlToSlot(incoming, slot, setLoadingFn, setUrlFn);
     // Intentionally mount-only: the ref guard makes re-runs a no-op anyway.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -828,7 +958,7 @@ export default function CompareYachtsPage() {
                     aria-label="Yacht 1 listing URL"
                     disabled={loadingLeft || loadingRight}
                     value={urlLeft}
-                    onChange={(e) => setUrlLeft(e.target.value)}
+                    onChange={(e) => { rawUrlRef.current.a = e.target.value; setUrlLeft(e.target.value); }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && urlLeft.trim())
                         loadUrlToSlot(urlLeft, "a", setLoadingLeft, setUrlLeft);
@@ -862,6 +992,7 @@ export default function CompareYachtsPage() {
                     onPick={(yacht) => {
                       handleAssign(yacht.id, "a");
                       setUrlLeft("");
+                      rawUrlRef.current.a = "";
                       setOpenRecentSlot(null);
                     }}
                   />
@@ -889,7 +1020,7 @@ export default function CompareYachtsPage() {
                     aria-label="Yacht 2 listing URL"
                     disabled={loadingLeft || loadingRight}
                     value={urlRight}
-                    onChange={(e) => setUrlRight(e.target.value)}
+                    onChange={(e) => { rawUrlRef.current.b = e.target.value; setUrlRight(e.target.value); }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && urlRight.trim())
                         loadUrlToSlot(urlRight, "b", setLoadingRight, setUrlRight);
@@ -923,6 +1054,7 @@ export default function CompareYachtsPage() {
                     onPick={(yacht) => {
                       handleAssign(yacht.id, "b");
                       setUrlRight("");
+                      rawUrlRef.current.b = "";
                       setOpenRecentSlot(null);
                     }}
                   />
@@ -956,7 +1088,9 @@ export default function CompareYachtsPage() {
 
           <div aria-live="polite" className="mt-3 space-y-2">
             {(["a", "b"] as const).map(slot => slotErrors[slot] && <p key={slot} role="alert" className="text-sm text-error">
-              Yacht {slot === "a" ? "1" : "2"}: {slotErrors[slot]} Your previously saved yachts are still below.
+              Yacht {slot === "a" ? "1" : "2"}: {slotErrors[slot]!.message}
+              {/* Only true when there's actually something below to point at. */}
+              {catalog.length > 0 && " Your previously saved yachts are still below."}
             </p>)}
             {(loadingLeft || loadingRight) && <p className="text-sm text-gold">Reading listing details and saving photos…</p>}
           </div>
@@ -975,21 +1109,26 @@ export default function CompareYachtsPage() {
           </div>
         </div>
 
-        <ScreenshotImport suggestedUrl={urlLeft || urlRight} onImport={(yacht, side) => {
-          setSlotErrors(previous => ({ ...previous, [side]: undefined }));
-          if (side === "a") setUrlLeft(""); else setUrlRight("");
-          setCatalog(previous => {
-            const existing = previous.find(item => item.url === yacht.url);
-            const merged = existing ? { ...yacht, id: existing.id } : yacht;
-            if (existing) for (const field of existing.edited ?? []) {
-              if (field in existing) Object.assign(merged, { [field]: existing[field as keyof YachtListing] });
-            }
-            merged.edited = existing?.edited ?? [];
-            if (side === 'a') setLeftId(merged.id); else setRightId(merged.id);
-            return existing ? previous.map(item => item.id === existing.id ? merged : item) : [...previous, merged];
-          });
-          setScrapeError(null);
-        }} />
+        <ScreenshotImport
+          suggestedUrl={urlLeft || urlRight}
+          autoOpen={autoOpenImport}
+          onImport={(yacht, side) => {
+            setSlotErrors(previous => ({ ...previous, [side]: undefined }));
+            if (side === "a") setUrlLeft(""); else setUrlRight("");
+            rawUrlRef.current[side] = "";
+            setCatalog(previous => {
+              const existing = previous.find(item => isSameListing(item.url, yacht.url));
+              const merged = existing ? { ...yacht, id: existing.id } : yacht;
+              if (existing) for (const field of existing.edited ?? []) {
+                if (field in existing) Object.assign(merged, { [field]: existing[field as keyof YachtListing] });
+              }
+              merged.edited = existing?.edited ?? [];
+              if (side === 'a') setLeftId(merged.id); else setRightId(merged.id);
+              return existing ? previous.map(item => item.id === existing.id ? merged : item) : [...previous, merged];
+            });
+            setScrapeError(null);
+          }}
+        />
         <CatalogStrip
           catalog={catalog}
           leftId={leftId}

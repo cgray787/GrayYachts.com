@@ -8,6 +8,25 @@ import { NextRequest, NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, SCRAPE_LIMIT } from "@/lib/rate-limit";
 import { jev, jevAvailable } from "@/lib/jev";
 import { applyVerification, buildVerifyQuestions, buildVerifyState, htmlToText } from "@/lib/scrape-verify";
+import { assertPublicHttpUrl } from "@/lib/scrape-shared";
+import { FIRECRAWL_SCRAPE_URL } from "@/lib/scrape-providers";
+import {
+  blockedPage,
+  cityStateLocation,
+  classifyPageProblem,
+  cleanLocation,
+  cleanYear,
+  dedupeAdjacentTokens,
+  ERROR_MESSAGE,
+  ERROR_STATUS,
+  maskGeneratorHours,
+  parseFeetInches,
+  ScrapeError,
+  soldListingPage,
+  stripTrailingYearTail,
+  type ErrorCode,
+} from "@/lib/scrape-classify";
+import { isOwnUrl, ownFleetListing } from "@/lib/scrape-own-fleet";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -45,7 +64,32 @@ interface ScrapedYacht {
   flags: string[];
   /** Coarse confidence rollup for at-a-glance UI badges. */
   confidence: "high" | "medium" | "low";
+  /**
+   * Field keys whose value did NOT come from the listing itself — builder
+   * profile estimates, length inferred from a model number, the generic
+   * model spec database, or a default. The client labels these so a visitor
+   * can see which figures are ours rather than the broker's; the values stay
+   * in the payload because a labelled estimate is still useful for a
+   * side-by-side, while a silently-estimated one is a lie.
+   */
+  estimatedFields?: EstimatedField[];
+  /** "sold" when the page presents the boat as sold / pending / off market. */
+  listingStatus?: "active" | "sold";
+  /** The figure a sold listing still displays, kept out of `price`. */
+  lastAskingPrice?: string;
 }
+
+/** Data fields that can carry an estimated rather than a published value. */
+type EstimatedField =
+  | "beam"
+  | "maxSpeed"
+  | "cabins"
+  | "guests"
+  | "range"
+  | "engine"
+  | "length"
+  | "year"
+  | "type";
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -264,7 +308,18 @@ function extractLength(html: string, jsonLd: Record<string, unknown> | null): { 
   return { ft: null, m: null };
 }
 
+/** Labels a page uses for the beam, shared by the HTML and markdown passes. */
+const BEAM_LABEL = /beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width/;
+
 function extractBeam(html: string): { ft: number | null; m: number | null } {
+  /* Feet-and-inches first: brokerage spec tables write "Beam: 15 ft 5 in"
+     and the plain-number patterns below silently drop the inches, turning
+     Denison's 15'5" into a flat 15 ft. Run it over the text rather than the
+     markup — the label and the figure sit in adjacent <td>s, so the tags
+     between them have to go first. */
+  const fi = parseFeetInches(htmlToText(html), BEAM_LABEL, { min: 3, max: 80 });
+  if (fi) return { ft: fi, m: ftToM(fi) };
+
   const ftMatch = firstMatch(html,
     /(?:beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width)[^>]{0,40}?[:\-=]?\s*(\d+(?:\.\d+)?)\s*(?:'|ft\b|feet\b|foot\b)/i,
     /(?:beam|width)\D{0,30}(\d+(?:\.\d+)?)\s*(?:'|ft\b)/i,
@@ -342,9 +397,21 @@ function extractEngine(html: string): string | null {
 }
 
 function extractEngineHours(html: string): number | null {
+  /* Mask generator figures first. A genset runs on its own clock, and the
+     loose "(number) hours" fallback below cannot tell the two apart: on the
+     Denison 55S the only hours printed were "Generator Hours: 1,052", and
+     they were imported as the engine hours — the single number a buyer uses
+     to judge how much propulsion life is left.
+
+     Strip the markup BEFORE masking. A spec table puts the label and the
+     figure in adjacent cells, and on a real page those carry class
+     attributes (`<td class="spec-value">`) that push the gap past what the
+     mask will span — so masking raw HTML let the genset figure through on
+     exactly the pages this protects. */
+  const text = maskGeneratorHours(htmlToText(html));
   // Require the "engine hours" or "hours on engine(s)" phrasing to avoid picking up
   // "24 hours" or "open 24 hours" in disclaimers/footers.
-  const s = firstMatch(html,
+  const s = firstMatch(text,
     /engine\s*hours?[^>]{0,20}?[:\-=]?\s*(\d[\d,]*)/i,
     /hours?\s*(?:on\s*(?:the\s*)?engines?|of\s*use)[^>]{0,10}?[:\-=]?\s*(\d[\d,]*)/i,
     /(\d[\d,]*)\s*(?:engine\s*)?hours?\b/i,
@@ -394,7 +461,12 @@ function extractLocation(html: string, jsonLd: Record<string, unknown> | null): 
   const s = firstMatch(html,
     /(?:location|located|port)[^>]*?[:\-]\s*([A-Z][^<,]{2,40}(?:,\s*[A-Z]{2})?)/i,
   );
-  return s;
+  if (s) return cleanLocation(s);
+  /* Nothing labelled. A plain "Fort Lauderdale, Florida" in the listing
+     header is still unambiguously where the boat lies — Denison prints it
+     with no "Location:" label at all, so the 55S reported no location
+     despite naming its city twice on the page. */
+  return cityStateLocation(htmlToText(html));
 }
 
 function extractImage(html: string, og: Record<string, string>, jsonLd: Record<string, unknown> | null): string | null {
@@ -535,20 +607,30 @@ function parseUrlSlug(url: string): Partial<ScrapedYacht> {
       // Find model text after builder in slug
       const builderIdx = slug.indexOf(result.builder.toLowerCase().replace(/ /g, "-"));
       if (builderIdx >= 0) {
-        const afterBuilder = slug.slice(builderIdx + result.builder.length)
+        /* Slugs repeat and over-share. United Yacht writes the length twice
+           ("...Viking-54-54-Convertible-NOMAD") and Denison appends the year
+           and the city ("...Azimut-55s-2018-Fort-Lauderdale-Florida"), which
+           together produced the model "55s 2018 Fort Lauderdale" and the name
+           "2024 Viking 54 54 Convertible Nomad". Drop the listing metadata
+           tail, then collapse adjacent duplicates. */
+        const tail = slug.slice(builderIdx + result.builder.length)
           .replace(/^[-\s]+/, "")
           .split(/[-\s]+/)
-          .filter(p => !/^\d{7,}$/.test(p)) // remove listing IDs
-          .slice(0, 4)
-          .join(" ");
-        if (afterBuilder.trim().length > 0) {
-          const modelStr = afterBuilder.trim().split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
+          .filter(Boolean)
+          .filter(p => !/^\d{7,}$/.test(p)); // remove listing IDs
+        const modelTokens = dedupeAdjacentTokens(
+          stripTrailingYearTail(tail, new Date().getFullYear() + 2),
+        ).slice(0, 4);
+        if (modelTokens.length > 0) {
+          const modelStr = modelTokens.map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
           if (modelStr) result.model = modelStr;
         }
       }
-      result.name = [result.year, result.builder, result.model].filter(Boolean).join(" ");
+      result.name = dedupeAdjacentTokens(
+        [result.year, result.builder, result.model].filter(Boolean).join(" ").split(/\s+/),
+      ).join(" ");
     } else if (nonNumericParts.length > 0) {
-      result.name = nonNumericParts
+      result.name = dedupeAdjacentTokens(nonNumericParts)
         .slice(0, 5)
         .filter(p => !/^\d{6,}$/.test(p))
         .map(w => w[0]?.toUpperCase() + w.slice(1))
@@ -616,6 +698,12 @@ interface FetchResult {
   firecrawlImageUrl?: string | null;
   firecrawlScreenshot?: string | null;
   firecrawlExtract?: FirecrawlExtract | null;
+  /**
+   * Why no usable page came back, when we could tell. Carried out of the
+   * fetch chain so the handler can answer "expired" or "login_wall" instead
+   * of blaming the site for blocking us.
+   */
+  problem?: ErrorCode | null;
 }
 
 const YACHT_EXTRACT_SCHEMA = {
@@ -643,54 +731,134 @@ const YACHT_EXTRACT_SCHEMA = {
   },
 };
 
+const FIRECRAWL_PROMPT =
+  "This is a yacht/boat listing page. Extract ALL available specifications for THIS specific yacht. Look EVERYWHERE on the page: specification tables, sidebars, collapsed/tabbed sections (Specs, Features, Details, Equipment), AND the long-form prose description — descriptions sometimes state cruising speed, range, or engine in sentences. The length is LOA or Length Overall (convert meters to feet if needed). Beam is the width. Engine: capture the exact count + make + model + total HP as printed on the page (e.g. preserve quad/triple/twin/single — do not collapse a quad into a twin). Engine hours means hours on the propulsion engines — NEVER report generator or genset hours as engine hours. Cabins = staterooms. Guests = sleeping capacity. maxSpeed and range can appear anywhere in description text — but only capture them if they are explicitly stated for THIS yacht; never guess or use a typical value. imageUrl MUST be the URL of the hero/primary photo of THIS yacht (from the photo gallery); never a logo, icon, or placeholder. Return null for any field genuinely not mentioned — do NOT return 0, empty strings, placeholder values, or invented numbers.";
+
+/**
+ * Firecrawl v2 request body.
+ *
+ * v1 was switched off on 2026-12-10 and now answers 410 ENDPOINT_REMOVED, so
+ * every Firecrawl-dependent site (YachtWorld, Boat Trader, boats.com) failed
+ * in about a second and the catch below reported it as the site blocking us.
+ * v2 renames two things: structured extraction moved from a sibling
+ * `extract` key into `formats` as `{type:"json"}` (answering in `data.json`,
+ * not `data.extract`), and the `screenshot@fullPage` string became
+ * `{type:"screenshot", fullPage:true}`.
+ */
+export function firecrawlV2Body(url: string) {
+  return {
+    url,
+    formats: [
+      { type: "json" as const, prompt: FIRECRAWL_PROMPT, schema: YACHT_EXTRACT_SCHEMA },
+      // Viewport-only screenshots cut off the spec table on tall listing
+      // pages (YachtWorld, BoatTrader, etc all place specs below the hero
+      // image), which forced Claude vision to fall back on prompt examples
+      // and hallucinate. Full-page gives vision the same scroll the buyer
+      // sees.
+      { type: "screenshot" as const, fullPage: true },
+      "html",
+      "markdown",
+    ],
+  };
+}
+
+/**
+ * The part of a page worth classifying: its title plus the opening visible
+ * text.
+ *
+ * Classifying a whole HTML document is how a healthy listing gets called
+ * expired — "Page not found" sits in an inlined i18n bundle or a hidden
+ * client-side error template on plenty of working pages, and a tombstone
+ * announces itself in the title and the first screenful, never only in a
+ * script tag 40 kB down.
+ */
+export function classificationSurface(html: string): string {
+  if (!html) return "";
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]
+    ?? /^Title:\s*(.*)$/im.exec(html)?.[1] ?? "";
+  /* Scripts and styles are page machinery, not the message to the reader —
+     and they are exactly where the false "page not found" strings live. */
+  const body = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${title}\n${body.slice(0, 2000)}`;
+}
+
 async function tryFetchHtml(url: string): Promise<FetchResult> {
+  /* The reason the page was unusable, if any strategy worked it out. A
+     deleted Craigslist post and a Facebook login wall both answer 200 with a
+     page, so this survives the loop and beats a bare "blocked".
+
+     It is only ever a reason for FAILING — a later strategy that returns a
+     clean page still wins. Letting it veto subsequent attempts meant one
+     false reading poisoned the whole chain. */
+  let problem: ErrorCode | null = null;
+  const noteProblem = (text: string, status?: number | null) => {
+    const found = classifyPageProblem(classificationSurface(text), status);
+    // Keep the first, most specific finding; "blocked" never overwrites a
+    // known "expired"/"login_wall".
+    if (found && (problem === null || problem === "blocked")) problem = found;
+    return found;
+  };
+
   // Strategy 0: Firecrawl — AI-powered extraction + screenshot
   const firecrawlKey = process.env.FIRECRAWL_API_KEY;
   if (firecrawlKey) {
     try {
-      const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+      const res = await fetch(FIRECRAWL_SCRAPE_URL, {
         method: "POST",
         headers: {
           "Authorization": `Bearer ${firecrawlKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          url,
-          // screenshot@fullPage — viewport-only screenshots cut off the spec
-          // table on tall listing pages (YachtWorld, BoatTrader, etc all
-          // place specs below the hero image), which forced Claude vision
-          // to fall back on prompt examples and hallucinate. Full-page
-          // gives vision the same scroll the buyer sees.
-          formats: ["extract", "screenshot@fullPage", "html", "markdown"],
-          extract: {
-            schema: YACHT_EXTRACT_SCHEMA,
-            prompt: "This is a yacht/boat listing page. Extract ALL available specifications for THIS specific yacht. Look EVERYWHERE on the page: specification tables, sidebars, collapsed/tabbed sections (Specs, Features, Details, Equipment), AND the long-form prose description — descriptions sometimes state cruising speed, range, or engine in sentences. The length is LOA or Length Overall (convert meters to feet if needed). Beam is the width. Engine: capture the exact count + make + model + total HP as printed on the page (e.g. preserve quad/triple/twin/single — do not collapse a quad into a twin). Cabins = staterooms. Guests = sleeping capacity. maxSpeed and range can appear anywhere in description text — but only capture them if they are explicitly stated for THIS yacht; never guess or use a typical value. imageUrl MUST be the URL of the hero/primary photo of THIS yacht (from the photo gallery); never a logo, icon, or placeholder. Return null for any field genuinely not mentioned — do NOT return 0, empty strings, placeholder values, or invented numbers.",
-          },
-        }),
+        body: JSON.stringify(firecrawlV2Body(url)),
         signal: AbortSignal.timeout(30000),
       });
       if (res.ok) {
         const json = await res.json() as {
-          success: boolean;
+          success?: boolean;
           data?: {
             html?: string;
             markdown?: string;
-            extract?: FirecrawlExtract;
+            json?: FirecrawlExtract;
             screenshot?: string;
-            metadata?: { ogImage?: string; title?: string };
+            metadata?: { ogImage?: string; title?: string; statusCode?: number };
           };
         };
         const html = json?.data?.html ?? "";
         const markdown = json?.data?.markdown ?? null;
-        const firecrawlExtract = json?.data?.extract ?? null;
+        const firecrawlExtract = json?.data?.json ?? null;
         const firecrawlImageUrl = json?.data?.metadata?.ogImage ?? null;
         const firecrawlScreenshot = json?.data?.screenshot ?? null;
-        if (blockedListingPage(html) || blockedListingPage(markdown ?? '')
-          || blockedListingPage(json?.data?.metadata?.title ?? '')) throw new Error('Blocked listing');
+        const upstreamStatus = json?.data?.metadata?.statusCode ?? null;
+        const title = json?.data?.metadata?.title ?? "";
+        /* Classify before deciding: the page Firecrawl rendered may be a
+           tombstone, a login wall or a bot check. Only the last of those is
+           the site refusing us. */
+        const found =
+          noteProblem(title, upstreamStatus) ??
+          noteProblem(markdown ?? "") ??
+          noteProblem(html);
+        if (found || blockedListingPage(html) || blockedListingPage(markdown ?? "")
+          || blockedListingPage(title)) throw new Error("Unusable listing page");
         const validHtml = html.length > 500 ? html : null;
         if (!validHtml && !markdown && !firecrawlExtract) throw new Error('Empty listing');
-        return { html: validHtml, markdown, firecrawlExtract, firecrawlImageUrl, firecrawlScreenshot };
+        return { html: validHtml, markdown, firecrawlExtract, firecrawlImageUrl, firecrawlScreenshot, problem };
       }
+      /* A non-ok Firecrawl answer used to vanish into the catch below, which
+         is how the v1 shutdown looked like every site blocking us at once.
+         Log the status and the error code — never the key or the body. */
+      let code: string | undefined;
+      try {
+        const body = await res.json() as { error?: string; code?: string };
+        code = body?.code ?? body?.error;
+      } catch { /* non-JSON error body */ }
+      console.warn(
+        `[scrape-yacht] Firecrawl v2 answered ${res.status}${code ? ` (${String(code).slice(0, 80)})` : ""} — falling back to direct fetch`,
+      );
     } catch { /* fall through to other strategies */ }
   }
 
@@ -700,11 +868,13 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
       headers: FETCH_HEADERS,
       signal: AbortSignal.timeout(8000),
     });
-    if (res.ok) {
-      const html = await res.text();
+    const html = res.ok || res.status === 404 || res.status === 410 ? await res.text() : null;
+    // The listing's own 404/410 is the clearest "this is gone" we ever get.
+    noteProblem(html ?? "", res.status);
+    if (res.ok && html) {
       // Check for Cloudflare challenge pages
       if (html.length > 500 && !blockedListingPage(html)) {
-        return { html };
+        return { html, problem: null };
       }
     }
   } catch { /* try next */ }
@@ -721,8 +891,9 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
     });
     if (res.ok) {
       const html = await res.text();
+      noteProblem(html);
       if (html.length > 500 && !blockedListingPage(html)) {
-        return { html };
+        return { html, problem: null };
       }
     }
   } catch { /* try next */ }
@@ -735,13 +906,14 @@ async function tryFetchHtml(url: string): Promise<FetchResult> {
     });
     if (res.ok) {
       const html = await res.text();
+      noteProblem(html);
       if (html.length > 500 && !blockedListingPage(html)) {
-        return { html };
+        return { html, problem: null };
       }
     }
   } catch { /* try next */ }
 
-  return { html: null };
+  return { html: null, problem };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1374,6 +1546,10 @@ const DEFAULT_YACHT_IMAGES = [
 /* ------------------------------------------------------------------ */
 
 async function scrapeYacht(url: string): Promise<ScrapedYacht> {
+  // Facebook never shows a listing without a login, so a link import can
+  // only ever produce a login page dressed up as a boat. Say so up front
+  // (and spend nothing on Firecrawl/vision) instead of classifying junk.
+  if (/(^|\.)facebook\.com$/i.test(new URL(url).hostname)) throw new ScrapeError("login_wall");
   const source = detectSource(url);
 
   // ALWAYS parse the URL slug first — this never fails
@@ -1391,8 +1567,14 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   // Try to fetch HTML for richer data (but don't fail if blocked)
   const fetchResult = await tryFetchHtml(url);
   let html = fetchResult.html;
+  /* A login wall or a removed listing is not a page we should mine for
+     specs even when some markup came back — Facebook's wall yielded the
+     name "Log in or sign up to view" and a location of "false". */
+  if (fetchResult.problem === "login_wall" || fetchResult.problem === "expired") {
+    throw new ScrapeError(fetchResult.problem);
+  }
   if (!html && !fetchResult.markdown && !fetchResult.firecrawlExtract) {
-    throw new Error("This site blocked automatic import. Open the listing and use “Import from listing screenshots” below.");
+    throw new ScrapeError(fetchResult.problem ?? "blocked");
   }
 
   // Vision extraction: send the Firecrawl screenshot to Claude Haiku 4.5 and
@@ -1431,13 +1613,14 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      such a page as if no HTML came back at all: the URL slug alone usually
      carries the real year, builder and model, so the fallback is better data
      than the challenge page could ever give. */
+  /* One marker list, in scrape-classify. This check used to carry its own
+     near-identical copy, so a new WAF vendor had to be remembered in two
+     regexes that would drift — and the two could disagree about the same
+     page, one deciding the display name while the other decided the error
+     code. */
   const challengeTitle = html ? extractTitle(html) : null;
   const isChallengePage =
-    !!html &&
-    (/security verification|just a moment|are you a human|checking your browser|captcha|access denied|request blocked|enable javascript|attention required|403 forbidden|robot check/i.test(
-      challengeTitle ?? "",
-    ) ||
-      /cf-browser-verification|challenge-platform|px-captcha|_Incapsula_/i.test(html.slice(0, 6000)));
+    !!html && (blockedPage(challengeTitle ?? "") || blockedPage(html.slice(0, 6000)));
 
   if (isChallengePage) {
     console.warn("[scrape-yacht] blocked by a bot check, falling back to URL parsing:", url);
@@ -1512,7 +1695,11 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
         else if (val > 10 && val < 500) { htmlLengthFt = val; htmlLengthM = Math.round(val * 0.3048 * 10) / 10; }
       }
     }
-    // Beam — tolerate "Beam Overall", "Max Beam"
+    // Beam — tolerate "Beam Overall", "Max Beam", and feet-and-inches
+    if (!htmlBeamFt) {
+      const fi = parseFeetInches(md, BEAM_LABEL, { min: 3, max: 80 });
+      if (fi) { htmlBeamFt = fi; htmlBeamM = ftToM(fi); }
+    }
     if (!htmlBeamFt) {
       const bMatch = md.match(/(?:beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width)[:\s|]+(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|')/i)
         ?? md.match(/(?:beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width)[:\s|]+(\d+(?:\.\d+)?)\s*m(?:eter|etre)?s?\b/i);
@@ -1554,11 +1741,12 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
         ?? md.match(/((?:\d+\s*[×x]\s*)?(?:Cat(?:erpillar)?|Volvo(?:\s*Penta)?|MAN|MTU|Cummins|Yanmar|Mercury|MerCruiser|Yamaha|John\s*Deere|Detroit)[^,\n|]{3,60})/i);
       if (eMatch) htmlEngine = eMatch[1].trim();
     }
-    // Engine hours
+    // Engine hours — generator hours masked first; see extractEngineHours.
     if (!htmlEngineHours) {
-      const hMatch = md.match(/engine\s*hours?[:\s|]+(\d[\d,]*)/i)
-        ?? md.match(/hours?\s*(?:on\s*(?:the\s*)?engines?|of\s*use)[:\s|]+(\d[\d,]*)/i)
-        ?? md.match(/(\d[\d,]*)\s*(?:engine\s*)?hours\b/i);
+      const hoursText = maskGeneratorHours(md);
+      const hMatch = hoursText.match(/engine\s*hours?[:\s|]+(\d[\d,]*)/i)
+        ?? hoursText.match(/hours?\s*(?:on\s*(?:the\s*)?engines?|of\s*use)[:\s|]+(\d[\d,]*)/i)
+        ?? hoursText.match(/(\d[\d,]*)\s*(?:engine\s*)?hours\b/i);
       if (hMatch) { const v = parseInt(hMatch[1].replace(/,/g, "")); if (v > 0 && v < 50000) htmlEngineHours = v; }
     }
     // Range
@@ -1571,6 +1759,8 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     if (!htmlLocation || htmlLocation.includes("bgrp.io")) {
       const locMatch = md.match(/(?:location|port|city|marina|berth|lying|currently\s*lying)[:\s|]+([A-Z][a-zA-Z\s,]+(?:,\s*[A-Z]{2})?)/m);
       if (locMatch) { const loc = locMatch[1].trim(); if (loc.length > 2 && loc.length < 60) htmlLocation = loc; }
+      // Unlabelled "Fort Lauderdale, Florida" in the listing header.
+      if (!htmlLocation) htmlLocation = cityStateLocation(md);
     }
     // Type
     if (!htmlType) {
@@ -1721,13 +1911,40 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   // Await vision extraction (kicked off in parallel earlier)
   const vision = await visionPromise;
 
+  /* The page as plain text, computed once: both the sold check and the Jev
+     verification need it, and stripping a large listing page's markup is not
+     free. */
+  const pageAsText = html ? htmlToText(html) : "";
+
   // Merge priority: Vision (Claude Haiku on screenshot) > Firecrawl AI extract > HTML scraped > validated spec database > inferred > URL-parsed > profile > defaults
   const mergedLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? htmlLengthFt ?? trustedSpecLengthFt ?? inferredLengthFt ?? urlData.lengthFt ?? null;
   const mergedLengthM = vision?.lengthM ?? ai?.lengthM ?? htmlLengthM ?? trustedSpecLengthM ?? (mergedLengthFt ? ftToM(mergedLengthFt) : null) ?? urlData.lengthM ?? null;
 
+  /* What the LISTING said, per field, before any of our own estimates are
+     allowed to fill the gap. Kept separate so the payload can declare which
+     figures came from the broker and which are ours: a visitor comparing two
+     boats has no way to tell a published 4.2 m beam from one we computed as
+     23% of the length, and the two do not deserve equal weight. */
+  const listingBeamFt = vision?.beamFt ?? ai?.beamFt ?? htmlBeamFt ?? null;
+  const listingBeamM = vision?.beamM ?? ai?.beamM ?? htmlBeamM ?? null;
+  const listingLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? htmlLengthFt
+    ?? (urlData.lengthFt ?? null); // a slug that states "54ft" is the listing talking
+  const listingSpeed = vision?.maxSpeed ?? ai?.maxSpeed ?? htmlSpeed ?? null;
+  const listingCabins = vision?.cabins ?? ai?.cabins ?? htmlCabins ?? null;
+  const listingGuests = vision?.guests ?? ai?.guests ?? htmlGuests ?? null;
+  const listingRange = vision?.range ?? ai?.range ?? htmlRange ?? null;
+  const listingEngine = (vision?.engine && vision.engine.length > 2 ? vision.engine : null)
+    ?? (ai?.engine && ai.engine !== "various" && ai.engine.length > 2 ? ai.engine : null)
+    ?? (isClean(htmlEngine) ? htmlEngine : null) ?? null;
+  const listingType = vision?.type || ai?.type || (isClean(htmlType) ? htmlType : null) || null;
+  const listingYear = cleanYear(
+    vision?.year || ai?.year || htmlYear || urlData.year || null,
+    new Date().getFullYear() + 2,
+  );
+
   // Final sanity: beam should always be < length
-  let finalBeamFt = vision?.beamFt ?? ai?.beamFt ?? htmlBeamFt ?? specData.beamFt ?? profileData.beamFt ?? null;
-  let finalBeamM = vision?.beamM ?? ai?.beamM ?? htmlBeamM ?? specData.beamM ?? profileData.beamM ?? null;
+  let finalBeamFt = listingBeamFt ?? specData.beamFt ?? profileData.beamFt ?? null;
+  let finalBeamM = listingBeamM ?? specData.beamM ?? profileData.beamM ?? null;
   if (finalBeamFt && mergedLengthFt && finalBeamFt >= mergedLengthFt * 0.5) {
     finalBeamFt = null; finalBeamM = null;
   }
@@ -1759,6 +1976,22 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   const finalPrice = vision?.price ?? ai?.price ?? htmlPrice ?? null;
   const finalPriceNum = vision?.priceNum ?? ai?.priceNum ?? htmlPriceNum ?? null;
 
+  /* A sold boat's last price is not an asking price.
+     Denison's 2018 Azimut 55S sold in 2019 and the page still shows
+     $1,190,000. Imported as the asking price it sat on a comparison card
+     beside live listings, where the tool's green "(lower)" badge reads it as
+     a real offer — the one figure a buyer acts on. Carry the old number as
+     `lastAskingPrice` so nothing is hidden, but `price` says "Sold" and
+     priceNum is 0 so no comparison can treat it as money on the table.
+
+     The override is applied at the very END of the pipeline, not here: the
+     0 is a sentinel meaning "not for sale", and the sanity pass and the
+     not-a-listing guard both test price against null. Zeroing early made a
+     sold page look like it had a published price to every one of them. */
+  const statusText = [pageTitle ?? "", md ?? "", pageAsText]
+    .join("\n").slice(0, 20000);
+  const isSold = soldListingPage(statusText);
+
   let finalImageUrl: string | null = null;
   try {
     finalImageUrl = await resolveYachtPhoto(await photoBucket(), url, [
@@ -1770,30 +2003,63 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   }
 
 
+  const finalType = listingType || specData.type || profileData.type || null;
+  const finalSpeed = listingSpeed ?? specData.maxSpeed ?? profileData.maxSpeed ?? null;
+  const finalCabins = listingCabins ?? ((specData.cabins && (specData.cabins > 1 || (mergedLengthFt ?? 0) < 50)) ? specData.cabins : null) ?? profileData.cabins ?? null;
+  const finalGuests = listingGuests ?? ((specData.guests && (specData.guests > 1 || (mergedLengthFt ?? 0) < 50)) ? specData.guests : null) ?? profileData.guests ?? null;
+  const finalRange = listingRange ?? specData.range ?? profileData.range ?? null;
+  const finalEngine = listingEngine ?? specData.engine ?? profileData.engine ?? null;
+
+  /* Declare every field we filled ourselves. A value counts as estimated
+     when the listing was silent and the figure came from a builder profile,
+     the generic model spec database, or a length inferred from a model
+     number. */
+  const estimatedFields: EstimatedField[] = [];
+  const note = (field: EstimatedField, fromListing: unknown, merged: unknown) => {
+    if (merged !== null && merged !== undefined && (fromListing === null || fromListing === undefined)) {
+      estimatedFields.push(field);
+    }
+  };
+  note("beam", listingBeamFt ?? listingBeamM, finalBeamFt ?? finalBeamM);
+  note("length", listingLengthFt, mergedLengthFt);
+  note("maxSpeed", listingSpeed, finalSpeed);
+  note("cabins", listingCabins, finalCabins);
+  note("guests", listingGuests, finalGuests);
+  note("range", listingRange, finalRange);
+  note("engine", listingEngine, finalEngine);
+  note("type", listingType, finalType);
+  /* "year" is in the contract's key list but never estimated here: every
+     source we take a year from (vision, Firecrawl, HTML, the URL slug) is
+     the listing talking. Nothing fabricates one. */
+
   const draft: ScrapedYacht = {
     name: finalName,
     builder: vision?.builder || ai?.builder || (isClean(htmlBuilder) ? htmlBuilder : null) || urlData.builder || null,
     model: vision?.model || ai?.model || (isClean(htmlModel) ? htmlModel : null) || urlData.model || null,
-    type: vision?.type || ai?.type || (isClean(htmlType) ? htmlType : null) || specData.type || profileData.type || null,
-    year: vision?.year || ai?.year || htmlYear || urlData.year || null,
+    type: finalType,
+    year: listingYear,
     price: finalPrice,
     priceNum: finalPriceNum,
     lengthFt: mergedLengthFt,
     lengthM: mergedLengthM,
     beamFt: finalBeamFt,
     beamM: finalBeamM,
-    maxSpeed: vision?.maxSpeed ?? ai?.maxSpeed ?? htmlSpeed ?? specData.maxSpeed ?? profileData.maxSpeed ?? null,
-    cabins: vision?.cabins ?? ai?.cabins ?? htmlCabins ?? ((specData.cabins && (specData.cabins > 1 || (mergedLengthFt ?? 0) < 50)) ? specData.cabins : null) ?? profileData.cabins ?? null,
-    guests: vision?.guests ?? ai?.guests ?? htmlGuests ?? ((specData.guests && (specData.guests > 1 || (mergedLengthFt ?? 0) < 50)) ? specData.guests : null) ?? profileData.guests ?? null,
-    range: vision?.range ?? ai?.range ?? htmlRange ?? specData.range ?? profileData.range ?? null,
-    engine: (vision?.engine && vision.engine.length > 2 ? vision.engine : null) ?? (ai?.engine && ai.engine !== "various" && ai.engine.length > 2 ? ai.engine : null) ?? (isClean(htmlEngine) ? htmlEngine : null) ?? specData.engine ?? profileData.engine ?? null,
+    maxSpeed: finalSpeed,
+    cabins: finalCabins,
+    guests: finalGuests,
+    range: finalRange,
+    engine: finalEngine,
     engineHours: vision?.engineHours ?? ai?.engineHours ?? htmlEngineHours ?? null,
-    location: (vision?.location && vision.location.length < 60 && !/various|multiple|n\/a|unknown/i.test(vision.location) ? vision.location : null) ?? (ai?.location && ai.location.length < 60 && !/various|multiple|n\/a|unknown/i.test(ai.location) ? ai.location : null) ?? (isClean(htmlLocation) ? htmlLocation : null) ?? null,
+    location: cleanLocation(vision?.location && !/various|multiple/i.test(vision.location) ? vision.location : null)
+      ?? cleanLocation(ai?.location && !/various|multiple/i.test(ai.location) ? ai.location : null)
+      ?? cleanLocation(isClean(htmlLocation) ? htmlLocation : null)
+      ?? null,
     imageUrl: finalImageUrl,
     source,
     url,
     flags: [],
     confidence: "high",
+    ...(estimatedFields.length ? { estimatedFields } : {}),
   };
 
   // Jev verification: ask, per field, whether the page text supports,
@@ -1801,7 +2067,7 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   // dropped before the sanity pass so a wrong builder never reaches the card.
   const verifyFlags: string[] = [];
   let verified: ScrapedYacht = draft;
-  const verifyText = md ?? (html ? htmlToText(html) : null);
+  const verifyText = md ?? (pageAsText || null);
   if (jevAvailable() && verifyText && verifyText.length > 200) {
     const result = await jev(buildVerifyState(draft, verifyText, pageTitle, url), buildVerifyQuestions(draft), "scrape-verify");
     if (result) {
@@ -1813,18 +2079,52 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     }
   }
 
+  const host = (() => { try { return new URL(url).hostname; } catch { return null; } })();
   const checked = runSanityChecks(verified, {
     inferredLengthFt,
     urlLengthFt: urlData.lengthFt ?? null,
     urlYear: urlData.year ?? null,
-    host: (() => { try { return new URL(url).hostname; } catch { return null; } })(),
+    host,
     pageTitle,
     sourceUrl: url,
   });
-  if (verifyFlags.length === 0) return checked;
-  const flags = [...verifyFlags, ...checked.flags];
-  const confidence = checked.confidence === "high" ? "medium" : checked.confidence;
-  return { ...checked, flags, confidence };
+
+  /* Not a single vessel listing — say so instead of returning a card.
+     The sanity pass already recognises this page, but the route still
+     answered 200 and the compare tool rendered a row of N/A under whatever
+     the title happened to be: "Log in or sign up to view" and "Hostinger
+     Horizons" both reached production as vessel names that way.
+
+     The test is whether the page stated ANY fact that identifies a vessel.
+     Estimates do not count — they are derived from the URL slug, so a
+     builder profile would otherwise vouch for a page it never read. A
+     search/index page fails outright however much it mentions.
+
+     A price of 0 is the sold sentinel, never a published figure, so it
+     cannot count as a fact: a broker's "Recently Sold" index page otherwise
+     claimed one and sailed straight past this guard. (The sold override runs
+     below, after this test, for exactly that reason.) */
+  const publishedPrice =
+    checked.priceNum !== null && checked.priceNum > 0 ? checked.priceNum : null;
+  const identifyingFacts = [
+    checked.lengthFt, publishedPrice, checked.year, listingEngine, listingBeamFt,
+  ].filter((v) => v !== null && v !== undefined && v !== "");
+  if (identifyingFacts.length === 0 || (isSearchPage && publishedPrice === null)) {
+    throw new ScrapeError("not_listing");
+  }
+
+  const result = verifyFlags.length === 0
+    ? checked
+    : {
+        ...checked,
+        flags: [...verifyFlags, ...checked.flags],
+        confidence: checked.confidence === "high" ? "medium" as const : checked.confidence,
+      };
+
+  /* Sold last: every null-sensitive check upstream has now run against the
+     real published price. */
+  applyListingStatus(result, isSold);
+  return result;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2113,47 +2413,89 @@ export function runSanityChecks(
 /*  API Handler                                                        */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Stamp `listingStatus` and, when sold, move the published figure out of
+ * `price` into `lastAskingPrice`.
+ *
+ * Shared by the scraped path and the official-feed path so a sold boat can
+ * never reach a comparison card with its last price presented as an asking
+ * price, whichever source it arrived from.
+ */
+function applyListingStatus(data: Partial<ScrapedYacht>, sold: boolean): void {
+  data.listingStatus = sold ? "sold" : "active";
+  if (!sold) return;
+  if (typeof data.price === "string" && data.price && !/^sold$/i.test(data.price)) {
+    data.lastAskingPrice = data.price;
+  }
+  data.price = "Sold";
+  data.priceNum = 0;
+}
+
+/** The contract error body + status for a code. */
+function errorResponse(code: ErrorCode, message = ERROR_MESSAGE[code]) {
+  return NextResponse.json(
+    { error: message, code },
+    { status: ERROR_STATUS[code], headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/** Longest listing URL we will accept; past this it is not a real listing. */
+const MAX_LISTING_URL_LENGTH = 2048;
+
 export async function GET(request: NextRequest) {
   const url = request.nextUrl.searchParams.get("url");
 
   if (!url) {
-    return NextResponse.json({ error: "Missing url parameter" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Missing url parameter", code: "invalid_url" },
+      { status: 400 },
+    );
   }
 
-  // URL validation + SSRF protection
+  if (url.length > MAX_LISTING_URL_LENGTH) {
+    return errorResponse("invalid_url");
+  }
+
+  /* URL validation + SSRF protection. The route used to carry its own short
+     block list, which missed an IPv6 ULA — https://[fd00::1]/x went through
+     to the fetch chain. assertPublicHttpUrl is the stricter shared check
+     already used by every provider and the image proxy, so there is one
+     list to maintain rather than two that disagree. */
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = assertPublicHttpUrl(url);
   } catch {
-    return NextResponse.json({ error: "Invalid URL" }, { status: 400 });
+    return errorResponse("invalid_url");
+  }
+  // Listings are https in 2026; plain http is either a typo or a downgrade.
+  if (parsed.protocol !== "https:") {
+    return errorResponse("invalid_url");
   }
 
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return NextResponse.json({ error: "Invalid URL protocol" }, { status: 400 });
+  /* Our own fleet pages are answered from our own records. Self-fetching
+     grayyachts.com returns the deployed shell before the route renders,
+     which is how /fleet/journey imported as "Hostinger Horizons" with every
+     spec null. */
+  const own = ownFleetListing(parsed.href);
+  /* Any other URL of ours is refused rather than scraped: self-fetching
+     returns the deployed shell, so `/fleet` or `/` would import as a
+     nameless card — the "Hostinger Horizons" bug by a neighbouring path. */
+  if ((own && !own.found) || (!own && isOwnUrl(parsed.href))) {
+    return errorResponse("not_listing");
   }
-
-  const hostname = parsed.hostname.toLowerCase();
-  if (
-    hostname === "localhost" ||
-    hostname.endsWith(".local") ||
-    /^127\./.test(hostname) ||
-    /^10\./.test(hostname) ||
-    /^192\.168\./.test(hostname) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(hostname) ||
-    hostname === "169.254.169.254" ||
-    hostname === "[::1]" ||
-    hostname === "0.0.0.0"
-  ) {
-    return NextResponse.json({ error: "Invalid URL" }, { status: 400 });
+  if (own?.found) {
+    // The module returns the whole payload; the handler does not reshape it.
+    const record: ScrapedYacht = own.record;
+    return NextResponse.json(record, {
+      headers: { "Cache-Control": "public, max-age=300, s-maxage=86400" },
+    });
   }
 
   // Shared edge cache: a yacht's specs don't change minute-to-minute, so
   // there's no point re-paying Firecrawl + Anthropic for every user that
   // looks at the same listing. With 24h caching, 20 concurrent users on the
-  // same URL = 1 upstream scrape, 19 instant cache hits. The cache is keyed
-  // on the request URL (which embeds the listing URL), so per-listing
-  // isolation is automatic. Skipped on local dev where caches.default is
-  // absent.
+  // same URL = 1 upstream scrape, 19 instant cache hits. Skipped on local
+  // dev where caches.default is absent.
   const edgeCache: Cache | undefined = (globalThis as unknown as {
     caches?: { default?: Cache };
   }).caches?.default;
@@ -2164,11 +2506,17 @@ export async function GET(request: NextRequest) {
      v2: reject site-brand names, uncorroborated years, implausible speeds,
          and isolated numbers on pages that are not single listings.
      v3: sail-aware speed ceiling, and reject a top speed that is really the
-         engine's horsepower read twice. */
-  const SCRAPE_LOGIC_VERSION = 6;
-  const versionedUrl =
-    request.url + (request.url.includes("?") ? "&" : "?") + "__v=" + SCRAPE_LOGIC_VERSION;
-  const cacheKey = new Request(versionedUrl, { method: "GET" });
+         engine's horsepower read twice.
+     v7: Firecrawl v2, typed error codes, sold detection, estimatedFields. */
+  const SCRAPE_LOGIC_VERSION = 7;
+  /* Key on the listing URL and the version alone. Keying on the whole request
+     URL let any extra query value (`&cb=12345`) mint a fresh key and bypass
+     the shared cache, so a caller could make every request pay Firecrawl +
+     Claude. `retry=1` is the one intentional bypass. */
+  const cacheKey = new Request(
+    `https://scrape-yacht.cache/v${SCRAPE_LOGIC_VERSION}?url=${encodeURIComponent(parsed.href)}`,
+    { method: "GET" },
+  );
   if (edgeCache && request.nextUrl.searchParams.get("retry") !== "1") {
     const cached = await edgeCache.match(cacheKey);
     if (cached) return cached;
@@ -2190,6 +2538,14 @@ export async function GET(request: NextRequest) {
       try { official.data.imageUrl = await resolveYachtPhoto(await photoBucket(), url, official.photos, false); }
       catch { /* Preserve factual specs even when image storage is temporarily unavailable. */ }
       if (!official.data.imageUrl) official.data.flags?.push("Listing photo unavailable; retry or upload the original photo.");
+      /* The feed reports a non-Active SalesStatus as a flag but still hands
+         back the price, so a sold boat arriving this way would show its last
+         figure as an asking price — the same fault the scraped path fixes.
+         The flag is the only status the mapper exposes, so read it. */
+      const feedSold = (official.data.flags ?? []).some(
+        (f) => typeof f === "string" && /^listing status:\s*(?!active\b)/i.test(f),
+      );
+      applyListingStatus(official.data as Partial<ScrapedYacht>, feedSold);
     }
     const data = official?.data ?? await scrapeYacht(url);
     const response = NextResponse.json(data, {
@@ -2209,13 +2565,36 @@ export async function GET(request: NextRequest) {
     }
     return response;
   } catch (err) {
-    try {
-      const captured = await capturedYacht(await photoBucket(), url);
-      if (captured) return NextResponse.json(captured, { headers: { "Cache-Control": "no-store" } });
-    } catch { /* A missing/unavailable archive must not hide the original failure. */ }
-    const message = err instanceof Error ? err.message : "Failed to scrape";
-    // NEVER cache errors — a transient Firecrawl blip shouldn't poison the
-    // cache for 24h.
-    return NextResponse.json({ error: message }, { status: 502, headers: { "Cache-Control": "no-store" } });
+    /* An expired or non-listing page is a settled answer: the archive holds
+       what we scraped when the listing WAS live, and serving that as a
+       current import would present a withdrawn boat as available. A blocked
+       or transient failure is different — the listing is still out there,
+       so the archived copy is the best we can do. */
+    const code: ErrorCode = err instanceof ScrapeError ? err.code : "upstream";
+    if (code !== "expired" && code !== "not_listing" && code !== "login_wall") {
+      try {
+        const captured = await capturedYacht(await photoBucket(), url);
+        if (captured) {
+          /* The archive predates sold detection, so a record captured while
+             the boat was for sale still carries its full asking price. Stamp
+             the status it does not have rather than let the compare tool
+             award a "(lower)" badge to a figure nobody can act on — we know
+             the listing is unreachable, not that it is still available. */
+          const replay = captured as Partial<ScrapedYacht>;
+          if (replay.listingStatus === undefined) replay.listingStatus = "active";
+          return NextResponse.json(replay, { headers: { "Cache-Control": "no-store" } });
+        }
+      } catch { /* A missing/unavailable archive must not hide the original failure. */ }
+    }
+    if (!(err instanceof ScrapeError)) {
+      console.warn(
+        "[scrape-yacht] import failed:",
+        err instanceof Error ? err.message : "unknown error",
+      );
+    }
+    /* Friendly text only — a raw exception string ("Failed to construct
+       'URL'") is not something to show a buyer. NEVER cache errors; a
+       transient Firecrawl blip shouldn't poison the cache for 24h. */
+    return errorResponse(code);
   }
 }
