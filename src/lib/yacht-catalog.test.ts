@@ -197,6 +197,24 @@ describe("listingFromScrapeResult", () => {
     expect(listing.estimatedFields).toEqual(["beam", "maxSpeed"]);
   });
 
+  it("renders a feet-and-inches beam and guests when there is no cabin count", () => {
+    const beam = listingFromScrapeResult(
+      draftScrape({ beamFt: 15 + 5 / 12, beamM: 4.7 }),
+      "https://example.com/boat",
+    );
+    expect(beam.beam).toBe(`15' 5" (4.7 m)`);
+    const sleeps = listingFromScrapeResult(
+      draftScrape({ cabins: null, guests: 5 }),
+      "https://example.com/boat",
+    );
+    expect(sleeps.cabins).toBe("5 guests");
+    const neither = listingFromScrapeResult(
+      draftScrape({ cabins: null, guests: null }),
+      "https://example.com/boat",
+    );
+    expect(neither.cabins).toBe("N/A");
+  });
+
   it("defaults estimatedFields to empty when the server omits it", () => {
     const listing = listingFromScrapeResult(draftScrape(), "https://example.com/boat");
     expect(listing.estimatedFields).toEqual([]);

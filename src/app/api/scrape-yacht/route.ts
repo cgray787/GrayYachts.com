@@ -13,6 +13,7 @@ import { assertPublicHttpUrl } from "@/lib/scrape-shared";
 import { FIRECRAWL_SCRAPE_URL } from "@/lib/scrape-providers";
 import {
   blockedPage,
+  BEAM_LABEL,
   cityStateLocation,
   classifyPageProblem,
   cleanLocation,
@@ -21,11 +22,18 @@ import {
   ERROR_MESSAGE,
   ERROR_STATUS,
   engineHoursCorroborated,
+  formatStructuredEngine,
+  labelledYear,
   maskGeneratorHours,
+  nullUnsupportedPageSpecs,
+  pageBeamFeet,
   parseFeetInches,
+  parseStructuredEngine,
   ScrapeError,
   soldListingPage,
+  stripAmpHorsepower,
   stripTrailingYearTail,
+  yearFromTitle,
   type ErrorCode,
 } from "@/lib/scrape-classify";
 import { isOwnUrl, ownFleetListing } from "@/lib/scrape-own-fleet";
@@ -74,12 +82,11 @@ interface ScrapedYacht {
   /** Coarse confidence rollup for at-a-glance UI badges. */
   confidence: "high" | "medium" | "low";
   /**
-   * Field keys whose value did NOT come from the listing itself — builder
-   * profile estimates, length inferred from a model number, the generic
-   * model spec database, or a default. The client labels these so a visitor
-   * can see which figures are ours rather than the broker's; the values stay
-   * in the payload because a labelled estimate is still useful for a
-   * side-by-side, while a silently-estimated one is a lie.
+   * Field keys whose value did NOT come from the listing itself — a length
+   * inferred from the model number, or a type taken from a builder profile.
+   * Numeric specs the page does not state are null, not estimated: a number
+   * the listing never printed is N/A, including one we used to label
+   * "Estimate".
    */
   estimatedFields?: EstimatedField[];
   /** "sold" when the page presents the boat as sold / pending / off market. */
@@ -318,9 +325,6 @@ function extractLength(html: string, jsonLd: Record<string, unknown> | null): { 
 
   return { ft: null, m: null };
 }
-
-/** Labels a page uses for the beam, shared by the HTML and markdown passes. */
-const BEAM_LABEL = /beam\s*overall|overall\s*beam|max(?:imum)?\s*beam|beam|width/;
 
 function extractBeam(html: string): { ft: number | null; m: number | null } {
   /* Feet-and-inches first: brokerage spec tables write "Beam: 15 ft 5 in"
@@ -1954,22 +1958,37 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      figures came from the broker and which are ours: a visitor comparing two
      boats has no way to tell a published 4.2 m beam from one we computed as
      23% of the length, and the two do not deserve equal weight. */
-  const listingBeamFt = vision?.beamFt ?? ai?.beamFt ?? htmlBeamFt ?? null;
-  const listingBeamM = vision?.beamM ?? ai?.beamM ?? htmlBeamM ?? null;
+  /* Visible page text only. Model JSON is not evidence. */
+  const pageEvidence = [pageTitle ?? "", md ?? "", pageAsText].join("\n");
+  const maxYear = new Date().getFullYear() + 2;
+  /* URL slug, the labelled Year cell, then the title. A model year that
+     disagrees with any of those is the model's year, not the listing's. */
+  const evidenceYear =
+    cleanYear(urlData.year ?? null, maxYear) ??
+    labelledYear(pageEvidence, maxYear) ??
+    yearFromTitle(pageTitle, maxYear) ??
+    yearFromTitle(md ?? null, maxYear);
+  const listingYear = evidenceYear ?? cleanYear(vision?.year || ai?.year || htmlYear || null, maxYear);
+
+  /* Feet-and-inches parsed from the page beat a model figure that rounded
+     the inches off (15 ft instead of 15 ft 5 in) or invented a beam. */
+  const parsedBeam = pageBeamFeet(pageEvidence);
+  const listingBeamFt = parsedBeam ?? htmlBeamFt ?? vision?.beamFt ?? ai?.beamFt ?? null;
+  const listingBeamM = parsedBeam != null ? ftToM(parsedBeam) : (htmlBeamM ?? vision?.beamM ?? ai?.beamM ?? null);
   const listingLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? htmlLengthFt
     ?? (urlData.lengthFt ?? null); // a slug that states "54ft" is the listing talking
   const listingSpeed = vision?.maxSpeed ?? ai?.maxSpeed ?? htmlSpeed ?? null;
   const listingCabins = vision?.cabins ?? ai?.cabins ?? htmlCabins ?? null;
   const listingGuests = vision?.guests ?? ai?.guests ?? htmlGuests ?? null;
   const listingRange = vision?.range ?? ai?.range ?? htmlRange ?? null;
-  const listingEngine = (vision?.engine && vision.engine.length > 2 ? vision.engine : null)
+  const modelEngine = (vision?.engine && vision.engine.length > 2 ? vision.engine : null)
     ?? (ai?.engine && ai.engine !== "various" && ai.engine.length > 2 ? ai.engine : null)
-    ?? (isClean(htmlEngine) ? htmlEngine : null) ?? null;
+    ?? (isClean(htmlEngine) ? htmlEngine : null);
+  /* Spec-table make / model / hp beat free text. "160hp" taken from a
+     "160-amp" alternator is not horsepower. */
+  const listingEngine = formatStructuredEngine(parseStructuredEngine(pageEvidence))
+    ?? stripAmpHorsepower(modelEngine, pageEvidence);
   const listingType = vision?.type || ai?.type || (isClean(htmlType) ? htmlType : null) || null;
-  const listingYear = cleanYear(
-    vision?.year || ai?.year || htmlYear || urlData.year || null,
-    new Date().getFullYear() + 2,
-  );
 
   // Final sanity: beam should always be < length
   let finalBeamFt = listingBeamFt ?? specData.beamFt ?? profileData.beamFt ?? null;
@@ -1987,8 +2006,14 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
       return htmlName;
     }
     if (urlData.name) return urlData.name;
-    const parts = [urlData.year, urlData.builder, urlData.model].filter(Boolean);
+    const parts = [listingYear ?? urlData.year, urlData.builder, urlData.model].filter(Boolean);
     return parts.length > 0 ? parts.join(" ") : "Unknown Yacht";
+  })();
+  const named = (() => {
+    if (!listingYear) return finalName;
+    const found = finalName.match(/\b(19[5-9]\d|20[0-4]\d)\b/);
+    if (!found || Number(found[1]) === listingYear) return finalName;
+    return finalName.replace(found[0], String(listingYear));
   })();
 
   /* Price comes from the listing or not at all.
@@ -2085,8 +2110,8 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
      source we take a year from (vision, Firecrawl, HTML, the URL slug) is
      the listing talking. Nothing fabricates one. */
 
-  const draft: ScrapedYacht = {
-    name: finalName,
+  const draft: ScrapedYacht = nullUnsupportedPageSpecs({
+    name: named,
     builder: vision?.builder || ai?.builder || (isClean(htmlBuilder) ? htmlBuilder : null) || urlData.builder || null,
     model: vision?.model || ai?.model || (isClean(htmlModel) ? htmlModel : null) || urlData.model || null,
     type: finalType,
@@ -2114,7 +2139,7 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     flags: [],
     confidence: "high",
     ...(estimatedFields.length ? { estimatedFields } : {}),
-  };
+  }, pageEvidence);
 
   // Jev verification: ask, per field, whether the page text supports,
   // contradicts, or is silent on the merged value. Contradicted values are
@@ -2336,6 +2361,18 @@ export function runSanityChecks(
   if (y.engineHours !== null && (y.engineHours < 0 || y.engineHours > 60000)) {
     flags.push(`engineHours: ${y.engineHours} is outside 0–60,000 — discarded`);
     y.engineHours = null;
+  }
+  if (y.year !== null || ctx.urlYear != null || ctx.pageTitle) {
+    const currentYear = new Date().getFullYear();
+    const evidenceYear =
+      ctx.urlYear ??
+      yearFromTitle(ctx.pageTitle ?? null, currentYear + 2);
+    if (evidenceYear != null && y.year !== evidenceYear) {
+      flags.push(
+        `year: ${y.year ?? "none"} differs from the year in the listing URL or title (${evidenceYear}) — used ${evidenceYear}`,
+      );
+      y.year = evidenceYear;
+    }
   }
   if (y.year !== null) {
     const currentYear = new Date().getFullYear();
@@ -2563,8 +2600,10 @@ export async function GET(request: NextRequest) {
          and site-wide share images are not listing photos.
      v9: cache keys use the canonical listing URL (www, tracking params, hash,
          trailing slash). A cached scrape older than 24h is fetched again;
-         refresh=1 and retry=1 bypass the cache. */
-  const SCRAPE_LOGIC_VERSION = 9;
+         refresh=1 and retry=1 bypass the cache.
+     v10: page year, spec-table engine, and feet-and-inches beam beat the
+         model. Numeric specs the page does not state are null. */
+  const SCRAPE_LOGIC_VERSION = 10;
   /* Key on the canonical listing URL and the version alone. Keying on the
      whole request URL let any extra query value (`&cb=12345`) mint a fresh
      key and bypass the shared cache, so a caller could make every request

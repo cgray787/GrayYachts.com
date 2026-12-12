@@ -688,7 +688,9 @@ type ShareBoot = ReturnType<typeof mergePreloadedFleet<YachtListing>> & { plan: 
 /**
  * Fleet boats in ?a=&b= are resolved from our own records before paint.
  * A saved screenshot id stays on the plan; the mount effect reloads it
- * through the existing import GET. `?import=` and `?add=` keep their own path.
+ * through the existing import GET. A listing URL stays on the plan and the
+ * mount effect reloads it through the existing scrape GET. `?import=` and
+ * `?add=` keep their own path.
  */
 function readShareBoot(search: string): ShareBoot | null {
   if (typeof window === "undefined") return null;
@@ -992,13 +994,17 @@ export default function CompareYachtsPage() {
   }, []);
 
   // ?a=<capture-id> reloads through the existing screenshot-import GET.
+  // ?a=<listing url> reloads through the existing scrape GET (the edge-cache key).
   // Fleet slugs are applied in the layout effect, with no network call.
   const importPreloadHandled = useRef("");
   useEffect(() => {
     const imports = (readShareBoot(shareSearch)?.plan.loads ?? []).filter(
-      (load): load is Extract<SharePreloadPlan["loads"][number], { kind: "import" }> => load.kind === "import",
+      (load): load is Extract<SharePreloadPlan["loads"][number], { kind: "import" | "listing" }> =>
+        load.kind === "import" || load.kind === "listing",
     );
-    const key = imports.map((load) => `${load.slot}:${load.id}`).join(",");
+    const key = imports
+      .map((load) => `${load.slot}:${load.kind === "import" ? load.id : load.url}`)
+      .join(",");
     if (!key || importPreloadHandled.current === key) return;
     importPreloadHandled.current = key;
     for (const load of imports) {
@@ -1006,24 +1012,28 @@ export default function CompareYachtsPage() {
       setLoading(true);
       void (async () => {
         try {
-          const response = await fetch(`/api/import-yacht-screenshots?id=${encodeURIComponent(load.id)}`);
-          let data: Record<string, unknown>;
-          try {
-            data = await response.json();
-          } catch {
-            throw new Error("Could not load saved yacht.");
-          }
-          if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Could not load saved yacht.");
-          const yacht = withSavedImportId(
-            listingFromScrapeResult(data as never, typeof data.url === "string" ? data.url : ""),
-            load.id,
-          );
+          const yacht = load.kind === "listing"
+            ? await scrapeYachtFromUrl(load.url)
+            : await (async () => {
+              const response = await fetch(`/api/import-yacht-screenshots?id=${encodeURIComponent(load.id)}`);
+              let data: Record<string, unknown>;
+              try {
+                data = await response.json();
+              } catch {
+                throw new Error("Could not load saved yacht.");
+              }
+              if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Could not load saved yacht.");
+              return withSavedImportId(
+                listingFromScrapeResult(data as never, typeof data.url === "string" ? data.url : ""),
+                load.id,
+              );
+            })();
           setCatalog(previous => {
             const existing = previous.find(item => item.url && yacht.url && isSameListing(item.url, yacht.url));
             const id = existing?.id ?? yacht.id;
             if (load.slot === "a") setLeftId(id); else setRightId(id);
             if (!existing) return [...previous, { ...yacht, id }];
-            if (existing.savedImportId) return previous;
+            if (existing.savedImportId || !yacht.savedImportId) return previous;
             return previous.map(item => item.id === existing.id ? { ...item, savedImportId: yacht.savedImportId } : item);
           });
           setScrapeError(null);

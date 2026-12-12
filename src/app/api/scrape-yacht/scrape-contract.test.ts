@@ -623,11 +623,12 @@ ${"<p>A well-maintained vessel with a documented service history.</p>".repeat(12
 /* ---------------- A4: estimatedFields ---------------- */
 
 describe("A4 estimatedFields", () => {
-  it("labels builder-profile estimates and keeps their values", async () => {
+  it("does not publish builder-profile numbers the page never stated", async () => {
     /* The audit's United Yacht card: the page states a price and a year, and
        every spec below came from the Viking profile keyed off the
-       model-derived 54 ft — beam, speed, cabins, guests, range and engine
-       were all ours, shown with no hint of it. */
+       model-derived 54 ft. Those numbers are not on the page, so they are
+       N/A. Length inferred from the model number, and the profile type, can
+       still be labelled estimates. */
     onlyFirecrawl(() =>
       firecrawlV2Response({
         markdown: "# 2024 Viking 54 Convertible\n\nPrice: $2,100,000\n\nYear: 2024\n",
@@ -638,19 +639,16 @@ describe("A4 estimatedFields", () => {
       req("https://www.unitedyacht.com/used-yachts-for-sale/2024-Viking-54-54-Convertible-NOMAD--9694602"),
     );
     const body = await res.json();
-    expect(Array.isArray(body.estimatedFields)).toBe(true);
-    // Values the page never stated, filled from the Viking profile.
-    expect(body.estimatedFields).toContain("beam");
-    expect(body.estimatedFields).toContain("engine");
-    expect(body.estimatedFields).toContain("range");
-    // ...and the values themselves survive for the client to label.
-    expect(body.beamFt).not.toBeNull();
-    expect(body.engine).not.toBeNull();
-    expect(body.range).not.toBeNull();
-    for (const key of body.estimatedFields) {
-      expect([
-        "beam", "maxSpeed", "cabins", "guests", "range", "engine", "length", "year", "type",
-      ]).toContain(key);
+    expect(body.year).toBe(2024);
+    expect(body.beamFt).toBeNull();
+    expect(body.maxSpeed).toBeNull();
+    expect(body.cabins).toBeNull();
+    expect(body.guests).toBeNull();
+    expect(body.range).toBeNull();
+    expect(body.engine).toBeNull();
+    const estimated: string[] = body.estimatedFields ?? [];
+    for (const key of ["beam", "maxSpeed", "cabins", "guests", "range", "engine"]) {
+      expect(estimated).not.toContain(key);
     }
   });
 
@@ -928,5 +926,208 @@ describe("A8 slug-derived names", () => {
     expect(body.name).not.toMatch(/\b(\w+)\s+\1\b/i);
     expect(body.model ?? "").not.toMatch(/\b(\w+)\s+\1\b/i);
     expect(body.model ?? "").not.toMatch(/Fort Lauderdale/i);
+  });
+});
+
+/* ---------------- Live import accuracy (saved page text, no Firecrawl) ---------------- */
+
+/** boats.com 2000 Nordhavn 46. The model year, rounded beam, amp-as-hp, and invented speed/range are the live misses. */
+const NORDHAVN_PAGE = `# 2000 Nordhavn 46
+
+Seattle, WA
+
+| Year | 2000 |
+| LOA | 46 ft |
+| Beam | 15 ft 5 in |
+| Engine Make | Lugger |
+| Engine Model | 668D |
+| Total Power | 105 hp |
+| Alternator | 160-amp |
+| Price | $449,000 |
+`;
+
+/** boats.com 1988 Catalina 34. The beam cell is not on the same line as its label. Cabins are not stated. */
+const CATALINA_MARKDOWN = `# 1988 Catalina 34
+
+| Year | 1988 |
+| LOA | 34 ft |
+| Beam |
+| 11 ft 9 in |
+| Price | $29,500 |
+`;
+
+const CATALINA_HTML = `<!doctype html><html><head><title>1988 Catalina 34 | boats.com</title></head><body>
+<h1>1988 Catalina 34</h1>
+<div class="spec-label">Beam</div><div class="spec-value">11 ft 9 in</div>
+<p>Asking price $29,500. A Catalina 34 in Seattle.</p>
+${"<p>Well kept sailboat with a documented history and a recent survey.</p>".repeat(8)}
+</body></html>`;
+
+/** YachtWorld 2016 Sea Ray L590. The page states these specs; a made-up range must not survive. */
+const SEARAY_PAGE = `# 2016 Sea Ray L590 Fly
+
+| Year | 2016 |
+| LOA | 59 ft |
+| Beam | 16 ft |
+| Max Speed | 30 knots |
+| Cabins | 3 |
+| Sleeps | 8 |
+| Engine | 2x Cummins QSM11 715 hp |
+| Price | $890,000 |
+`;
+
+/** YachtWorld 2001 J/105. Cabins and guests are not on the page. */
+const J105_PAGE = `# 2001 J Boats J/105
+
+| Year | 2001 |
+| LOA | 34.5 ft |
+| Beam | 11 ft |
+| Engine | Yanmar 3GM30F 27 hp |
+| Price | $59,000 |
+`;
+
+describe("import accuracy against saved page text", () => {
+  it("uses the Nordhavn URL and spec table instead of the model year, beam, horsepower, speed, and range", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown: NORDHAVN_PAGE,
+        title: "2000 Nordhavn 46 for sale | boats.com",
+        json: {
+          name: "2001 Nordhavn 46",
+          builder: "Nordhavn",
+          model: "46",
+          year: 2001,
+          lengthFt: 46,
+          beamFt: 15,
+          maxSpeed: 7,
+          range: 2000,
+          engine: "Lugger 668D 160hp",
+          price: "$449,000",
+          priceNum: 449000,
+        },
+      }),
+    );
+    const res = await GET(req("https://www.boats.com/power-boats/2000-nordhavn-46-10001500/"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.year).toBe(2000);
+    expect(body.name).toMatch(/^2000\b/);
+    expect(body.beamFt).toBeCloseTo(15 + 5 / 12, 4);
+    expect(body.engine).toMatch(/Lugger/);
+    expect(body.engine).toMatch(/668D/);
+    expect(body.engine).toMatch(/105/);
+    expect(body.engine).not.toMatch(/160/);
+    expect(body.maxSpeed).toBeNull();
+    expect(body.range).toBeNull();
+  });
+
+  it("reads a Catalina beam split across a table row and drops cabins the listing does not state", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        html: CATALINA_HTML,
+        markdown: CATALINA_MARKDOWN,
+        title: "1988 Catalina 34 | boats.com",
+        json: {
+          name: "1988 Catalina 34",
+          builder: "Catalina",
+          model: "34",
+          year: 1989,
+          lengthFt: 34,
+          beamFt: 20,
+          cabins: 3,
+          price: "$29,500",
+          priceNum: 29500,
+        },
+      }),
+    );
+    const res = await GET(req("https://www.boats.com/sailing-boats/1988-catalina-34-8803412/"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.year).toBe(1988);
+    expect(body.beamFt).toBeCloseTo(11 + 9 / 12, 4);
+    expect(body.cabins).toBeNull();
+  });
+
+  it("keeps a Sea Ray's stated specs and drops a range the page does not have", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown: SEARAY_PAGE,
+        title: "2016 Sea Ray L590 Fly",
+        json: {
+          name: "2016 Sea Ray L590 Fly",
+          builder: "Sea Ray",
+          year: 2016,
+          lengthFt: 59,
+          beamFt: 16,
+          maxSpeed: 30,
+          cabins: 3,
+          guests: 8,
+          range: 900,
+          engine: "2x Cummins QSM11 715 hp",
+          price: "$890,000",
+          priceNum: 890000,
+        },
+      }),
+    );
+    const res = await GET(req("https://www.yachtworld.com/yacht/2016-sea-ray-l590-fly-9727103/"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.year).toBe(2016);
+    expect(body.beamFt).toBe(16);
+    expect(body.maxSpeed).toBe(30);
+    expect(body.cabins).toBe(3);
+    expect(body.guests).toBe(8);
+    expect(body.engine).toMatch(/Cummins/);
+    expect(body.engine).toMatch(/715/);
+    expect(body.range).toBeNull();
+  });
+
+  it("drops J/105 cabins and guests the listing does not state, and keeps Sleeps N", async () => {
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown: J105_PAGE,
+        title: "2001 J Boats J/105",
+        json: {
+          name: "2001 J/105",
+          builder: "J Boats",
+          year: 2001,
+          lengthFt: 34.5,
+          beamFt: 11,
+          cabins: 1,
+          guests: 5,
+          engine: "Yanmar 3GM30F 27 hp",
+          price: "$59,000",
+          priceNum: 59000,
+        },
+      }),
+    );
+    const missing = await (await GET(req("https://www.yachtworld.com/yacht/2001-j-105-5551212/"))).json();
+    expect(missing.year).toBe(2001);
+    expect(missing.cabins).toBeNull();
+    expect(missing.guests).toBeNull();
+    expect(missing.beamFt).toBe(11);
+    expect(missing.engine).toMatch(/Yanmar/);
+
+    onlyFirecrawl(() =>
+      firecrawlV2Response({
+        markdown: `${J105_PAGE}\nSleeps 5\n`,
+        title: "2001 J Boats J/105",
+        json: {
+          name: "2001 J/105",
+          builder: "J Boats",
+          year: 2001,
+          lengthFt: 34.5,
+          beamFt: 11,
+          cabins: 1,
+          guests: 5,
+          engine: "Yanmar 3GM30F 27 hp",
+          price: "$59,000",
+          priceNum: 59000,
+        },
+      }),
+    );
+    const sleeps = await (await GET(req("https://www.yachtworld.com/yacht/2001-j-105-5551213/"))).json();
+    expect(sleeps.guests).toBe(5);
+    expect(sleeps.cabins).toBeNull();
   });
 });

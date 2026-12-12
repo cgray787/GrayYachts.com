@@ -11,8 +11,18 @@ import {
   expiredListingPage,
   loginWallPage,
   maskGeneratorHours,
+  formatFeetInches,
+  formatStructuredEngine,
+  guestsOnPage,
+  labelledYear,
+  nullUnsupportedPageSpecs,
+  numberIsOnlyAmps,
+  pageBeamFeet,
   parseFeetInches,
+  parseStructuredEngine,
   ScrapeError,
+  stripAmpHorsepower,
+  yearFromTitle,
   soldListingPage,
   stripTrailingYearTail,
 } from "./scrape-classify";
@@ -194,19 +204,29 @@ describe("engineHoursCorroborated", () => {
 
 describe("parseFeetInches", () => {
   const BEAM = /beam/;
+  const fifteenFive = 15 + 5 / 12;
   it("reads a labelled feet-and-inches dimension to decimal feet", () => {
-    expect(parseFeetInches("Beam: 15 ft 5 in", BEAM, { min: 3, max: 80 })).toBe(15.4);
-    expect(parseFeetInches("Beam 15' 5\"", BEAM, { min: 3, max: 80 })).toBe(15.4);
-    expect(parseFeetInches("Beam | 15’5”", BEAM, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Beam: 15 ft 5 in", BEAM, { min: 3, max: 80 })).toBeCloseTo(fifteenFive, 5);
+    expect(parseFeetInches("Beam 15' 5\"", BEAM, { min: 3, max: 80 })).toBeCloseTo(fifteenFive, 5);
+    expect(parseFeetInches("Beam | 15’5”", BEAM, { min: 3, max: 80 })).toBeCloseTo(fifteenFive, 5);
     expect(parseFeetInches("Beam: 15 ft", BEAM, { min: 3, max: 80 })).toBe(15);
+  });
+
+  it("reads a spec-table row when the label and the figure are not on one line", () => {
+    const elevenNine = 11 + 9 / 12;
+    expect(parseFeetInches("| Beam | 11 ft 9 in |", BEAM, { min: 3, max: 80 })).toBeCloseTo(elevenNine, 5);
+    expect(parseFeetInches("Beam\n11 ft 9 in", BEAM, { min: 3, max: 80 })).toBeCloseTo(elevenNine, 5);
+    expect(parseFeetInches("| Beam |\n| 11 ft 9 in |", BEAM, { min: 3, max: 80 })).toBeCloseTo(elevenNine, 5);
+    // A bad first hit must not hide the real row.
+    expect(parseFeetInches("Beam: 2 ft\n| Beam | 11 ft 9 in |", BEAM, { min: 3, max: 80 })).toBeCloseTo(elevenNine, 5);
   });
 
   it("tolerates a label containing alternation or a capture group", () => {
     // The label is inlined into a bigger pattern; a capture group in it would
     // otherwise shift the feet/inches group numbers and break the parse.
-    expect(parseFeetInches("Max Beam: 15 ft 5 in", /beam|width/, { min: 3, max: 80 })).toBe(15.4);
-    expect(parseFeetInches("Beam: 15 ft 5 in", /(beam)/, { min: 3, max: 80 })).toBe(15.4);
-    expect(parseFeetInches("Beam: 15 ft 5 in", /(?:beam)/, { min: 3, max: 80 })).toBe(15.4);
+    expect(parseFeetInches("Max Beam: 15 ft 5 in", /beam|width/, { min: 3, max: 80 })).toBeCloseTo(fifteenFive, 5);
+    expect(parseFeetInches("Beam: 15 ft 5 in", /(beam)/, { min: 3, max: 80 })).toBeCloseTo(fifteenFive, 5);
+    expect(parseFeetInches("Beam: 15 ft 5 in", /(?:beam)/, { min: 3, max: 80 })).toBeCloseTo(fifteenFive, 5);
   });
 
   it("returns null without the label, out of bounds, or on a bad inches figure", () => {
@@ -255,5 +275,79 @@ describe("slug token tidying", () => {
     expect(stripTrailingYearTail(["Trophy", "2352", "Cuddy"], 2028)).toEqual([
       "Trophy", "2352", "Cuddy",
     ]);
+  });
+});
+
+const NORDHAVN_PAGE = `# 2000 Nordhavn 46
+
+| Year | 2000 |
+| LOA | 46 ft |
+| Beam | 15 ft 5 in |
+| Engine Make | Lugger |
+| Engine Model | 668D |
+| Total Power | 105 hp |
+| Alternator | 160-amp |
+| Price | $449,000 |
+`;
+
+describe("page year and structured engine", () => {
+  it("takes the historical year from a title and the labelled Year cell", () => {
+    expect(yearFromTitle("2000 Nordhavn 46 | boats.com © 2026", 2028)).toBe(2000);
+    expect(yearFromTitle("boats.com © 2026", 2028)).toBeNull();
+    expect(labelledYear(NORDHAVN_PAGE, 2028)).toBe(2000);
+  });
+
+  it("reads make, model, and horsepower from a spec table and ignores amp readings", () => {
+    const engine = parseStructuredEngine(NORDHAVN_PAGE);
+    expect(engine).toEqual({ make: "Lugger", model: "668D", horsepower: 105 });
+    expect(formatStructuredEngine(engine)).toBe("Lugger 668D 105 hp");
+    expect(numberIsOnlyAmps(NORDHAVN_PAGE, 160)).toBe(true);
+    expect(numberIsOnlyAmps(NORDHAVN_PAGE, 105)).toBe(false);
+    expect(stripAmpHorsepower("Lugger 668D 160hp", NORDHAVN_PAGE)).toBe("Lugger 668D");
+  });
+
+  it("renders feet and inches and keeps a Sleeps line as guests", () => {
+    expect(formatFeetInches(15 + 5 / 12)).toBe(`15' 5"`);
+    expect(formatFeetInches(11 + 9 / 12)).toBe(`11' 9"`);
+    expect(formatFeetInches(15)).toBe("15 ft");
+    expect(pageBeamFeet("| Beam |\n| 11 ft 9 in |")).toBeCloseTo(11 + 9 / 12, 5);
+    expect(guestsOnPage("Sleeps 5", 5)).toBe(true);
+    expect(guestsOnPage("a J/105 with a roomy cockpit", 5)).toBe(false);
+  });
+
+  it("nulls numeric specs the page does not state and keeps the ones it does", () => {
+    const out = nullUnsupportedPageSpecs({
+      maxSpeed: 7,
+      range: 2000,
+      cabins: 1,
+      guests: 5,
+      beamFt: 15,
+      beamM: 4.6,
+      engineHours: 400,
+      engine: "Lugger 668D 105 hp",
+      estimatedFields: ["maxSpeed", "range", "cabins", "guests"],
+    }, NORDHAVN_PAGE);
+    expect(out.maxSpeed).toBeNull();
+    expect(out.range).toBeNull();
+    expect(out.cabins).toBeNull();
+    expect(out.guests).toBeNull();
+    expect(out.engineHours).toBeNull();
+    expect(out.beamFt).toBeCloseTo(15 + 5 / 12, 5);
+    expect(out.engine).toBe("Lugger 668D 105 hp");
+    expect(out.estimatedFields).toBeUndefined();
+    const amps = nullUnsupportedPageSpecs({
+      maxSpeed: null, range: null, cabins: null, guests: null,
+      beamFt: null, beamM: null, engineHours: null, engine: "Lugger 668D 160hp",
+    }, NORDHAVN_PAGE);
+    expect(amps.engine).toBeNull();
+  });
+
+  it("keeps guests when the page says Sleeps N", () => {
+    const out = nullUnsupportedPageSpecs({
+      maxSpeed: null, range: null, cabins: 3, guests: 5,
+      beamFt: null, beamM: null, engineHours: null, engine: null,
+    }, "Sleeps 5\nLOA 34 ft");
+    expect(out.guests).toBe(5);
+    expect(out.cabins).toBeNull();
   });
 });

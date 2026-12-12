@@ -8,8 +8,10 @@
  * listing came back as a Benetti at high confidence.
  *
  * This module asks Jev, per field, whether the page text supports, contradicts,
- * or is silent on the value. Contradicted values are dropped; silent values are
- * flagged. Pure functions here; the route owns the call.
+ * or is silent on the value. Contradicted values are dropped. A silent numeric
+ * spec is dropped too: the review flags that used to keep it are hidden from
+ * visitors, so "unconfirmed" was rendering as a fact. Pure functions here; the
+ * route owns the call.
  */
 import { choice } from "@/lib/jev";
 
@@ -124,7 +126,8 @@ const LABEL: Record<Exclude<FieldKey, "identity">, string> = {
 
 /**
  * Apply verdicts. Contradicted (confident) → field nulled + flag.
- * Silent → kept but flagged as unconfirmed. Supported → untouched.
+ * Silent → nulled. The page did not state it, and a hidden flag is not a
+ * correction. Supported → untouched.
  * Identity contradicted → builder/model/name nulled; every other spec is
  * suspect, so they are all flagged.
  */
@@ -155,7 +158,12 @@ export function applyVerification<T extends VerifiableRecord>(record: T, answers
       if (key === "beam_ft") (out as VerifiableRecord & { beamM?: number | null }).beamM = null;
       if (key === "length_ft") (out as VerifiableRecord & { lengthM?: number | null }).lengthM = null;
       flags.push(`${LABEL[key]}: the page states a different value than ${String(current)} — dropped`);
-    } else if (a.choice === "silent" || (a.choice === "contradicted" && a.confidence < CONFIDENT)) {
+    } else if (a.choice === "silent") {
+      for (const rk of FIELD_TO_RECORD[key]) (out as VerifiableRecord)[rk] = null as never;
+      if (key === "beam_ft") (out as VerifiableRecord & { beamM?: number | null }).beamM = null;
+      if (key === "length_ft") (out as VerifiableRecord & { lengthM?: number | null }).lengthM = null;
+      flags.push(`${LABEL[key]}: ${String(current)} is not stated on the page — dropped`);
+    } else if (a.choice === "contradicted" && a.confidence < CONFIDENT) {
       flags.push(`${LABEL[key]}: ${String(current)} is not stated on the page — unconfirmed`);
     }
   }

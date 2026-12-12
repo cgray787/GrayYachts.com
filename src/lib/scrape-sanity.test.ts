@@ -212,6 +212,16 @@ describe("runSanityChecks — the YachtWay incident", () => {
     expect(out.year).toBe(2002);
   });
 
+  it("replaces a model year that disagrees with the URL or the title", () => {
+    const fromUrl = runSanityChecks(draft({ year: 2001 }), ctx({ urlYear: 2000 }));
+    expect(fromUrl.year).toBe(2000);
+    const fromTitle = runSanityChecks(
+      draft({ year: 2001 }),
+      ctx({ pageTitle: "2000 Nordhavn 46 for sale" }),
+    );
+    expect(fromTitle.year).toBe(2000);
+  });
+
   it("discards 24 engine hours on a two-decade-old hull", () => {
     const out = runSanityChecks(draft({ year: 2002, engineHours: 24 }), ctx());
     expect(out.engineHours).toBeNull();

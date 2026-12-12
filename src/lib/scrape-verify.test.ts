@@ -34,10 +34,11 @@ describe("applyVerification", () => {
     expect(r.flags).toHaveLength(1);
     expect(r.flags[0]).toMatch(/^beam:/);
   });
-  it("flags silent fields as unconfirmed but keeps the value", () => {
+  it("drops a silent numeric spec instead of keeping it as a fact", () => {
     const r = applyVerification(base, { identity: { choice: "supported", confidence: 0.9 }, range_nm: { choice: "silent", confidence: 0.8 } });
-    expect(r.record.range).toBe(4000);
+    expect(r.record.range).toBeNull();
     expect(r.flags[0]).toMatch(/range: 4000 is not stated/);
+    expect(r.flags[0]).toMatch(/dropped/);
   });
   it("treats a low-confidence contradiction as unconfirmed, not dropped", () => {
     const r = applyVerification(base, { identity: { choice: "contradicted", confidence: 0.5 }, cabins: { choice: "contradicted", confidence: 0.55 } });

@@ -1,10 +1,16 @@
+import { MAX_LISTING_URL_LENGTH } from "@/lib/scrape-listing-evidence";
+import { assertPublicHttpUrl } from "@/lib/scrape-shared";
+import { canonicalListingUrl } from "@/lib/yacht-photo-candidates";
+
 /**
  * Share links for /compare. Pure: no storage, no network.
  *
- * Fleet boats use their public slug (`?a=journey&b=blue-pearl`). A non-fleet
- * import is included only when the listing already carries a saved capture id
- * that the existing screenshot-import GET can reload. Anything else is left
- * out of the URL.
+ * Fleet boats use their public slug (`?a=journey&b=blue-pearl`). A screenshot
+ * import uses the capture id the existing screenshot GET reloads. A Firecrawl
+ * link import has no capture id; its canonical listing URL is the key the
+ * existing scrape GET and the edge cache already use, so the share link
+ * carries that URL and the compare page reloads it through
+ * `GET /api/scrape-yacht?url=`.
  */
 
 /** Shown when a filled slot cannot be represented in the share URL. */
@@ -41,7 +47,8 @@ export interface CompareShareLink {
 
 export type PreloadLoad =
   | { slot: "a" | "b"; kind: "fleet"; slug: string }
-  | { slot: "a" | "b"; kind: "import"; id: string };
+  | { slot: "a" | "b"; kind: "import"; id: string }
+  | { slot: "a" | "b"; kind: "listing"; url: string };
 
 export interface SharePreloadPlan {
   loads: PreloadLoad[];
@@ -72,21 +79,48 @@ type Classified =
   | { kind: "empty" }
   | { kind: "ignore"; raw: string }
   | { kind: "fleet"; slug: string }
-  | { kind: "import"; id: string };
+  | { kind: "import"; id: string }
+  | { kind: "listing"; url: string };
+
+/**
+ * Canonical https listing URL the scrape GET already reloads. Own-site pages
+ * are not listings (fleet boats use their slug). Private hosts are not either.
+ */
+export function reloadableListingUrl(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = assertPublicHttpUrl(raw.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  if (host === "grayyachts.com") return null;
+  let canonical: string;
+  try {
+    canonical = canonicalListingUrl(parsed.href);
+  } catch {
+    return null;
+  }
+  if (!canonical || canonical.length > MAX_LISTING_URL_LENGTH) return null;
+  return canonical;
+}
 
 function classifyToken(value: string | null, isFleetSlug: (slug: string) => boolean): Classified {
   if (value == null) return { kind: "empty" };
   const trimmed = value.trim();
   if (!trimmed) return { kind: "empty" };
-  if (trimmed.length > MAX_TOKEN_LENGTH) return { kind: "ignore", raw: trimmed };
-  if (isFleetSlug(trimmed)) return { kind: "fleet", slug: trimmed };
+  if (trimmed.length <= MAX_TOKEN_LENGTH && isFleetSlug(trimmed)) return { kind: "fleet", slug: trimmed };
   if (IMPORT_ID.test(trimmed)) return { kind: "import", id: trimmed.toLowerCase() };
+  const listing = reloadableListingUrl(trimmed);
+  if (listing) return { kind: "listing", url: listing };
   return { kind: "ignore", raw: trimmed };
 }
 
 function tokenValue(token: Classified): string | null {
   if (token.kind === "fleet") return token.slug;
   if (token.kind === "import") return token.id;
+  if (token.kind === "listing") return token.url;
   return null;
 }
 
@@ -95,7 +129,7 @@ function listingToken(listing: ShareableListing, isFleetSlug: (slug: string) => 
   if (slug && isFleetSlug(slug)) return slug;
   const id = listing.savedImportId?.trim() ?? "";
   if (id && IMPORT_ID.test(id)) return id.toLowerCase();
-  return null;
+  return reloadableListingUrl(listing.url);
 }
 
 export function buildCompareShareLink(
@@ -138,6 +172,7 @@ export function parseCompareShareSearch(search: string): { a: string | null; b: 
 function toLoad(slot: "a" | "b", token: Classified): PreloadLoad | null {
   if (token.kind === "fleet") return { slot, kind: "fleet", slug: token.slug };
   if (token.kind === "import") return { slot, kind: "import", id: token.id };
+  if (token.kind === "listing") return { slot, kind: "listing", url: token.url };
   return null;
 }
 
