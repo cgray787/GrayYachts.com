@@ -91,7 +91,8 @@ const EXPIRED_MARKERS = [
  */
 const LOGIN_WALL_MARKERS = [
   /log ?in or sign ?up to (?:view|continue|see)/i,
-  /(?:log|sign) ?in to (?:facebook|continue|view|see this)/i,
+  /(?:log|sign) ?in ?to (?:facebook|continue|view|see this)/i,
+  /facebook\s*[-–|]\s*(?:log ?in|sign ?up)/i,
   /you must (?:log ?in|sign ?in) to (?:view|continue|see)/i,
   /(?:create an account|sign ?up) to (?:view|continue|see)/i,
   /please (?:log ?in|sign ?in) to (?:view|continue|access)/i,
@@ -216,6 +217,9 @@ export function cleanLocation(value: string | null | undefined): string | null {
   if (NON_VALUES.test(trimmed)) return null;
   // A location needs at least one letter; "0", "." and "," are not places.
   if (!/[a-z]/i.test(trimmed)) return null;
+  // Markup leaking through an extractor is not a place: a Facebook login page
+  // produced "focus-ring-outline-link:2px auto var(--fo..." as a location.
+  if (/[{}<>;=:]|var\(|\d\s*px\b|--[a-z]/i.test(trimmed)) return null;
   return trimmed;
 }
 
@@ -245,7 +249,11 @@ export function cleanYear(value: number | null | undefined, maxYear: number): nu
 const GENERATOR_HOURS_RE = new RegExp(
   [
     // "Generator Hours: 1,052", "Gen Hours 900", "Genset ... 1200 hrs"
-    String.raw`(?:generator|genset|gen[ \t.]?set|\bgen\b)[^0-9\n]{0,24}\d[\d,]*(?:[ \t]*(?:hours?|hrs?)\b)?`,
+    /* "Cummins Onan generator 21.5 kW - 1052 hours" (Denison): the kW rating
+       sits between the word and the hours, so allow anything on the same
+       line as long as the hours keyword follows. Listed first so it wins. */
+    String.raw`(?:generator|genset|gen[ \t.]?set)(?:(?!engine)[^\n]){0,60}?\d[\d,]*[ \t]*(?:hours?|hrs?)\b`,
+    String.raw`(?:generator|genset|gen[ \t.]?set|\bgen\b)(?:(?!engine)[^0-9\n]){0,24}\d[\d,]*(?:[ \t]*(?:hours?|hrs?)\b)?`,
     /* "450 hours on generator". The hours keyword is REQUIRED and no newline
        may be crossed: without both, "Engine Hours: 1,340\nGenerator Hours:
        1,052" matched "1,340 <newline> Generator" and masked the real engine

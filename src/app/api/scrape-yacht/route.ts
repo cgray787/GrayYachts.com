@@ -1546,6 +1546,10 @@ const DEFAULT_YACHT_IMAGES = [
 /* ------------------------------------------------------------------ */
 
 async function scrapeYacht(url: string): Promise<ScrapedYacht> {
+  // Facebook never shows a listing without a login, so a link import can
+  // only ever produce a login page dressed up as a boat. Say so up front
+  // (and spend nothing on Firecrawl/vision) instead of classifying junk.
+  if (/(^|\.)facebook\.com$/i.test(new URL(url).hostname)) throw new ScrapeError("login_wall");
   const source = detectSource(url);
 
   // ALWAYS parse the URL slug first — this never fails
