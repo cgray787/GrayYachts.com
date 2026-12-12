@@ -3,7 +3,7 @@
 import { ScreenshotImport } from "@/components/yachts/screenshot-import";
 import { useCatalogPhotoUpdates, repairPhoto } from "@/components/yachts/use-catalog-photo-updates";
 
-import { useState, useCallback, useEffect, useRef, type DragEvent } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, type DragEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -28,14 +28,17 @@ import {
   listingFromScrapeResult,
   comparePrice,
   compareFieldWinner,
+  comparablePriceNum,
   validateListingUrl,
   isSameListing,
   friendlyScrapeError,
   displayYear,
+  displayPrice,
+  sanitizeJunkString,
+  slotIdAfterImport,
   ScrapeError,
 } from "@/lib/yacht-catalog";
 import { YachtImage } from "@/components/yachts/yacht-image";
-import { ToolShell } from "@/components/yachts/tool-shell";
 import { CatalogStrip } from "@/components/yachts/catalog-strip";
 import { CompareLeadCard } from "@/components/yachts/compare-lead-card";
 
@@ -50,7 +53,15 @@ interface SpecField {
   numKey: keyof YachtListing;
   lowerIsBetter?: boolean;
   isLocation?: boolean;
+  /** Shown for context, never awarded the winner marker. */
+  neutral?: boolean;
 }
+
+/** Public visitors never see the import-review workflow. Set NEXT_PUBLIC_COMPARE_REVIEW=1 to turn it on. */
+const SHOW_INTERNAL_REVIEW = process.env.NEXT_PUBLIC_COMPARE_REVIEW === "1";
+
+const COMPARE_INTRO =
+  "Compare two yachts side by side. Paste a listing link from YachtWorld, BoatTrader, boats.com, or a brokerage page, and Gray Yachts lines up price, year, length, cabins, engines, and the rest of the details.";
 
 const SPEC_FIELDS: SpecField[] = [
   { label: "Length", key: "length", numKey: "lengthNum" },
@@ -79,12 +90,93 @@ function isEstimated(yacht: YachtListing, field: SpecField): boolean {
   return keys.some(key => estimated.includes(key));
 }
 
-/** "Viking · Sportfisher · 2024", marking an estimated year/type with "(est.)". */
+/** "Viking · Sportfisher · 2024", marking an estimated year or type with "(estimate)". */
 function builderSubtitle(yacht: YachtListing): string {
-  const typeLabel = (yacht.estimatedFields ?? []).includes("type") ? `${yacht.type} (est.)` : yacht.type;
+  const type = sanitizeJunkString(yacht.type);
+  const typeLabel = type && (yacht.estimatedFields ?? []).includes("type") ? `${type} (estimate)` : type;
   const yearLabel = displayYear(yacht.year);
-  const yearText = yearLabel && (yacht.estimatedFields ?? []).includes("year") ? `${yearLabel} (est.)` : yearLabel;
-  return [yacht.builder, typeLabel, yearText].filter(Boolean).join(" · ");
+  const yearText = yearLabel && (yacht.estimatedFields ?? []).includes("year") ? `${yearLabel} (estimate)` : yearLabel;
+  return [sanitizeJunkString(yacht.builder), typeLabel, yearText].filter(Boolean).join(" · ");
+}
+
+function comparisonFields(left: YachtListing, right: YachtListing): SpecField[] {
+  if (!displayYear(left.year) && !displayYear(right.year)) return SPEC_FIELDS;
+  const year: SpecField = { label: "Year", key: "year", numKey: "year", neutral: true };
+  return [year, ...SPEC_FIELDS];
+}
+
+function fieldText(yacht: YachtListing, field: SpecField): string {
+  if (field.key === "year") return displayYear(yacht.year) ?? "—";
+  const raw = yacht[field.key];
+  const clean = sanitizeJunkString(typeof raw === "string" ? raw : raw == null ? null : String(raw));
+  return clean ?? "—";
+}
+
+function specVerdict(left: YachtListing, right: YachtListing, field: SpecField): Winner {
+  if (field.neutral || field.isLocation) return "tie";
+  const leftNum = typeof left[field.numKey] === "number" ? (left[field.numKey] as number) : 0;
+  const rightNum = typeof right[field.numKey] === "number" ? (right[field.numKey] as number) : 0;
+  return compareFieldWinner(leftNum, rightNum, {
+    lowerIsBetter: field.lowerIsBetter,
+    mineEstimated: isEstimated(left, field),
+    theirsEstimated: isEstimated(right, field),
+  });
+}
+
+function askingVerdict(left: YachtListing, right: YachtListing): Winner {
+  return comparePrice(comparablePriceNum(left), comparablePriceNum(right));
+}
+
+/** Winner text is gold. The other yacht stays #8892A5, which clears 4.5:1 on #060a12 and on the card. */
+function valueClass(winner: Winner, side: "a" | "b"): string {
+  if (winner === side) return "text-gold";
+  if (winner === "tie") return "text-text-primary";
+  return "text-text-secondary";
+}
+
+function WinnerMark({ show }: { show: boolean }) {
+  if (!show) return null;
+  return (
+    <span className="ml-1 text-[10px] text-gold" title="Better confirmed value" aria-label="Better confirmed value">
+      ▲
+    </span>
+  );
+}
+
+function EstimateLabel({ show }: { show: boolean }) {
+  if (!show) return null;
+  return (
+    <span className="ml-1.5 text-[10px] font-medium text-text-secondary" title="Not stated on the listing — estimated">
+      Estimate
+    </span>
+  );
+}
+
+function YachtName({ name, className }: { name: string; className?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const timer = useRef<number | null>(null);
+  const clear = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = null;
+  };
+  return (
+    <button
+      type="button"
+      title={name}
+      aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}
+      onPointerDown={() => {
+        clear();
+        timer.current = window.setTimeout(() => setExpanded(true), 450);
+      }}
+      onPointerUp={clear}
+      onPointerLeave={clear}
+      onPointerCancel={clear}
+      className={cn("min-h-11 max-w-full break-words text-left", className)}
+    >
+      <span className={cn("break-words", !expanded && "line-clamp-2")}>{name}</span>
+    </button>
+  );
 }
 
 /** A friendly per-slot error message, plus whether screenshots can recover it (C5). */
@@ -122,33 +214,18 @@ function SpecRow({
   const isLoser = winner !== undefined && winner !== "tie" && winner !== side;
 
   return (
-    <div className="flex items-center justify-between border-b border-border/50 py-2.5 last:border-b-0">
+    <div className="flex items-start justify-between gap-3 border-b border-border/50 py-2.5 last:border-b-0">
       <span className="text-xs text-text-secondary">{label}</span>
       <span
         className={cn(
-          "text-sm font-medium",
-          isLocation
-            ? "text-gold"
-            : isWinner
-              ? "text-success"
-              : isLoser
-                ? "text-text-secondary/60"
-                : "text-text-primary"
+          "min-w-0 break-words text-right text-sm font-medium",
+          isLocation ? "text-gold" : isWinner ? "text-gold" : isLoser ? "text-text-secondary" : "text-text-primary"
         )}
       >
         {isLocation && <MapPin className="mr-1 inline h-3 w-3" />}
         <span>{value}</span>
-        {isWinner && !isLocation && (
-          <span className="ml-1.5 text-[10px] text-success">&#9650;</span>
-        )}
-        {estimated && (
-          <span
-            className="ml-1.5 rounded-full bg-text-secondary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-text-secondary"
-            title="Not stated on the listing — estimated"
-          >
-            Estimate
-          </span>
-        )}
+        <WinnerMark show={isWinner && !isLocation && !estimated} />
+        <EstimateLabel show={estimated === true} />
       </span>
     </div>
   );
@@ -261,6 +338,32 @@ function ReviewBanner({
 /*  Mobile Comparison Table                                            */
 /* ------------------------------------------------------------------ */
 
+function StackedValue({
+  text,
+  winner,
+  side,
+  estimated,
+  location,
+  lower,
+}: {
+  text: string;
+  winner: Winner;
+  side: "a" | "b";
+  estimated?: boolean;
+  location?: boolean;
+  lower?: boolean;
+}) {
+  return (
+    <p className={cn("min-w-0 break-words text-sm leading-snug", location ? "text-gold" : valueClass(winner, side))}>
+      {location && <MapPin className="mr-0.5 inline h-3 w-3" />}
+      {text}
+      {lower && winner === side && <span className="ml-1 text-xs text-gold">(lower)</span>}
+      <WinnerMark show={!location && !estimated && winner === side} />
+      <EstimateLabel show={estimated === true} />
+    </p>
+  );
+}
+
 function ComparisonTable({
   left,
   right,
@@ -268,40 +371,32 @@ function ComparisonTable({
   left: YachtListing;
   right: YachtListing;
 }) {
-  // Oriented left-vs-right, matching winnerColor's "a"/"b" sides below. A
-  // "sold" price (0, "Sold") never wins — compareFieldWinner already treats
-  // 0 as missing.
-  const priceWinner = comparePrice(left.priceNum, right.priceNum);
-
-  const winnerColor = (winner: Winner, side: "a" | "b") =>
-    winner === side
-      ? "text-success font-medium"
-      : winner === "tie"
-        ? "text-text-primary"
-        : "text-text-secondary/60";
+  const prices = askingVerdict(left, right);
+  const lastAsking = (yacht: YachtListing) =>
+    yacht.listingStatus === "sold" ? sanitizeJunkString(yacht.lastAskingPrice) : null;
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-bg-card">
-      {/* Yacht headers */}
       <div className="grid grid-cols-2 gap-px bg-border">
         {[left, right].map((yacht) => (
-          <div key={yacht.id} className="bg-bg-card">
+          <div key={yacht.id} className="min-w-0 bg-bg-card">
             <div className={cn("relative h-24 w-full bg-gradient-to-br", yacht.gradient)}>
               <YachtImage yacht={yacht} />
               <span className={cn("absolute left-2 top-2 z-10 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm", yacht.sourceBadgeColor)}>
                 {yacht.source}
               </span>
               {yacht.listingStatus === "sold" && (
-                <span className="absolute right-2 top-2 z-10 rounded-full bg-error/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">
+                <span className="absolute right-2 top-2 z-10 rounded-full bg-error/90 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
                   Sold
                 </span>
               )}
             </div>
-            <div className="px-3 py-2">
-              <p className="font-[family-name:var(--font-cormorant)] text-base font-light text-text-primary truncate">
-                {yacht.name}
-              </p>
-              <p className="text-[11px] text-text-secondary truncate">
+            <div className="min-w-0 px-3 py-2">
+              <YachtName
+                name={yacht.name}
+                className="font-[family-name:var(--font-cormorant)] text-base font-light text-text-primary"
+              />
+              <p className="line-clamp-2 break-words text-[11px] leading-snug text-text-secondary">
                 {builderSubtitle(yacht)}
               </p>
             </div>
@@ -309,66 +404,44 @@ function ComparisonTable({
         ))}
       </div>
 
-      {/* Spec table */}
-      <table className="w-full table-fixed text-sm">
-        <tbody>
-          {/* Price row */}
-          <tr className="border-t border-border">
-            <td className="w-[38%] px-3 py-2.5 text-xs text-text-secondary">Price</td>
-            <td className={cn("w-[31%] px-2 py-2.5 text-center truncate", winnerColor(priceWinner, "a"))}>
-              {left.price}
-            </td>
-            <td className={cn("w-[31%] px-2 py-2.5 text-center truncate", winnerColor(priceWinner, "b"))}>
-              {right.price}
-            </td>
-          </tr>
+      <div className="border-t border-border px-3 py-3">
+        <p className="text-xs text-text-secondary">Price</p>
+        <div className="mt-1.5 grid grid-cols-2 gap-3">
+          <div className="min-w-0">
+            <StackedValue text={displayPrice(left.price, left.listingStatus)} winner={prices} side="a" lower />
+            {lastAsking(left) && <p className="mt-1 break-words text-[11px] text-text-secondary">Last asking price: {lastAsking(left)}</p>}
+          </div>
+          <div className="min-w-0">
+            <StackedValue text={displayPrice(right.price, right.listingStatus)} winner={prices} side="b" lower />
+            {lastAsking(right) && <p className="mt-1 break-words text-[11px] text-text-secondary">Last asking price: {lastAsking(right)}</p>}
+          </div>
+        </div>
+      </div>
 
-          {/* Spec rows */}
-          {SPEC_FIELDS.map((field) => {
-            const leftVal = String(left[field.key]);
-            const rightVal = String(right[field.key]);
-            const leftNum = typeof left[field.numKey] === "number" ? (left[field.numKey] as number) : 0;
-            const rightNum = typeof right[field.numKey] === "number" ? (right[field.numKey] as number) : 0;
-            const leftEstimated = isEstimated(left, field);
-            const rightEstimated = isEstimated(right, field);
+      {comparisonFields(left, right).map((field) => {
+        const winner = specVerdict(left, right, field);
+        return (
+          <div key={field.label} className="border-t border-border/50 px-3 py-3">
+            <p className="text-xs text-text-secondary">{field.label}</p>
+            <div className="mt-1.5 grid grid-cols-2 gap-3">
+              <StackedValue text={fieldText(left, field)} winner={winner} side="a" estimated={isEstimated(left, field)} location={field.isLocation} />
+              <StackedValue text={fieldText(right, field)} winner={winner} side="b" estimated={isEstimated(right, field)} location={field.isLocation} />
+            </div>
+          </div>
+        );
+      })}
 
-            const winner: Winner = field.isLocation ? "tie" : compareFieldWinner(leftNum, rightNum, {
-              lowerIsBetter: field.lowerIsBetter,
-              mineEstimated: leftEstimated,
-              theirsEstimated: rightEstimated,
-            });
-
-            return (
-              <tr key={field.label} className="border-t border-border/50">
-                <td className="px-3 py-2.5 text-xs text-text-secondary">{field.label}</td>
-                <td className={cn("px-2 py-2.5 text-center text-xs truncate", field.isLocation ? "text-gold" : winner !== "tie" ? winnerColor(winner, "a") : "text-text-primary")}>
-                  {field.isLocation && <MapPin className="mr-0.5 inline h-3 w-3" />}
-                  {leftVal}
-                  {leftEstimated && <span className="ml-1 text-[9px] uppercase tracking-wide text-text-secondary">(est.)</span>}
-                </td>
-                <td className={cn("px-2 py-2.5 text-center text-xs truncate", field.isLocation ? "text-gold" : winner !== "tie" ? winnerColor(winner, "b") : "text-text-primary")}>
-                  {field.isLocation && <MapPin className="mr-0.5 inline h-3 w-3" />}
-                  {rightVal}
-                  {rightEstimated && <span className="ml-1 text-[9px] uppercase tracking-wide text-text-secondary">(est.)</span>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-
-      {/* Footer links */}
-      <div className="flex border-t border-border">
+      <div className="grid grid-cols-2 border-t border-border">
         {[left, right].map((yacht) => (
           <a
             key={yacht.id}
             href={yacht.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex flex-1 items-center justify-center gap-1 py-3 text-[11px] text-gold transition-colors hover:text-gold-hover"
+            className="inline-flex min-h-11 min-w-0 items-center justify-center gap-1 px-2 text-xs text-gold transition-colors hover:text-gold-hover"
           >
-            <ExternalLink className="h-3 w-3" />
-            View Listing
+            <ExternalLink className="h-3 w-3 shrink-0" />
+            View listing
           </a>
         ))}
       </div>
@@ -399,13 +472,11 @@ function ComparisonCard({
   onDrop: (e: DragEvent) => void;
   onMarkVerified: (verified: boolean) => void;
 }) {
-  /* Relative to THIS card: "a" means this yacht is the cheaper one. The badge
-     used to test `priceWinner === side`, but "b" means the *other* boat won —
-     so the right-hand card rendered "(lower)" exactly when it lost, and both
-     cards claimed the lower price at once. A sold listing's price is 0/"Sold"
-     and never wins or loses — comparePrice already treats 0 as missing. */
-  const priceVerdict = comparePrice(yacht.priceNum, other.priceNum);
+  /* Relative to THIS card: "a" means this yacht is the cheaper one. */
+  const priceVerdict = askingVerdict(yacht, other);
   const thisYachtIsCheaper = priceVerdict === "a";
+  const shownPrice = displayPrice(yacht.price, yacht.listingStatus);
+  const lastAsking = yacht.listingStatus === "sold" ? sanitizeJunkString(yacht.lastAskingPrice) : null;
 
   return (
     <div
@@ -416,9 +487,9 @@ function ComparisonCard({
         "overflow-hidden rounded-xl border-2 bg-bg-card transition-all",
         dragOver
           ? "border-gold shadow-lg shadow-gold/10 scale-[1.01]"
-          : yacht.verified
+          : SHOW_INTERNAL_REVIEW && yacht.verified
             ? "border-success/40"
-            : (yacht.flags?.length ?? 0) > 0
+            : SHOW_INTERNAL_REVIEW && (yacht.flags?.length ?? 0) > 0
               ? "border-warning/40"
               : "border-border",
       )}
@@ -430,8 +501,7 @@ function ComparisonCard({
         </div>
       )}
 
-      {/* Self-check banner */}
-      <ReviewBanner yacht={yacht} onMarkVerified={onMarkVerified} />
+      {SHOW_INTERNAL_REVIEW && <ReviewBanner yacht={yacht} onMarkVerified={onMarkVerified} />}
 
       {/* Yacht image / gradient fallback */}
       <div className={cn("relative h-44 w-full bg-gradient-to-br", yacht.gradient)}>
@@ -445,7 +515,7 @@ function ComparisonCard({
           {yacht.source}
         </span>
         {yacht.listingStatus === "sold" && (
-          <span className="absolute right-4 top-4 z-10 rounded-full bg-error/90 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-white backdrop-blur-sm">
+          <span className="absolute right-4 top-4 z-10 rounded-full bg-error/90 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm">
             Sold
           </span>
         )}
@@ -454,9 +524,9 @@ function ComparisonCard({
       {/* Content */}
       <div className="p-6">
         <h2 className="font-[family-name:var(--font-cormorant)] text-2xl font-light text-text-primary">
-          {yacht.name}
+          <YachtName name={yacht.name} className="text-2xl font-light text-text-primary" />
         </h2>
-        <p className="mt-1 text-sm text-text-secondary">
+        <p className="mt-1 break-words text-sm text-text-secondary">
           {builderSubtitle(yacht)}
         </p>
 
@@ -464,53 +534,38 @@ function ComparisonCard({
         <div className="mt-4 mb-6">
           <span
             className={cn(
-              "text-3xl font-semibold",
-              thisYachtIsCheaper
-                ? "text-success"
-                : priceVerdict === "tie"
-                  ? "text-text-primary"
-                  : "text-text-secondary/60"
+              "break-words text-3xl font-semibold",
+              thisYachtIsCheaper ? "text-gold" : priceVerdict === "tie" ? "text-text-primary" : "text-text-secondary"
             )}
           >
-            {yacht.price}
+            {shownPrice}
+            <WinnerMark show={thisYachtIsCheaper} />
           </span>
           <span className="ml-2 text-xs text-text-secondary">
             {yacht.listingStatus === "sold" ? "no longer for sale" : "asking price"}
             {thisYachtIsCheaper && (
-              <span className="ml-1 text-success">(lower)</span>
+              <span className="ml-1 text-gold">(lower)</span>
             )}
           </span>
-          {yacht.listingStatus === "sold" && yacht.lastAskingPrice && (
+          {lastAsking && (
             <p className="mt-1 text-xs text-text-secondary">
-              Last asking price: {yacht.lastAskingPrice}
+              Last asking price: {lastAsking}
             </p>
           )}
         </div>
 
         {/* Spec rows */}
         <div className="space-y-0">
-          {SPEC_FIELDS.map((field) => {
-            const val = String(yacht[field.key]);
-            const myNum = typeof yacht[field.numKey] === "number" ? (yacht[field.numKey] as number) : 0;
-            const otherNum = typeof other[field.numKey] === "number" ? (other[field.numKey] as number) : 0;
+          {comparisonFields(yacht, other).map((field) => {
             const myEstimated = isEstimated(yacht, field);
-            const otherEstimated = isEstimated(other, field);
-
-            // Compare this card's value vs the other card's value, then
-            // reorient the result ("a"/"b" of the raw compare) onto which
-            // SIDE of the page this card actually renders on.
-            const raw = field.isLocation ? "tie" : compareFieldWinner(myNum, otherNum, {
-              lowerIsBetter: field.lowerIsBetter,
-              mineEstimated: myEstimated,
-              theirsEstimated: otherEstimated,
-            });
+            const raw = specVerdict(yacht, other, field);
             const winner: Winner = raw === "a" ? side : raw === "b" ? (side === "a" ? "b" : "a") : "tie";
 
             return (
               <SpecRow
                 key={field.label}
                 label={field.label}
-                value={val}
+                value={fieldText(yacht, field)}
                 winner={winner}
                 side={side}
                 isLocation={field.isLocation}
@@ -526,10 +581,10 @@ function ComparisonCard({
             href={yacht.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs text-gold transition-colors hover:text-gold-hover"
+            className="inline-flex min-h-11 items-center gap-1.5 text-xs text-gold transition-colors hover:text-gold-hover"
           >
             <ExternalLink className="h-3 w-3" />
-            View Listing
+            View listing
           </a>
         </div>
       </div>
@@ -553,13 +608,13 @@ function RecentDropdown({
   const recent = [...catalog].reverse().slice(0, 8);
 
   return (
-    <div className="absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-lg border border-border bg-bg-card shadow-xl shadow-black/40">
-      <div className="border-b border-border/60 px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-        Recently Added
+    <div role="listbox" aria-label="Recently added" className="absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-lg border border-border bg-bg-card shadow-xl shadow-black/40">
+      <div className="border-b border-border/60 px-3 py-2 text-xs font-medium text-text-secondary">
+        Recently added
       </div>
       {recent.length === 0 ? (
         <div className="px-3 py-4 text-center text-xs text-text-secondary">
-          No yachts in catalog yet.
+          No saved yachts yet.
         </div>
       ) : (
         <ul className="max-h-72 overflow-y-auto py-1">
@@ -568,7 +623,7 @@ function RecentDropdown({
               <button
                 type="button"
                 onClick={() => onPick(yacht)}
-                className="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-gold/5"
+                className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-gold/5"
               >
                 <div
                   className={cn(
@@ -576,14 +631,14 @@ function RecentDropdown({
                     yacht.gradient
                   )}
                 >
-                  <YachtImage yacht={yacht} />
+                  <YachtImage yacht={yacht} decorative />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-text-primary">
                     {yacht.name}
                   </p>
                   <p className="truncate text-[11px] text-text-secondary">
-                    {[yacht.builder, displayYear(yacht.year), yacht.price].filter(Boolean).join(" · ")}
+                    {[sanitizeJunkString(yacht.builder), displayYear(yacht.year), displayPrice(yacht.price, yacht.listingStatus)].filter(Boolean).join(" · ")}
                   </p>
                 </div>
                 <span
@@ -636,6 +691,9 @@ export default function CompareYachtsPage() {
   const [slotErrors, setSlotErrors] = useState<Partial<Record<"a" | "b", SlotError>>>({});
   const [scrapeError, setScrapeError] = useState<string | null>(null);
   const [openRecentSlot, setOpenRecentSlot] = useState<"a" | "b" | null>(null);
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [removed, setRemoved] = useState<{ yacht: YachtListing; index: number; leftId: string; rightId: string } | null>(null);
+  const undoTimer = useRef<number | null>(null);
   const recentRefA = useRef<HTMLDivElement | null>(null);
   const recentRefB = useRef<HTMLDivElement | null>(null);
   // Belt-and-suspenders against double submission: React state updates are
@@ -658,17 +716,33 @@ export default function CompareYachtsPage() {
   // anchored to the page title, so the user can pin LEFT/RIGHT without
   // scrolling. The full management UI lives at /catalog.
 
-  // Close the Recent dropdown when clicking outside it
+  // Close the recent menu on Escape and on a click or tap outside it.
   useEffect(() => {
     if (!openRecentSlot) return;
-    const onDocClick = (e: MouseEvent) => {
-      const target = e.target as Node;
+    const onPointer = (event: PointerEvent) => {
       const ref = openRecentSlot === "a" ? recentRefA.current : recentRefB.current;
-      if (ref && !ref.contains(target)) setOpenRecentSlot(null);
+      if (ref && !ref.contains(event.target as Node)) setOpenRecentSlot(null);
     };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenRecentSlot(null);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [openRecentSlot]);
+
+  useEffect(() => () => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+  }, []);
+
+  // localStorage is ready on the client. Flip before paint so a return visit
+  // does not flash "Loading your catalog" or an empty comparison.
+  useLayoutEffect(() => {
+    setCatalogReady(true);
+  }, []);
 
   // Persist catalog
   useEffect(() => {
@@ -720,14 +794,13 @@ export default function CompareYachtsPage() {
       const clashesWithCatalog = otherYacht && isSameListing(otherYacht.url, validated.url);
       const clashesWithPendingInput = !otherYacht && otherRawUrl && isSameListing(otherRawUrl, validated.url);
       if (clashesWithCatalog || clashesWithPendingInput) {
-        setSlotErrors(previous => ({ ...previous, [slot]: { message: "Pick two different boats.", recoverable: false } }));
+        setSlotErrors(previous => ({ ...previous, [slot]: { message: "Pick two different yachts.", recoverable: false } }));
         inFlightRef.current[slot] = false;
         return;
       }
 
-      // A new request replaces this slot, not the saved catalog. Failed links
-      // must never leave an unrelated yacht looking like the imported result.
-      if (slot === "a") setLeftId(""); else setRightId("");
+      // Keep the yacht already in this slot until the new one loads successfully.
+      const currentId = slot === "a" ? leftId : rightId;
       setSlotErrors(previous => ({ ...previous, [slot]: undefined }));
       setLoadingFn(true);
       try {
@@ -748,7 +821,7 @@ export default function CompareYachtsPage() {
         }
         setCatalog(previous => {
           const match = previous.find(y => isSameListing(y.url, validated.url));
-          const selectedId = match?.id ?? yacht.id;
+          const selectedId = slotIdAfterImport(currentId, { ok: true, yachtId: match?.id ?? yacht.id });
           if (slot === "a") setLeftId(selectedId); else setRightId(selectedId);
           return match ? previous.map(y => y.id === match.id ? { ...yacht, id: match.id } : y) : [...previous, yacht];
         });
@@ -758,6 +831,8 @@ export default function CompareYachtsPage() {
         const code = err instanceof ScrapeError ? err.code : undefined;
         const message = err instanceof Error ? err.message : friendlyScrapeError("upstream");
         const recoverable = code !== undefined && RECOVERABLE_CODES.has(code);
+        const kept = slotIdAfterImport(currentId, { ok: false });
+        if (slot === "a") setLeftId(kept); else setRightId(kept);
         setSlotErrors(previous => ({ ...previous, [slot]: { message, recoverable } }));
         if (recoverable) {
           autoOpenNonceRef.current += 1;
@@ -775,9 +850,6 @@ export default function CompareYachtsPage() {
   // visitor can go from "paste a link" to a populated comparison in one step.
   // Read from window.location rather than useSearchParams — the latter forces
   // this whole client page under a Suspense boundary at prerender time.
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
-
   const deepLinkHandled = useRef(false);
   useEffect(() => {
     if (deepLinkHandled.current) return;
@@ -880,11 +952,31 @@ export default function CompareYachtsPage() {
   };
 
   const handleRemove = (yachtId: string) => {
+    const index = catalog.findIndex((y) => y.id === yachtId);
+    if (index < 0) return;
+    const yacht = catalog[index];
     const remaining = catalog.filter((y) => y.id !== yachtId);
     if (yachtId === leftId) setLeftId(remaining.find(y => y.id !== rightId)?.id ?? "");
     if (yachtId === rightId) setRightId(remaining.find(y => y.id !== leftId)?.id ?? "");
-
     setCatalog(remaining);
+    setRemoved({ yacht, index, leftId, rightId });
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setRemoved(null), 5000);
+  };
+
+  const undoRemove = () => {
+    if (!removed) return;
+    const snapshot = removed;
+    setCatalog(previous => {
+      if (previous.some(y => y.id === snapshot.yacht.id)) return previous;
+      const next = [...previous];
+      next.splice(Math.min(snapshot.index, next.length), 0, snapshot.yacht);
+      return next;
+    });
+    setLeftId(snapshot.leftId);
+    setRightId(snapshot.rightId);
+    setRemoved(null);
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
   };
 
   const handleSwap = () => {
@@ -903,33 +995,16 @@ export default function CompareYachtsPage() {
 
   const bothReady = leftYacht?.verified === true && rightYacht?.verified === true;
 
-  // See ToolShell: localStorage is invisible to the server, so hold off on
-  // rendering the comparison until the client has mounted.
-  if (!hydrated) {
-    return (
-      <ToolShell
-        title="Compare Yachts"
-        description="Add listing links. Compare the details. Keep your favorites."
-      />
-    );
-  }
-
   return (
-    <div className="min-h-screen bg-bg-primary">
-      <div className="mx-auto max-w-7xl px-6 pb-24 pt-32 sm:px-10">
-        {/* ── Header ── */}
+    <div className="min-h-screen overflow-x-clip bg-bg-primary">
+      <div className="mx-auto min-w-0 max-w-7xl px-4 pb-24 pt-32 sm:px-10">
         <div className="mb-10">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h1 className="font-[family-name:var(--font-cormorant)] text-4xl font-light tracking-wide text-text-primary sm:text-5xl">
-                Compare Yachts
-              </h1>
-              <p className="mt-3 max-w-xl text-sm leading-relaxed text-text-secondary">
-                Add listing links. Compare the details. Keep your favorites.
-              </p>
-            </div>
-
-          </div>
+          <h1 className="font-[family-name:var(--font-cormorant)] text-4xl font-light tracking-wide text-text-primary sm:text-5xl">
+            Compare yachts
+          </h1>
+          <p className="mt-3 max-w-xl text-sm leading-relaxed text-text-secondary">
+            {COMPARE_INTRO}
+          </p>
         </div>
 
         {/* ── Catalog rail. Anything added through the URL box below lands   */}
@@ -937,7 +1012,7 @@ export default function CompareYachtsPage() {
 
 
         {/* ── Quick Compare via URLs ── */}
-        <div className="mb-8 rounded-xl border border-border bg-bg-card p-6">
+        <div className="mb-8 min-w-0 rounded-xl border border-border bg-bg-card p-4 sm:p-6">
           <h2 className="mb-1 text-sm font-semibold text-text-primary">
             Add yachts to compare
           </h2>
@@ -945,37 +1020,46 @@ export default function CompareYachtsPage() {
             Paste one or two listing links to get started.
           </p>
 
-          <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-end">
+          <div className="flex min-w-0 flex-col items-stretch gap-3 lg:flex-row lg:items-start">
             {/* Left URL */}
-            <div className="flex-1" ref={recentRefA}>
-              <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-text-secondary">
+            <div className="min-w-0 flex-1" ref={recentRefA}>
+              <label className="mb-1.5 block text-xs font-medium text-text-secondary" htmlFor="compare-url-1">
                 Yacht 1
               </label>
               <div className="relative">
-                <div className="flex items-center gap-2 rounded-lg border border-border bg-bg-secondary px-4 py-2.5 focus-within:border-gold transition-colors">
+                <div className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-bg-secondary px-3 transition-colors focus-within:border-gold">
                   <Link2 className="h-4 w-4 shrink-0 text-text-secondary" />
                   <input
+                    id="compare-url-1"
                     type="url"
                     aria-label="Yacht 1 listing URL"
+                    aria-invalid={slotErrors.a ? true : undefined}
+                    aria-describedby={slotErrors.a ? "compare-url-1-error" : undefined}
                     disabled={loadingLeft || loadingRight}
                     value={urlLeft}
-                    onChange={(e) => { rawUrlRef.current.a = e.target.value; setUrlLeft(e.target.value); }}
+                    onChange={(e) => {
+                      rawUrlRef.current.a = e.target.value;
+                      setUrlLeft(e.target.value);
+                      if (slotErrors.a) setSlotErrors(previous => ({ ...previous, a: undefined }));
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && urlLeft.trim())
                         loadUrlToSlot(urlLeft, "a", setLoadingLeft, setUrlLeft);
                     }}
-                    placeholder="Paste first listing URL..."
-                    className="min-w-0 flex-1 bg-transparent text-sm text-text-primary placeholder:text-text-secondary/40 focus:outline-none"
+                    placeholder="Paste the first listing link"
+                    className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-text-primary placeholder:text-text-secondary/40 focus:outline-none"
                   />
                   {loadingLeft && (
-                    <Loader2 className="h-4 w-4 animate-spin text-gold" />
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gold" />
                   )}
                   <button
                     type="button"
+                    aria-expanded={openRecentSlot === "a"}
+                    aria-haspopup="listbox"
                     onClick={() =>
                       setOpenRecentSlot((s) => (s === "a" ? null : "a"))
                     }
-                    className="flex shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-2 py-1 text-[10px] font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
                     title="Pick from recently added yachts"
                   >
                     Recent
@@ -999,45 +1083,55 @@ export default function CompareYachtsPage() {
                   />
                 )}
               </div>
+              {slotErrors.a && (
+                <p id="compare-url-1-error" role="alert" className="mt-1.5 text-sm text-error">{slotErrors.a.message}</p>
+              )}
+              {loadingLeft && <p className="mt-1.5 text-sm text-gold">Reading the listing and saving photos…</p>}
             </div>
 
-            {/* VS label */}
-            <div className="flex items-end justify-center pb-2.5 lg:px-2">
-              <span className="text-xs font-bold tracking-widest text-text-secondary">
-                VS
-              </span>
+            <div className="flex items-center justify-center lg:px-2 lg:pt-8">
+              <span className="text-xs font-medium text-text-secondary">vs</span>
             </div>
 
             {/* Right URL */}
-            <div className="flex-1" ref={recentRefB}>
-              <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-text-secondary">
+            <div className="min-w-0 flex-1" ref={recentRefB}>
+              <label className="mb-1.5 block text-xs font-medium text-text-secondary" htmlFor="compare-url-2">
                 Yacht 2
               </label>
               <div className="relative">
-                <div className="flex items-center gap-2 rounded-lg border border-border bg-bg-secondary px-4 py-2.5 focus-within:border-gold transition-colors">
+                <div className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-bg-secondary px-3 transition-colors focus-within:border-gold">
                   <Link2 className="h-4 w-4 shrink-0 text-text-secondary" />
                   <input
+                    id="compare-url-2"
                     type="url"
                     aria-label="Yacht 2 listing URL"
+                    aria-invalid={slotErrors.b ? true : undefined}
+                    aria-describedby={slotErrors.b ? "compare-url-2-error" : undefined}
                     disabled={loadingLeft || loadingRight}
                     value={urlRight}
-                    onChange={(e) => { rawUrlRef.current.b = e.target.value; setUrlRight(e.target.value); }}
+                    onChange={(e) => {
+                      rawUrlRef.current.b = e.target.value;
+                      setUrlRight(e.target.value);
+                      if (slotErrors.b) setSlotErrors(previous => ({ ...previous, b: undefined }));
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && urlRight.trim())
                         loadUrlToSlot(urlRight, "b", setLoadingRight, setUrlRight);
                     }}
-                    placeholder="Paste second listing URL..."
-                    className="min-w-0 flex-1 bg-transparent text-sm text-text-primary placeholder:text-text-secondary/40 focus:outline-none"
+                    placeholder="Paste the second listing link"
+                    className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-text-primary placeholder:text-text-secondary/40 focus:outline-none"
                   />
                   {loadingRight && (
-                    <Loader2 className="h-4 w-4 animate-spin text-gold" />
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gold" />
                   )}
                   <button
                     type="button"
+                    aria-expanded={openRecentSlot === "b"}
+                    aria-haspopup="listbox"
                     onClick={() =>
                       setOpenRecentSlot((s) => (s === "b" ? null : "b"))
                     }
-                    className="flex shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-2 py-1 text-[10px] font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-bg-primary/60 px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
                     title="Pick from recently added yachts"
                   >
                     Recent
@@ -1061,9 +1155,12 @@ export default function CompareYachtsPage() {
                   />
                 )}
               </div>
+              {slotErrors.b && (
+                <p id="compare-url-2-error" role="alert" className="mt-1.5 text-sm text-error">{slotErrors.b.message}</p>
+              )}
+              {loadingRight && <p className="mt-1.5 text-sm text-gold">Reading the listing and saving photos…</p>}
             </div>
 
-            {/* Compare button */}
             <button
               onClick={() => {
                 if (urlLeft.trim())
@@ -1076,7 +1173,7 @@ export default function CompareYachtsPage() {
                 loadingLeft ||
                 loadingRight
               }
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-gold px-6 py-2.5 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover disabled:opacity-40 disabled:cursor-not-allowed lg:self-end"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-gold px-6 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover disabled:cursor-not-allowed disabled:opacity-40 lg:mt-6 lg:self-start"
             >
               {loadingLeft || loadingRight ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1085,15 +1182,6 @@ export default function CompareYachtsPage() {
               )}
               Compare
             </button>
-          </div>
-
-          <div aria-live="polite" className="mt-3 space-y-2">
-            {(["a", "b"] as const).map(slot => slotErrors[slot] && <p key={slot} role="alert" className="text-sm text-error">
-              Yacht {slot === "a" ? "1" : "2"}: {slotErrors[slot]!.message}
-              {/* Only true when there's actually something below to point at. */}
-              {catalog.length > 0 && " Your previously saved yachts are still below."}
-            </p>)}
-            {(loadingLeft || loadingRight) && <p className="text-sm text-gold">Reading listing details and saving photos…</p>}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-[10px] text-text-secondary">Listing sources (some links require screenshots):</span>
@@ -1130,13 +1218,15 @@ export default function CompareYachtsPage() {
             setScrapeError(null);
           }}
         />
-        <CatalogStrip
-          catalog={catalog}
-          leftId={leftId}
-          rightId={rightId}
-          onAssign={handleAssign}
-          onRemove={handleRemove}
-        />
+        {catalogReady && (
+          <CatalogStrip
+            catalog={catalog}
+            leftId={leftId}
+            rightId={rightId}
+            onAssign={handleAssign}
+            onRemove={handleRemove}
+          />
+        )}
 
         {/* ── Error banner ── */}
         {scrapeError && (
@@ -1145,27 +1235,32 @@ export default function CompareYachtsPage() {
             <span className="text-sm text-error">{scrapeError}</span>
             <button
               onClick={() => setScrapeError(null)}
-              className="ml-auto text-xs text-text-secondary hover:text-text-primary"
+              className="ml-auto inline-flex min-h-11 items-center px-2 text-sm text-text-secondary hover:text-text-primary"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        {leftYacht && rightYacht ? <>
+        {catalogReady && (leftYacht && rightYacht ? <>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
           <h2 className="text-xl font-medium text-text-primary">Side-by-side comparison</h2>
-          <span className="text-xs text-text-secondary">{bothReady ? "Both yachts reviewed" : "Check listing details before sharing"}</span>
+          {SHOW_INTERNAL_REVIEW && (
+            <span className="text-xs text-text-secondary">{bothReady ? "Both yachts reviewed" : "Check listing details before sharing"}</span>
+          )}
         </div>
 
-        {/* ── Comparison area ── */}
+        <p className="mb-4 text-xs leading-relaxed text-text-secondary">
+          <span className="text-gold" aria-hidden>▲</span> marks the better confirmed value. Sold prices and estimates are not marked.
+        </p>
+
         <div className="mb-6 flex items-center justify-center">
           <button
             onClick={handleSwap}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
           >
             <ArrowUpDown className="h-3.5 w-3.5" />
-            Swap Sides
+            Swap sides
           </button>
         </div>
 
@@ -1206,23 +1301,37 @@ export default function CompareYachtsPage() {
 
         </> : <div className="rounded-xl border border-dashed border-gold/30 bg-gold/5 px-6 py-10 text-center">
           <h2 className="text-lg font-medium text-text-primary">{catalog.length ? "Choose two yachts to compare" : "Start with a yacht you love"}</h2>
-          <p className="mt-2 text-sm text-text-secondary">{catalog.length ? "Select Yacht 1 and Yacht 2 above, or add another listing link." : "Paste a listing link above. Your saved yachts will be here when you return on this browser."}</p>
-        </div>}
+          <p className="mt-2 text-sm text-text-secondary">{catalog.length ? "Select yacht 1 and yacht 2 above, or add another listing link." : "Paste a listing link above. Your saved yachts will be here when you return on this browser."}</p>
+        </div>)}
 
         {/* ── Manage catalog link ── */}
         <div className="mt-12 flex items-center justify-center border-t border-border pt-6">
           <Link
             href="/catalog"
-            className="inline-flex items-center gap-2 rounded-lg border border-border bg-bg-card px-5 py-2.5 text-sm font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-bg-card px-5 text-sm font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
           >
             <Ship className="h-4 w-4" />
-            Manage in Yacht Catalog
-            <span className="rounded-full bg-bg-secondary px-2 py-0.5 text-[10px] font-semibold text-text-primary">
-              {catalog.length}
-            </span>
+            Manage saved yachts
+            {catalogReady && (
+              <span className="rounded-full bg-bg-secondary px-2 py-0.5 text-[10px] font-semibold text-text-primary">
+                {catalog.length}
+              </span>
+            )}
           </Link>
         </div>
       </div>
+      {removed && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 z-50 flex w-[min(100%-2rem,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-gold/40 bg-[#060a12]/90 px-4 py-2 text-sm text-text-primary shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+        >
+          <p className="min-w-0 flex-1 break-words">Removed {removed.yacht.name}.</p>
+          <button type="button" onClick={undoRemove} className="inline-flex min-h-11 shrink-0 items-center px-3 font-semibold text-gold">
+            Undo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

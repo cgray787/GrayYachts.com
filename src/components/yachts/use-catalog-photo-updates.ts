@@ -17,6 +17,7 @@ export function useCatalogPhotoUpdates(setCatalog: Dispatch<SetStateAction<Yacht
 }
 
 const pending = new Map<string, Promise<string>>();
+const resolvedPhotos = new Map<string, string>();
 async function storedPhoto(source: string): Promise<string | null> {
   const response = await fetch(source + "&format=json", { cache: "no-store" });
   if (!response.ok) return null;
@@ -28,17 +29,24 @@ export function repairPhoto(url: string, source?: string | null): Promise<string
   const query = new URLSearchParams({ url, format: 'json', v: '7' });
   if (source && /^https?:/.test(source)) query.set('source', source);
   const key = query.toString() + (source?.startsWith('/api/yacht-image?id=') ? '&saved=' + encodeURIComponent(source) : '');
+  const cached = resolvedPhotos.get(key);
+  if (cached) return Promise.resolve(cached);
   const existing = pending.get(key);
   if (existing) return existing;
   const result = (async () => {
     if (source?.startsWith('/api/yacht-image?id=')) {
       const saved = await storedPhoto(source);
-      if (saved) return saved;
+      if (saved) {
+        resolvedPhotos.set(key, saved);
+        return saved;
+      }
     }
     const response = await fetch('/api/yacht-image?' + query.toString(), { cache: 'no-store' });
     const data = await response.json();
     if (!response.ok || !data.imageUrl) throw new Error(data.error ?? 'Photo unavailable.');
-    return data.imageUrl as string;
+    const imageUrl = data.imageUrl as string;
+    resolvedPhotos.set(key, imageUrl);
+    return imageUrl;
   })().finally(() => pending.delete(key));
   pending.set(key, result);
   return result;

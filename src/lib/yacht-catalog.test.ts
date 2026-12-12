@@ -6,10 +6,15 @@ import {
   comparePrice,
   displayYear,
   friendlyScrapeError,
+  comparablePriceNum,
+  displayPrice,
   isSameListing,
+  LISTING_URL_TOO_LONG,
   listingFromScrapeResult,
+  MAX_LISTING_URL_LENGTH,
   sanitizeJunkString,
   scrapeYachtFromUrl,
+  slotIdAfterImport,
   validateListingUrl,
   withoutDemoYachts,
   ScrapeError,
@@ -90,7 +95,7 @@ describe("friendlyScrapeError", () => {
     expect(friendlyScrapeError("blocked")).toBe("This site doesn't allow automatic import.");
     expect(friendlyScrapeError("expired")).toBe("This listing has expired or been removed.");
     expect(friendlyScrapeError("login_wall")).toBe("This site needs a login, so it can't be imported by link.");
-    expect(friendlyScrapeError("not_listing")).toBe("That link isn't a single boat listing.");
+    expect(friendlyScrapeError("not_listing")).toBe("That link isn't a single yacht listing.");
     expect(friendlyScrapeError("invalid_url")).toBe("Paste a full https:// listing link.");
     expect(friendlyScrapeError("rate_limited")).toBe(
       "You've hit the limit of 10 imports an hour. Try again later.",
@@ -223,6 +228,26 @@ describe("listingFromScrapeResult", () => {
     expect(listing.listingStatus).toBe("active");
   });
 
+  it("P1-3: null, empty, and the string 'null' become Price on Request and cannot win", () => {
+    const url = "https://example.com/boat";
+    for (const price of [null, "", "null", "NULL", " null "] as const) {
+      const listing = listingFromScrapeResult(draftScrape({ price, priceNum: 999999 }), url);
+      expect(listing.price).toBe("Price on Request");
+      expect(listing.price.toLowerCase()).not.toContain("null");
+      expect(listing.priceNum).toBe(0);
+      expect(comparablePriceNum(listing)).toBe(0);
+    }
+    expect(displayPrice(null)).toBe("Price on Request");
+    expect(displayPrice("")).toBe("Price on Request");
+    expect(displayPrice("null")).toBe("Price on Request");
+    expect(displayPrice("undefined")).toBe("Price on Request");
+    expect(displayPrice("$1,200,000")).toBe("$1,200,000");
+    expect(displayPrice("null", "sold")).toBe("Sold");
+    expect(comparablePriceNum({ price: "null", priceNum: 10, listingStatus: "active" })).toBe(0);
+    expect(comparablePriceNum({ price: "$10", priceNum: 10, listingStatus: "sold" })).toBe(0);
+    expect(comparablePriceNum({ price: "$10", priceNum: 10, estimatedFields: ["price"] })).toBe(0);
+  });
+
   it("never renders year 0 or the literal strings false/null/undefined — C7", () => {
     const listing = listingFromScrapeResult(
       draftScrape({ year: 0, location: "false", builder: "null", name: "undefined" }),
@@ -308,13 +333,39 @@ describe("validateListingUrl", () => {
     expect(validateListingUrl("ftp://example.com/x").ok).toBe(false);
   });
 
-  it("rejects a URL longer than 2,048 characters", () => {
-    const tooLong = `https://www.yachtworld.com/yacht/${"a".repeat(2100)}`;
-    expect(tooLong.length).toBeGreaterThan(2048);
-    expect(validateListingUrl(tooLong)).toEqual({
-      ok: false,
-      message: friendlyScrapeError("invalid_url"),
-    });
+  it("P0-3: rejects a URL longer than 2,048 characters with a friendly message", () => {
+    const base = "https://example.com/";
+    const accepted = base + "a".repeat(MAX_LISTING_URL_LENGTH - base.length);
+    expect(accepted).toHaveLength(MAX_LISTING_URL_LENGTH);
+    expect(validateListingUrl(accepted)).toEqual({ ok: true, url: accepted });
+
+    const tooLong = accepted + "b";
+    expect(tooLong).toHaveLength(MAX_LISTING_URL_LENGTH + 1);
+    const result = validateListingUrl(tooLong);
+    expect(result).toEqual({ ok: false, message: LISTING_URL_TOO_LONG });
+    if (!result.ok) {
+      expect(result.message).toMatch(/too long/i);
+      expect(result.message).not.toMatch(/Failed to construct|TypeError|null/);
+    }
+  });
+
+  it("P0-3: a 2,100-character Facebook-style link is rejected before import", () => {
+    const facebook = "https://www.facebook.com/share/" + "a".repeat(2100);
+    expect(facebook.length).toBeGreaterThan(MAX_LISTING_URL_LENGTH);
+    const result = validateListingUrl(facebook);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toBe(LISTING_URL_TOO_LONG);
+  });
+});
+
+describe("slotIdAfterImport", () => {
+  it("P0-3: keeps the previous yacht when the import fails", () => {
+    expect(slotIdAfterImport("serenity-ii", { ok: false })).toBe("serenity-ii");
+    expect(slotIdAfterImport("", { ok: false })).toBe("");
+  });
+
+  it("P0-3: replaces the slot only after a successful import", () => {
+    expect(slotIdAfterImport("serenity-ii", { ok: true, yachtId: "lagoon-42" })).toBe("lagoon-42");
   });
 });
 
@@ -355,6 +406,20 @@ describe("isSameListing", () => {
   it("falls back to a plain string compare if a URL fails to parse, without throwing", () => {
     expect(isSameListing("not a url", "not a url")).toBe(true);
     expect(isSameListing("not a url", "also not a url")).toBe(false);
+  });
+
+  it("P1-1: treats www, a trailing slash, tracking params, and a hash as the same yacht", () => {
+    const plain = "https://yachtworld.com/yacht/2022-benetti-8267590";
+    const decorated = "https://www.yachtworld.com/yacht/2022-benetti-8267590/?utm_source=fb&fbclid=abc#gallery";
+    expect(isSameListing(plain, decorated)).toBe(true);
+    expect(isSameListing(plain + "/", "HTTPS://WWW.YachtWorld.com/yacht/2022-benetti-8267590?fbclid=abc")).toBe(true);
+  });
+
+  it("P1-1: still tells two different listings on the same host apart", () => {
+    expect(isSameListing(
+      "https://www.yachtworld.com/yacht/111",
+      "https://yachtworld.com/yacht/222/?ref=1",
+    )).toBe(false);
   });
 });
 

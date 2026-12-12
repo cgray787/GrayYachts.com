@@ -3,7 +3,7 @@
 import { Ship, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { displayYear, type YachtListing } from "@/lib/yacht-catalog";
+import { displayPrice, displayYear, sanitizeJunkString, type YachtListing } from "@/lib/yacht-catalog";
 import { YachtImage } from "./yacht-image";
 
 /**
@@ -31,11 +31,11 @@ export function CatalogStrip({
   onRemove: (yachtId: string) => void;
 }) {
   return (
-    <div className="mb-6 rounded-xl border border-border bg-bg-card p-4">
+    <div className="mb-6 min-w-0 max-w-full rounded-xl border border-border bg-bg-card p-4">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
           <Ship className="h-4 w-4 text-gold" />
-          Your saved yachts
+          Saved yachts
           <span className="rounded-full bg-bg-secondary px-2 py-0.5 text-[10px] font-semibold text-text-secondary">
             {catalog.length}
           </span>
@@ -50,7 +50,7 @@ export function CatalogStrip({
           Your imported yachts will appear here.
         </div>
       ) : (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <div className="flex max-w-full gap-3 overflow-x-auto pb-2">
           {catalog.map((yacht) => {
             const isLeft = yacht.id === leftId;
             const isRight = yacht.id === rightId;
@@ -73,15 +73,15 @@ export function CatalogStrip({
                 >
                   <YachtImage yacht={yacht} />
                   {(isLeft || isRight) && (
-                    <span className="absolute left-1.5 top-1.5 rounded bg-gold px-1.5 py-0.5 text-[9px] font-bold text-bg-primary">
-                      {isLeft ? "YACHT 1" : "YACHT 2"}
+                    <span className="absolute left-1.5 top-1.5 rounded bg-gold px-1.5 py-0.5 text-[10px] font-semibold text-bg-primary">
+                      {isLeft ? "Yacht 1" : "Yacht 2"}
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => onRemove(yacht.id)}
                     aria-label={`Remove ${yacht.name} from your catalog`}
-                    className="absolute right-1.5 top-1.5 rounded bg-bg-primary/80 p-2.5 text-text-secondary opacity-100 transition-opacity hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100"
+                    className="absolute right-1.5 top-1.5 inline-flex h-11 w-11 items-center justify-center rounded bg-bg-primary/80 text-text-secondary opacity-100 transition-opacity hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -97,10 +97,10 @@ export function CatalogStrip({
                       {yacht.name}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-text-secondary">
-                      {[yacht.builder, displayYear(yacht.year)].filter(Boolean).join(" · ")}
+                      {[sanitizeJunkString(yacht.builder), displayYear(yacht.year)].filter(Boolean).join(" · ")}
                     </p>
                     <p className="mt-0.5 truncate text-sm font-medium text-gold">
-                      {yacht.price}
+                      {displayPrice(yacht.price, yacht.listingStatus)}
                     </p>
                   </div>
 
@@ -111,7 +111,7 @@ export function CatalogStrip({
                       aria-pressed={isLeft}
                       aria-label={`Use ${yacht.name} as yacht 1`}
                       className={cn(
-                        "flex-1 rounded-md border py-2.5 text-xs font-semibold transition-colors",
+                        "inline-flex min-h-11 flex-1 items-center justify-center rounded-md border text-xs font-semibold transition-colors",
                         isLeft
                           ? "border-gold bg-gold/15 text-gold"
                           : "border-border text-text-secondary hover:border-gold/50 hover:text-gold",
@@ -125,7 +125,7 @@ export function CatalogStrip({
                       aria-pressed={isRight}
                       aria-label={`Use ${yacht.name} as yacht 2`}
                       className={cn(
-                        "flex-1 rounded-md border py-2.5 text-xs font-semibold transition-colors",
+                        "inline-flex min-h-11 flex-1 items-center justify-center rounded-md border text-xs font-semibold transition-colors",
                         isRight
                           ? "border-gold bg-gold/15 text-gold"
                           : "border-border text-text-secondary hover:border-gold/50 hover:text-gold",
