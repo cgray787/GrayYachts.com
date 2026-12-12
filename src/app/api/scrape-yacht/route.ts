@@ -8,7 +8,7 @@ import { blockedListingPage, canonicalListingUrl, photosFromHtml } from "@/lib/y
 import { NextRequest, NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, SCRAPE_LIMIT } from "@/lib/rate-limit";
 import { jev, jevAvailable } from "@/lib/jev";
-import { applyVerification, buildVerifyQuestions, buildVerifyState, htmlToText } from "@/lib/scrape-verify";
+import { applyVerification, buildVerifyQuestions, buildVerifyState, htmlToText, type VerifyContext } from "@/lib/scrape-verify";
 import { assertPublicHttpUrl } from "@/lib/scrape-shared";
 import { FIRECRAWL_SCRAPE_URL } from "@/lib/scrape-providers";
 import {
@@ -21,18 +21,19 @@ import {
   dedupeAdjacentTokens,
   ERROR_MESSAGE,
   ERROR_STATUS,
+  cabinCountFromText,
+  engineFromListing,
   engineHoursCorroborated,
-  formatStructuredEngine,
   labelledYear,
   maskGeneratorHours,
   nullUnsupportedPageSpecs,
   pageBeamFeet,
   parseFeetInches,
-  parseStructuredEngine,
   ScrapeError,
   soldListingPage,
   stripAmpHorsepower,
   stripTrailingYearTail,
+  valueStatedOnPage,
   yearFromTitle,
   type ErrorCode,
 } from "@/lib/scrape-classify";
@@ -357,11 +358,10 @@ function extractBeam(html: string): { ft: number | null; m: number | null } {
 }
 
 function extractSpeed(html: string): number | null {
+  /* Cruising speed is not maximum speed. */
   const s = firstMatch(html,
     /(?:max|top)\s*speed[^>]*?(\d+(?:\.\d+)?)\s*(?:kn|knots|kts)/i,
     /(\d+(?:\.\d+)?)\s*(?:kn|knots|kts)\s*(?:max|top)/i,
-    /(?:cruising|cruise)\s*speed[^>]*?(\d+(?:\.\d+)?)\s*(?:kn|knots|kts)/i,
-    /speed[^>]*?(\d+(?:\.\d+)?)\s*(?:kn|knots|kts)/i,
   );
   const n = parseNumber(s);
   return (n && n > 2 && n < 100) ? n : null;
@@ -427,6 +427,7 @@ function extractEngineHours(html: string): number | null {
   // Require the "engine hours" or "hours on engine(s)" phrasing to avoid picking up
   // "24 hours" or "open 24 hours" in disclaimers/footers.
   const s = firstMatch(text,
+    /engine\s*usage\s*\(\s*hours?\s*\)[^0-9]{0,16}(\d[\d,]*)/i,
     /engine\s*hours?[^>]{0,20}?[:\-=]?\s*(\d[\d,]*)/i,
     /hours?\s*(?:on\s*(?:the\s*)?engines?|of\s*use)[^>]{0,10}?[:\-=]?\s*(\d[\d,]*)/i,
     /(\d[\d,]*)\s*(?:engine\s*)?hours?\b/i,
@@ -1734,11 +1735,9 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
         else if (val > 3 && val < 80) { htmlBeamFt = val; htmlBeamM = Math.round(val * 0.3048 * 10) / 10; }
       }
     }
-    // Speed
+    // Speed — maximum / top only. A cruising-speed cell is not max speed.
     if (!htmlSpeed) {
-      const sMatch = md.match(/(?:max(?:imum)?|top|cruis(?:ing|e))\s*speed[:\s|]+(\d+(?:\.\d+)?)\s*(?:knots|kn|kts)/i)
-        ?? md.match(/speed[:\s|]+(\d+(?:\.\d+)?)\s*(?:knots|kn|kts)/i)
-        ?? md.match(/(\d+(?:\.\d+)?)\s*(?:knots|kn|kts)/i);
+      const sMatch = md.match(/(?:max(?:imum)?|top)\s*speed[:\s|]+(\d+(?:\.\d+)?)\s*(?:knots|kn|kts)?/i);
       if (sMatch) { const v = parseFloat(sMatch[1]); if (v > 3 && v < 80) htmlSpeed = v; }
     }
     // Cabins
@@ -1768,7 +1767,8 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     // Engine hours — generator hours masked first; see extractEngineHours.
     if (!htmlEngineHours) {
       const hoursText = maskGeneratorHours(md);
-      const hMatch = hoursText.match(/engine\s*hours?[:\s|]+(\d[\d,]*)/i)
+      const hMatch = hoursText.match(/engine\s*usage\s*\(\s*hours?\s*\)[^0-9\n]{0,16}(\d[\d,]*)/i)
+        ?? hoursText.match(/engine\s*hours?[:\s|]+(\d[\d,]*)/i)
         ?? hoursText.match(/hours?\s*(?:on\s*(?:the\s*)?engines?|of\s*use)[:\s|]+(\d[\d,]*)/i)
         ?? hoursText.match(/(\d[\d,]*)\s*(?:engine\s*)?hours\b/i);
       if (hMatch) { const v = parseInt(hMatch[1].replace(/,/g, "")); if (v > 0 && v < 50000) htmlEngineHours = v; }
@@ -1811,6 +1811,11 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   if (htmlLocation && (htmlLocation.includes("bgrp.io") || htmlLocation.includes("detected"))) {
     htmlLocation = null;
   }
+  /* "Port & Starboard" was matching the location label "port" and the next
+     hyphenated equipment line ("Handrails"). A City, State pair on the page
+     is the listing's location; a one-word equipment label is not. */
+  const city = cityStateLocation(md ?? "");
+  if (city && (!htmlLocation || !/,/.test(htmlLocation))) htmlLocation = city;
 
   // Validate HTML-extracted fields: reject values that look like code/CSS/JS garbage
   function isClean(val: string | null): boolean {
@@ -1975,19 +1980,28 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   const parsedBeam = pageBeamFeet(pageEvidence);
   const listingBeamFt = parsedBeam ?? htmlBeamFt ?? vision?.beamFt ?? ai?.beamFt ?? null;
   const listingBeamM = parsedBeam != null ? ftToM(parsedBeam) : (htmlBeamM ?? vision?.beamM ?? ai?.beamM ?? null);
-  const listingLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? htmlLengthFt
-    ?? (urlData.lengthFt ?? null); // a slug that states "54ft" is the listing talking
-  const listingSpeed = vision?.maxSpeed ?? ai?.maxSpeed ?? htmlSpeed ?? null;
-  const listingCabins = vision?.cabins ?? ai?.cabins ?? htmlCabins ?? null;
-  const listingGuests = vision?.guests ?? ai?.guests ?? htmlGuests ?? null;
-  const listingRange = vision?.range ?? ai?.range ?? htmlRange ?? null;
+  const specLengthFt = htmlLengthFt ?? urlData.lengthFt ?? null;
+  const listingLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? specLengthFt; // a slug that states "54ft" is the listing talking
+  const rawSpeed = vision?.maxSpeed ?? ai?.maxSpeed ?? htmlSpeed ?? null;
+  const listingSpeed = rawSpeed != null && valueStatedOnPage("maxSpeed", rawSpeed, pageEvidence) ? rawSpeed : null;
+  const specCabins = cabinCountFromText(pageEvidence)
+    ?? (htmlCabins != null && valueStatedOnPage("cabins", htmlCabins, pageEvidence) ? htmlCabins : null);
+  const aiCabins = vision?.cabins ?? ai?.cabins ?? null;
+  const listingCabins = specCabins
+    ?? (aiCabins != null && valueStatedOnPage("cabins", aiCabins, pageEvidence) ? aiCabins : null);
+  const aiGuests = vision?.guests ?? ai?.guests ?? null;
+  const listingGuests =
+    (htmlGuests != null && valueStatedOnPage("guests", htmlGuests, pageEvidence) ? htmlGuests : null)
+    ?? (aiGuests != null && valueStatedOnPage("guests", aiGuests, pageEvidence) ? aiGuests : null);
+  const rawRange = vision?.range ?? ai?.range ?? htmlRange ?? null;
+  const listingRange = rawRange != null && valueStatedOnPage("range", rawRange, pageEvidence) ? rawRange : null;
   const modelEngine = (vision?.engine && vision.engine.length > 2 ? vision.engine : null)
     ?? (ai?.engine && ai.engine !== "various" && ai.engine.length > 2 ? ai.engine : null)
     ?? (isClean(htmlEngine) ? htmlEngine : null);
   /* Spec-table make / model / hp beat free text. "160hp" taken from a
      "160-amp" alternator is not horsepower. */
-  const listingEngine = formatStructuredEngine(parseStructuredEngine(pageEvidence))
-    ?? stripAmpHorsepower(modelEngine, pageEvidence);
+  const pageEngine = engineFromListing(pageEvidence);
+  const listingEngine = pageEngine ?? stripAmpHorsepower(modelEngine, pageEvidence);
   const listingType = vision?.type || ai?.type || (isClean(htmlType) ? htmlType : null) || null;
 
   // Final sanity: beam should always be < length
@@ -2128,7 +2142,12 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     guests: finalGuests,
     range: finalRange,
     engine: finalEngine,
-    engineHours: engineHoursCorroborated(vision?.engineHours, hoursEvidence) ?? ai?.engineHours ?? htmlEngineHours ?? null,
+    engineHours: (() => {
+      const pageHours = htmlEngineHours != null && valueStatedOnPage("engineHours", htmlEngineHours, pageEvidence) ? htmlEngineHours : null;
+      const modelHours = engineHoursCorroborated(vision?.engineHours, hoursEvidence) ?? ai?.engineHours ?? null;
+      const statedModel = modelHours != null && valueStatedOnPage("engineHours", modelHours, pageEvidence) ? modelHours : null;
+      return pageHours ?? statedModel;
+    })(),
     location: cleanLocation(vision?.location && !/various|multiple/i.test(vision.location) ? vision.location : null)
       ?? cleanLocation(ai?.location && !/various|multiple/i.test(ai.location) ? ai.location : null)
       ?? cleanLocation(isClean(htmlLocation) ? htmlLocation : null)
@@ -2142,15 +2161,28 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   }, pageEvidence);
 
   // Jev verification: ask, per field, whether the page text supports,
-  // contradicts, or is silent on the merged value. Contradicted values are
-  // dropped before the sanity pass so a wrong builder never reaches the card.
+  // contradicts, or is silent on the merged value. An AI "not stated" or
+  // contradiction drops a model value only when the page text does not state
+  // it either. Spec-row values are kept. A wrong builder is still cleared.
   const verifyFlags: string[] = [];
   let verified: ScrapedYacht = draft;
   const verifyText = md ?? (pageAsText || null);
   if (jevAvailable() && verifyText && verifyText.length > 200) {
     const result = await jev(buildVerifyState(draft, verifyText, pageTitle, url), buildVerifyQuestions(draft), "scrape-verify");
     if (result) {
-      const outcome = applyVerification(draft, result.answers as Parameters<typeof applyVerification>[1]);
+      const specValues: NonNullable<VerifyContext["specValues"]> = {};
+      if (evidenceYear != null) specValues.year = evidenceYear;
+      if (specLengthFt != null) specValues.lengthFt = specLengthFt;
+      if (parsedBeam != null) specValues.beamFt = parsedBeam;
+      else if (htmlBeamFt != null) specValues.beamFt = htmlBeamFt;
+      if (htmlSpeed != null && valueStatedOnPage("maxSpeed", htmlSpeed, pageEvidence)) specValues.maxSpeed = htmlSpeed;
+      if (specCabins != null) specValues.cabins = specCabins;
+      if (pageEngine) specValues.engine = pageEngine;
+      if (htmlRange != null && valueStatedOnPage("range", htmlRange, pageEvidence)) specValues.range = htmlRange;
+      const outcome = applyVerification(draft, result.answers as Parameters<typeof applyVerification>[1], {
+        pageText: pageEvidence,
+        specValues,
+      });
       verified = outcome.record;
       verifyFlags.push(...outcome.flags);
       if (outcome.identityContradicted) verified.confidence = "low";
@@ -2602,8 +2634,10 @@ export async function GET(request: NextRequest) {
          trailing slash). A cached scrape older than 24h is fetched again;
          refresh=1 and retry=1 bypass the cache.
      v10: page year, spec-table engine, and feet-and-inches beam beat the
-         model. Numeric specs the page does not state are null. */
-  const SCRAPE_LOGIC_VERSION = 10;
+         model. Numeric specs the page does not state are null.
+     v11: an AI "not stated" verdict drops a value only when the page text
+         does not state it either. Spec-row values are kept. */
+  const SCRAPE_LOGIC_VERSION = 11;
   /* Key on the canonical listing URL and the version alone. Keying on the
      whole request URL let any extra query value (`&cb=12345`) mint a fresh
      key and bypass the shared cache, so a caller could make every request

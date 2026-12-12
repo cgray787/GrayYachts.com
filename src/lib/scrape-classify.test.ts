@@ -5,6 +5,8 @@ import {
   cleanLocation,
   cleanYear,
   dedupeAdjacentTokens,
+  cabinCountFromText,
+  engineFromListing,
   engineHoursCorroborated,
   ERROR_MESSAGE,
   ERROR_STATUS,
@@ -25,6 +27,7 @@ import {
   yearFromTitle,
   soldListingPage,
   stripTrailingYearTail,
+  valueStatedOnPage,
 } from "./scrape-classify";
 
 /* Synthetic snippets modelled on the pages the audit hit. Written by hand —
@@ -340,6 +343,32 @@ describe("page year and structured engine", () => {
       beamFt: null, beamM: null, engineHours: null, engine: "Lugger 668D 160hp",
     }, NORDHAVN_PAGE);
     expect(amps.engine).toBeNull();
+  });
+
+  it("recognizes stated specs across units, counts, and comma hours", () => {
+    expect(valueStatedOnPage("lengthFt", 59, "LOA 59 ft")).toBe(true);
+    expect(valueStatedOnPage("lengthFt", 59, "59'")).toBe(true);
+    expect(valueStatedOnPage("lengthFt", 59, "18.29 m")).toBe(true);
+    expect(valueStatedOnPage("lengthFt", 34.5, "Length 34.5 ft")).toBe(true);
+    expect(valueStatedOnPage("lengthFt", 59, "a 40 ft tender")).toBe(false);
+    expect(valueStatedOnPage("beamFt", 15 + 5 / 12, `Beam 15' 5"`)).toBe(true);
+    expect(valueStatedOnPage("beamFt", 15 + 5 / 12, "Beam: 15 ft 5 in")).toBe(true);
+    expect(valueStatedOnPage("engine", "3x Cummins QSC 8.3", "Powered by 3 x Cummins QSC 8.3 diesels")).toBe(true);
+    expect(valueStatedOnPage("engine", "3x Cummins QSC 8.3", "Triple Cummins QSC 8.3. 3 engines total.")).toBe(true);
+    expect(valueStatedOnPage("engineHours", 8953, "Engine hours 8,953")).toBe(true);
+    expect(valueStatedOnPage("engineHours", 8953, "Engine usage (hours) | 8953")).toBe(true);
+    expect(valueStatedOnPage("maxSpeed", 8.75, "Cruising Speed | 8.75 kn")).toBe(false);
+    expect(valueStatedOnPage("maxSpeed", 30, "Max Speed | 30 knots")).toBe(true);
+    expect(cabinCountFromText("The three-stateroom layout")).toBe(3);
+    expect(cabinCountFromText("Guest Cabins—")).toBeNull();
+    expect(cabinCountFromText("| Guest Cabins | 2 |")).toBe(2);
+  });
+
+  it("reads engine count, make, and model from listing prose and spec rows", () => {
+    expect(engineFromListing("3 engines total\nTriple Cummins QSC 8.3 diesels\nTotal power 1779 hp\nTotal power 593 hp each")).toBe("3x Cummins QSC 8.3");
+    expect(engineFromListing("Engine Yanmar 2GM 20F\nTotal power 20 hp\n1 engine total")).toBe("Yanmar 2GM 20F 20 hp");
+    expect(engineFromListing("Universal M-25 XP diesel, 23 hp, 3 cylinder")).toBe("Universal M-25 XP 23 hp");
+    expect(engineFromListing("| Engine Make | Lugger |\n| Engine Model | L-668D |\n| Power | 105 hp |\n| Alternator | 160-amp |")).toBe("Lugger L-668D 105 hp");
   });
 
   it("keeps guests when the page says Sleeps N", () => {

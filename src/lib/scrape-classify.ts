@@ -511,6 +511,94 @@ export function formatStructuredEngine(engine: StructuredEngine): string | null 
   return parts.length ? parts.join(" ") : null;
 }
 
+/** Longer names first so "Volvo Penta" wins over a shorter prefix. */
+const ENGINE_MAKES = [
+  "Volvo Penta", "John Deere", "Caterpillar", "Cummins", "Yanmar", "Universal",
+  "Lugger", "Mercury", "MerCruiser", "Yamaha", "Honda", "Suzuki", "Detroit",
+  "Scania", "Perkins", "Westerbeke", "Nanni", "Vetus", "MAN", "MTU",
+];
+
+const ENGINE_COUNT_WORD: Record<string, number> = { single: 1, twin: 2, triple: 3, quad: 4 };
+
+function distinctHorsepower(text: string): number[] {
+  const found = new Set<number>();
+  const re = /\b(\d{1,3}(?:,\d{3})*|\d{2,5})\s*(?:hp|bhp|horsepower)\b/gi;
+  for (const match of text.matchAll(re)) {
+    const n = parseInt(match[1].replace(/,/g, ""), 10);
+    if (n >= 5 && n <= 20000 && !numberIsOnlyAmps(text, n)) found.add(n);
+  }
+  return [...found];
+}
+
+function cleanEngineModel(model: string, horsepower: readonly number[]): string {
+  const makes = new Set(ENGINE_MAKES.map((make) => make.toLowerCase()));
+  const stop = /^(?:diesel|diesels|gas|gasoline|inboard|outboard|engine|engines|hp|bhp|horsepower|each|total|power)$/i;
+  const parts = model.split(/\s+/).filter(Boolean);
+  while (parts.length > 1 && (stop.test(parts[parts.length - 1]) || makes.has(parts[parts.length - 1].toLowerCase()))) {
+    parts.pop();
+  }
+  while (
+    parts.length > 1 &&
+    /^\d[\d,]*$/.test(parts[parts.length - 1]) &&
+    horsepower.includes(parseInt(parts[parts.length - 1].replace(/,/g, ""), 10))
+  ) {
+    parts.pop();
+  }
+  return parts.join(" ");
+}
+
+/** "3 engines total", or null when the page doesn't give a count. */
+function statedEngineCount(text: string): number | null {
+  const match = text.match(/\b(\d+)\s+engines?\s+total\b/i);
+  if (!match) return null;
+  const n = parseInt(match[1], 10);
+  return n >= 1 && n <= 8 ? n : null;
+}
+
+function enginePhrase(text: string): { count: number | null; make: string; model: string } | null {
+  const makes = [...ENGINE_MAKES].sort((a, b) => b.length - a.length).map((make) => make.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(
+    `(?:(\\d+)[ \\t]*[x×][ \\t]*|\\b(triple|twin|quad|single)[ \\t]+)?\\b(${makes.join("|")})[ \\t]+([A-Za-z0-9][A-Za-z0-9./+-]*(?:[ \\t]+[A-Za-z0-9][A-Za-z0-9./+-]*){0,2})`,
+    "gi",
+  );
+  const horsepower = distinctHorsepower(text);
+  let best: { count: number | null; make: string; model: string; score: number } | null = null;
+  for (const match of text.matchAll(re)) {
+    const model = cleanEngineModel(match[4], horsepower);
+    if (!/\d/.test(model)) continue;
+    const count = match[1]
+      ? parseInt(match[1], 10)
+      : match[2]
+        ? ENGINE_COUNT_WORD[match[2].toLowerCase()] ?? null
+        : null;
+    const score = (count != null && count > 1 ? 2 : 0) + model.length;
+    if (!best || score > best.score) best = { count, make: match[3], model, score };
+  }
+  return best ? { count: best.count, make: best.make, model: best.model } : null;
+}
+
+function formatEngineLine(count: number | null, make: string, model: string, horsepower: number | null): string {
+  const head = count != null && count > 1 ? `${count}x ${make} ${model}` : `${make} ${model}`;
+  return (horsepower != null ? `${head} ${horsepower} hp` : head).replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Make, model, count, and horsepower printed on the listing.
+ * A spec-table make/model wins. A lone horsepower cell does not, so
+ * "Total power 1779 hp" cannot hide "Triple Cummins QSC 8.3".
+ * Several different hp figures (each vs combined) are left off the string.
+ */
+export function engineFromListing(text: string): string | null {
+  if (!text) return null;
+  const structured = parseStructuredEngine(text);
+  if (structured.make || structured.model) return formatStructuredEngine(structured);
+  const phrase = enginePhrase(text);
+  if (!phrase) return null;
+  const horsepower = distinctHorsepower(text);
+  const count = statedEngineCount(text) ?? phrase.count;
+  return formatEngineLine(phrase.make ? count : null, phrase.make, phrase.model, horsepower.length === 1 ? horsepower[0] : null);
+}
+
 /** Drop an hp figure whose only support on the page is an amp reading. */
 export function stripAmpHorsepower(engine: string | null, pageText: string): string | null {
   if (!engine) return null;
@@ -534,10 +622,18 @@ function commaNumber(n: number): string {
 
 function speedOnPage(text: string, speed: number): boolean {
   const n = commaNumber(speed);
-  return new RegExp(
-    `\\b${n}\\s*(?:knots?|kn|kts)\\b|(?:max(?:imum)?|top|cruis(?:e|ing))?\\s*speed\\s*(?:\\||:|-)?\\s*${n}\\b`,
+  /* Cruising speed is not maximum speed. A Nordhavn listed at 8.75 kn
+     cruise was coming back with that figure in the max-speed cell. */
+  const maxLabeled = new RegExp(
+    `(?:max(?:imum)?|top)\\s*speed\\s*(?:\\||:|-)?\\s*${n}\\b|\\b${n}\\s*(?:knots?|kn|kts)\\b\\s*(?:max(?:imum)?|top)\\b`,
     "i",
-  ).test(text);
+  );
+  if (maxLabeled.test(text)) return true;
+  const withoutCruise = text.replace(
+    /cruis(?:e|ing)\s*speed\s*(?:\||:|-)?\s*\d+(?:\.\d+)?(?:\s*(?:knots?|kn|kts))?/gi,
+    " ",
+  );
+  return new RegExp(`\\b${n}\\s*(?:knots?|kn|kts)\\b`, "i").test(withoutCruise);
 }
 
 function rangeOnPage(text: string, range: number): boolean {
@@ -570,9 +666,55 @@ function engineHoursOnPage(text: string, hours: number): boolean {
   if (engineHoursCorroborated(hours, text) == null) return false;
   const n = commaNumber(hours);
   return new RegExp(
-    `engine\\s*hours?[^\\n]{0,40}${n}\\b|\\b${n}\\b[^\\n]{0,24}engine\\s*hours?|hours?\\s*(?:on\\s*(?:the\\s*)?engines?)[^\\n]{0,24}${n}\\b|\\b${n}\\b[^\\n]{0,20}hours?\\s*(?:on\\s*(?:the\\s*)?engines?)`,
+    [
+      `engine\\s*hours?[^\\n]{0,40}${n}\\b`,
+      `engine\\s*usage\\s*\\(\\s*hours?\\s*\\)[^\\n]{0,24}${n}\\b`,
+      `\\b${n}\\b[^\\n]{0,24}engine\\s*hours?`,
+      `hours?\\s*(?:on\\s*(?:the\\s*)?engines?)[^\\n]{0,24}${n}\\b`,
+      `\\b${n}\\b[^\\n]{0,20}hours?\\s*(?:on\\s*(?:the\\s*)?engines?)`,
+      `\\b${n}\\s*(?:engine\\s*)?hours?\\b`,
+    ].join("|"),
     "i",
   ).test(text);
+}
+
+const CABIN_WORDS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+};
+
+/** Cabin count printed as a spec row or as "three-stateroom". A bilge "1 Cabin" is not a stateroom count. */
+export function cabinCountFromText(text: string): number | null {
+  if (!text) return null;
+  const inRange = (raw: string) => {
+    const n = parseInt(raw, 10);
+    return n >= 1 && n <= 20 ? n : null;
+  };
+  const labeled = text.match(/\b(?:guest\s+)?cabins?\s*(?:\||:)\s*(\d{1,2})\b/i)
+    ?? text.match(/\bstaterooms?\s*(?:\||:)\s*(\d{1,2})\b/i);
+  if (labeled) {
+    const n = inRange(labeled[1]);
+    if (n != null) return n;
+  }
+  for (const [word, n] of Object.entries(CABIN_WORDS)) {
+    if (new RegExp(`\\b${word}[\\s-]staterooms?\\b|\\b${word}[\\s-]cabins?\\b`, "i").test(text)) return n;
+  }
+  const compound = text.match(/\b(\d{1,2})[\s-]staterooms?\b/i);
+  if (compound) {
+    const n = inRange(compound[1]);
+    if (n != null) return n;
+  }
+  /* Plural "3 cabins", not the singular "1 Cabin" in an equipment list. */
+  const phrase = text.match(/\b(\d{1,2})\s+cabins\b/i);
+  if (phrase) {
+    const n = inRange(phrase[1]);
+    if (n != null) return n;
+  }
+  return null;
+}
+
+function cabinsStated(text: string, cabins: number): boolean {
+  if (countOnPage(text, cabins, "cabins?|staterooms?")) return true;
+  return cabinCountFromText(text) === Math.round(cabins);
 }
 
 function engineOnPage(engine: string, text: string): boolean {
@@ -587,6 +729,116 @@ function engineOnPage(engine: string, text: string): boolean {
   if (significant.length === 0) return hp.length > 0;
   return significant.some((word) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text));
 }
+
+const FEET_PER_METER = 3.280839895;
+/** ±1 ft, wide enough that 59 ft also matches 18.29 m (60.0 ft). */
+const LENGTH_TOLERANCE_FT = 1.05;
+const BEAM_TOLERANCE_FT = 0.5;
+
+interface PageDimension {
+  feet: number;
+}
+
+/** Feet, feet-and-inches, and metres printed in the page text. */
+function pageDimensions(text: string): PageDimension[] {
+  const found: PageDimension[] = [];
+  const feet = /(\d{1,3}(?:\.\d+)?)\s*(?:'|’|´|ft\b|feet\b|foot\b)(?:\s*[-–]?\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|”|''|in\b|ins\b|inch(?:es)?\b))?/gi;
+  for (const match of text.matchAll(feet)) {
+    const whole = parseFloat(match[1]);
+    const inches = match[2] ? parseFloat(match[2]) : 0;
+    if (!Number.isFinite(whole) || !Number.isFinite(inches) || inches >= 12) continue;
+    found.push({ feet: whole + inches / 12 });
+  }
+  const meters = /(\d{1,3}(?:\.\d+)?)\s*m(?:eter|etre)?s?\b/gi;
+  for (const match of text.matchAll(meters)) {
+    const m = parseFloat(match[1]);
+    if (Number.isFinite(m) && m > 1 && m < 200) found.push({ feet: m * FEET_PER_METER });
+  }
+  return found;
+}
+
+function near(feet: number, target: number, tolerance: number): boolean {
+  return Math.abs(feet - target) <= tolerance;
+}
+
+/**
+ * Whether the page text states this extracted value.
+ * Tolerates 59 ft / 59' / 18.29 m, 15' 5" / 15 ft 5 in, "3 x Cummins",
+ * 8,953 hours, and decimals such as 34.5.
+ */
+export function valueStatedOnPage(field: StatedField, value: number | string, pageText: string): boolean {
+  if (!pageText || value == null || value === "") return false;
+  const text = pageText;
+  switch (field) {
+    case "year": {
+      const year = typeof value === "number" ? value : parseInt(String(value), 10);
+      return Number.isFinite(year) && new RegExp(`\\b${year}\\b`).test(text);
+    }
+    case "lengthFt": {
+      const ft = typeof value === "number" ? value : parseFloat(String(value));
+      return Number.isFinite(ft) && pageDimensions(text).some((d) => near(d.feet, ft, LENGTH_TOLERANCE_FT));
+    }
+    case "beamFt": {
+      const ft = typeof value === "number" ? value : parseFloat(String(value));
+      if (!Number.isFinite(ft)) return false;
+      const labeled = pageBeamFeet(text);
+      if (labeled != null && near(labeled, ft, BEAM_TOLERANCE_FT)) return true;
+      return pageDimensions(text).some((d) => near(d.feet, ft, 0.05));
+    }
+    case "maxSpeed":
+      return typeof value === "number" && speedOnPage(text, value);
+    case "range":
+      return typeof value === "number" && rangeOnPage(text, value);
+    case "cabins":
+      return typeof value === "number" && cabinsStated(text, value);
+    case "guests":
+      return typeof value === "number" && guestsOnPage(text, value);
+    case "engineHours":
+      return typeof value === "number" && engineHoursOnPage(text, value);
+    case "engine":
+      return typeof value === "string" && engineStated(value, text);
+    default:
+      return false;
+  }
+}
+
+function engineStated(engine: string, text: string): boolean {
+  const count = engine.match(/^(\d+)\s*[x×]\s+/i);
+  if (count) {
+    const n = parseInt(count[1], 10);
+    const word = ["", "single", "twin", "triple", "quad"][n] ?? "";
+    const countOnPage = new RegExp(
+      `\\b${n}\\s*[x×]\\s+|\\b${n}\\s+engines?\\b${word ? `|\\b${word}\\b` : ""}`,
+      "i",
+    );
+    if (!countOnPage.test(text)) return false;
+  }
+  const horsepower = [...engine.matchAll(/(\d{2,5})\s*(?:hp|bhp|horsepower)\b/gi)].map((m) => parseInt(m[1], 10));
+  for (const n of horsepower) {
+    if (numberIsOnlyAmps(text, n)) return false;
+    if (!new RegExp(`\\b${n}\\s*(?:hp|bhp|horsepower)\\b`, "i").test(text)) return false;
+  }
+  const body = engine.replace(/^\d+\s*[x×]\s+/i, "");
+  const tokens = body.match(/[A-Za-z0-9][A-Za-z0-9./+-]*/g) ?? [];
+  const skip = /^(?:hp|bhp|x|the|and|with|twin|single|triple|quad|diesel|diesels|engine|engines|inboard|outboard)$/i;
+  const significant = tokens.filter((token) => !skip.test(token) && (token.length >= 3 || /\d/.test(token)));
+  if (significant.length === 0) return horsepower.length > 0;
+  return significant.every((token) => {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(escaped, "i").test(text);
+  });
+}
+
+export type StatedField =
+  | "year"
+  | "lengthFt"
+  | "beamFt"
+  | "maxSpeed"
+  | "cabins"
+  | "guests"
+  | "range"
+  | "engine"
+  | "engineHours";
 
 export interface PageSpecRecord {
   maxSpeed: number | null;
@@ -629,7 +881,7 @@ export function nullUnsupportedPageSpecs<T extends PageSpecRecord>(record: T, pa
     out.range = null;
     drop.add("range");
   }
-  if (out.cabins != null && !countOnPage(text, out.cabins, "cabins?|staterooms?")) {
+  if (out.cabins != null && !cabinsStated(text, out.cabins)) {
     out.cabins = null;
     drop.add("cabins");
   }
