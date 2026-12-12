@@ -14,7 +14,7 @@ const focusRing =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold";
 
 /**
- * "Pick from Connor's fleet" for one compare slot. The boat already in the
+ * "Pick from Gray Yachts fleet" for one compare slot. The boat already in the
  * other slot is visible, greyed, and cannot be chosen.
  */
 export function FleetPicker({
@@ -106,14 +106,14 @@ export function FleetPicker({
         )}
       >
         <Ship className="h-4 w-4 shrink-0" aria-hidden />
-        Pick from Connor&apos;s fleet
+        Pick from Gray Yachts fleet
         <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
       {open && (
         <div
           id={menuId}
           role="listbox"
-          aria-label="Connor's fleet"
+          aria-label="Gray Yachts fleet"
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault();
