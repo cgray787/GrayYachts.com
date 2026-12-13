@@ -1,13 +1,15 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeLimiterNamespace } from "@/test/limiter-namespace";
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { FAQ_CONSENT_VERSION } from "@/lib/lead-consent";
 import { resetGmailTokenCache } from "@/lib/gmail-send";
+import { photoBucket } from "@/lib/yacht-photo-store";
 import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
 vi.mock("@/lib/website-questions-store", () => ({ insertWebsiteQuestion: vi.fn() }));
+vi.mock("@/lib/yacht-photo-store", () => ({ photoBucket: vi.fn() }));
 
 const url = "https://grayyachts.com/api/inquiry";
 const base = { name: "Test Buyer", email: "buyer@example.com" };
@@ -22,8 +24,14 @@ function post(body: unknown, headers: Record<string, string> = {}) {
   );
 }
 
-/** Stub both Gmail endpoints on the global fetch the route uses. */
+/**
+ * Stub both Gmail endpoints on the global fetch the route uses, and enable
+ * the owner-email switch so sendOwnerMail actually calls them. Connor's
+ * one-email rule (2026-12-12) suppresses sendOwnerMail by default — any test
+ * that wants a real Gmail call must opt in explicitly, same as this helper.
+ */
 function stubGmail() {
+  vi.stubEnv("GY_OWNER_EMAIL", "on");
   const spy = vi.spyOn(global, "fetch").mockImplementation((async (url: string) => {
     if (String(url).includes("oauth2.googleapis.com")) {
       return Response.json({ access_token: "access-token", expires_in: 3600 });
@@ -31,6 +39,22 @@ function stubGmail() {
     return Response.json({ id: "gmail-message-1" });
   }) as unknown as typeof fetch);
   return spy;
+}
+
+/** An in-memory R2-shaped bucket, for the inquiry's durable save. */
+function fakeBucket() {
+  const store = new Map<string, { data: ArrayBuffer; contentType?: string }>();
+  const bucket = {
+    get: vi.fn(async (key: string) =>
+      store.has(key)
+        ? { arrayBuffer: async () => store.get(key)!.data, httpMetadata: { contentType: store.get(key)!.contentType } }
+        : null,
+    ),
+    put: vi.fn(async (key: string, value: ArrayBuffer, options: { httpMetadata: { contentType: string } }) => {
+      store.set(key, { data: value, contentType: options.httpMetadata.contentType });
+    }),
+  };
+  return { store, bucket };
 }
 
 /** Sends only — the token refresh is not a message. */
@@ -72,10 +96,13 @@ function htmlOf(spy: { mock: { calls: unknown[][] } }, index = 0) {
 }
 
 let ns: ReturnType<typeof fakeLimiterNamespace>;
+let bucket: ReturnType<typeof fakeBucket>["bucket"];
 beforeEach(() => {
   ns = fakeLimiterNamespace();
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
   vi.mocked(insertWebsiteQuestion).mockResolvedValue(true);
+  ({ bucket } = fakeBucket());
+  vi.mocked(photoBucket).mockResolvedValue(bucket);
   resetGmailTokenCache();
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
@@ -215,4 +242,71 @@ it("never includes name/email/phone in the website-question insert", async () =>
   const call = vi.mocked(insertWebsiteQuestion).mock.calls[0][0];
   const keys = Object.keys(call);
   for (const pii of ["name", "email", "phone"]) expect(keys).not.toContain(pii);
+});
+
+// Connor's one-email rule (2026-12-12): sendOwnerMail is suppressed unless
+// GY_OWNER_EMAIL=on, which these tests do not set — unlike stubGmail() above.
+describe("owner-email suppression and the R2 durable record", () => {
+  it("stores the inquiry to R2 and returns ok:true with the email suppressed", async () => {
+    const fetchSpy = vi.spyOn(global, "fetch");
+
+    const res = await post(
+      { ...base, phone: "425-555-0188", vessel: "2024 Viking 54", message: "Is this still for sale?", sms_consent: true },
+      { "cf-connecting-ip": "203.0.113.80" },
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(fetchSpy).not.toHaveBeenCalled(); // no Gmail call at all
+    expect(bucket.put).toHaveBeenCalledTimes(1);
+    const [key, bytes, options] = bucket.put.mock.calls[0];
+    expect(key).toMatch(/^inquiries\/.+\.json$/);
+    expect(options).toMatchObject({ httpMetadata: { contentType: "application/json" } });
+    const saved = JSON.parse(Buffer.from(bytes as ArrayBuffer).toString("utf8"));
+    expect(saved).toMatchObject({
+      name: base.name,
+      email: base.email,
+      phone: "425-555-0188",
+      vessel: "2024 Viking 54",
+      message: "Is this still for sale?",
+      sms_consent: true,
+    });
+    expect(typeof saved.id).toBe("string");
+    expect(saved.received_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("returns the 502 direct-contact fallback when the R2 save fails and the email is suppressed", async () => {
+    vi.mocked(photoBucket).mockRejectedValue(new Error("R2 unavailable"));
+
+    const res = await post({ ...base, message: "Any discounts?" }, { "cf-connecting-ip": "203.0.113.81" });
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ ok: false, fallbackEmail: "connor@grayyachts.com" });
+  });
+
+  it("still returns ok:true when the R2 save fails but GY_OWNER_EMAIL=on delivers the email", async () => {
+    vi.mocked(photoBucket).mockRejectedValue(new Error("R2 unavailable"));
+    stubGmail();
+
+    const res = await post({ ...base, message: "Any discounts?" }, { "cf-connecting-ip": "203.0.113.82" });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("never logs PII when the R2 save fails", async () => {
+    vi.mocked(photoBucket).mockRejectedValue(new Error("R2 unavailable"));
+    const errors: unknown[][] = [];
+    vi.spyOn(console, "error").mockImplementation((...a) => { errors.push(a); });
+
+    await post(
+      { name: "Secret Name", email: "secret@example.com", message: "Secret message" },
+      { "cf-connecting-ip": "203.0.113.83" },
+    );
+
+    const logged = errors.flat().map(String).join("\n");
+    expect(logged).not.toContain("Secret Name");
+    expect(logged).not.toContain("secret@example.com");
+    expect(logged).not.toContain("Secret message");
+  });
 });

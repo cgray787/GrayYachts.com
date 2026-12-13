@@ -15,7 +15,10 @@ import {reserveInsightsImages,ConflictError} from './insights-ledger';
 import {resetGmailTokenCache} from '../gmail-send';
 
 // The newsletter mailer reads these three Worker secrets (src/lib/gmail-send.ts).
-const GMAIL={GMAIL_OAUTH_CLIENT_ID:'test-client-id',GMAIL_OAUTH_CLIENT_SECRET:'test-client-secret',GMAIL_REFRESH_TOKEN_GRAYYACHTS:'test-refresh-token'};
+// GY_OWNER_EMAIL opts back into real sending: Connor's one-email rule (2026-12-12)
+// suppresses sendOwnerMail by default, but every test spreading GMAIL below wants
+// a real Gmail call.
+const GMAIL={GMAIL_OAUTH_CLIENT_ID:'test-client-id',GMAIL_OAUTH_CLIENT_SECRET:'test-client-secret',GMAIL_REFRESH_TOKEN_GRAYYACHTS:'test-refresh-token',GY_OWNER_EMAIL:'on'};
 // Gmail needs a token refresh before each send, so a fetch stub must answer both.
 const gmailToken=()=>Response.json({access_token:'access-token',expires_in:3600});
 const isGmailToken=(url:string)=>String(url).includes('oauth2.googleapis.com');
@@ -290,6 +293,21 @@ describe('newsletter stall alert',()=>{
    expect(sent[0]).toContain('To: connor@grayyachts.com');
    expect(sent[0]).toContain('Subject: Gray Yachts newsletter: no new draft for 16 days');
    expect(sent[0]).toContain('From: Gray Yachts <connor@grayyachts.com>');
+  } finally {db.close();}
+ });
+ // Connor's one-email rule (2026-12-12): suppressed by default — this test
+ // spreads only the Gmail secrets, not GY_OWNER_EMAIL, unlike GMAIL above.
+ it('still reports stalled-alert-sent with no Gmail call when the owner email is suppressed',async()=>{
+  const {db,env}=database();
+  const kv=new Map<string,string>();
+  const gmailSecretsOnly={GMAIL_OAUTH_CLIENT_ID:GMAIL.GMAIL_OAUTH_CLIENT_ID,GMAIL_OAUTH_CLIENT_SECRET:GMAIL.GMAIL_OAUTH_CLIENT_SECRET,GMAIL_REFRESH_TOKEN_GRAYYACHTS:GMAIL.GMAIL_REFRESH_TOKEN_GRAYYACHTS};
+  Object.assign(env,{NEWSLETTER_AI_PROVIDER:'hermes',NEWSLETTER_START_DATE:'2026-09-08',...gmailSecretsOnly,NEWSLETTER_REVIEW_TO:'connor@grayyachts.com',NEWSLETTER_FROM:'Gray Yachts <connor@grayyachts.com>',
+   RATE_LIMIT:{get:async(k:string)=>kv.get(k)??null,put:async(k:string,v:string)=>{kv.set(k,v);}}});
+  db.prepare("INSERT INTO newsletter_issues(id,slot,created_at) VALUES('a','2026-09-30','2026-09-30T16:12:18.290Z')").run();
+  const requests:string[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string)=>{requests.push(String(url));return Response.json({});}));
+  try {
+   expect(await runNewsletter(env,new Date('2026-10-17T16:00:00Z'))).toMatchObject({stall:{state:'stalled-alert-sent'}});
+   expect(requests).toHaveLength(0);
   } finally {db.close();}
  });
 });

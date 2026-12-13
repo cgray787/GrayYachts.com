@@ -3,6 +3,7 @@ import {
   buildMime,
   fromNameOf,
   gmailCredsFromEnv,
+  ownerEmailEnabled,
   resetGmailTokenCache,
   sendOwnerMail,
   GmailSendError,
@@ -66,9 +67,17 @@ async function rejection(promise: Promise<unknown>): Promise<GmailSendError> {
   throw new Error("expected the send to reject");
 }
 
-beforeEach(() => resetGmailTokenCache());
+// Connor's one-email rule (2026-12-12): sendOwnerMail is suppressed unless
+// GY_OWNER_EMAIL=on. Every test below exercises the real Gmail protocol, so
+// the switch is on by default here; the "owner email suppression" describe
+// block below explicitly unsets it to test the default (off) behavior.
+beforeEach(() => {
+  resetGmailTokenCache();
+  vi.stubEnv("GY_OWNER_EMAIL", "on");
+});
 afterEach(() => {
   resetGmailTokenCache();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -407,5 +416,97 @@ describe("error redaction", () => {
 
     expect(error.message).not.toContain("leaky-access-token");
     expect(error.message).toContain("[redacted]");
+  });
+});
+
+describe("ownerEmailEnabled", () => {
+  it('is on for "on", including with surrounding whitespace', () => {
+    expect(ownerEmailEnabled({ GY_OWNER_EMAIL: "on" })).toBe(true);
+    expect(ownerEmailEnabled({ GY_OWNER_EMAIL: " on " })).toBe(true);
+  });
+
+  it("is off for anything else, including case variants and non-strings", () => {
+    for (const value of [undefined, null, "", "off", "true", "ON", "On", 1, true]) {
+      expect(ownerEmailEnabled({ GY_OWNER_EMAIL: value } as never), String(value)).toBe(false);
+    }
+    expect(ownerEmailEnabled({})).toBe(false);
+  });
+
+  it("defaults to process.env when no env argument is given", () => {
+    // The module-level beforeEach stubs GY_OWNER_EMAIL=on for this file.
+    expect(ownerEmailEnabled()).toBe(true);
+  });
+});
+
+describe("owner email suppression (Connor's one-email rule, 2026-12-12)", () => {
+  // Overrides the module-level "GY_OWNER_EMAIL=on" default from beforeEach.
+  beforeEach(() => vi.stubEnv("GY_OWNER_EMAIL", ""));
+
+  it("never touches the network and resolves suppressed by default", async () => {
+    const fetchImpl = vi.fn();
+
+    const result = await sendOwnerMail(creds, basic, fetchImpl as unknown as typeof fetch);
+
+    expect(result).toEqual({ id: "suppressed" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("logs one line that names neither the subject, body, nor any address", async () => {
+    const logs: unknown[][] = [];
+    vi.spyOn(console, "log").mockImplementation((...a) => { logs.push(a); });
+
+    await sendOwnerMail(
+      creds,
+      { ...basic, subject: "Secret subject", html: "<p>Secret body</p>", to: "lead@example.com" },
+      vi.fn() as unknown as typeof fetch,
+    );
+
+    expect(logs).toHaveLength(1);
+    const line = logs[0].join(" ");
+    expect(line).toContain("[owner-email] suppressed");
+    expect(line).not.toContain("Secret subject");
+    expect(line).not.toContain("Secret body");
+    expect(line).not.toContain("lead@example.com");
+    expect(line).not.toContain(OWNER_ADDRESS);
+  });
+
+  it("is suppressed with the default env (no explicit third/fourth argument)", async () => {
+    const fetchImpl = vi.fn();
+    // No env override here — relies on sendOwnerMail defaulting to process.env,
+    // which vi.stubEnv("GY_OWNER_EMAIL", "") set for this suite.
+    const result = await sendOwnerMail(creds, basic, fetchImpl as unknown as typeof fetch);
+    expect(result).toEqual({ id: "suppressed" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("still suppresses when passed a Worker env object instead of process.env", async () => {
+    const fetchImpl = vi.fn();
+    const result = await sendOwnerMail(
+      creds,
+      basic,
+      fetchImpl as unknown as typeof fetch,
+      { GY_OWNER_EMAIL: "off" },
+    );
+    expect(result).toEqual({ id: "suppressed" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("sends for real once GY_OWNER_EMAIL=on is passed explicitly", async () => {
+    const m = mailer();
+
+    const result = await sendOwnerMail(creds, basic, m.fetchImpl, { GY_OWNER_EMAIL: "on" });
+
+    expect(result).toEqual({ id: "gmail-message-1" });
+    expect(m.sends()).toHaveLength(1);
+  });
+
+  it("skips the recipient allowlist check too — suppression is a true no-op before validation", async () => {
+    // A bad recipient would normally throw before any request; suppressed,
+    // it never reaches that check at all and just resolves.
+    const fetchImpl = vi.fn();
+    await expect(
+      sendOwnerMail(creds, { ...basic, to: "lead@example.com" }, fetchImpl as unknown as typeof fetch),
+    ).resolves.toEqual({ id: "suppressed" });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

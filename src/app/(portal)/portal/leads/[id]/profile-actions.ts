@@ -15,8 +15,6 @@ async function requireAdmin() {
 const FLEXIBILITY = ["firm", "open", "motivated"];
 const MOTIVATIONS = ["upgrading", "downsizing", "relocating", "estate", "other"];
 const IMAGE_BUCKET = "fb-lead-images";
-const REMINDER_TO = process.env.LEAD_TO || "connor@grayyachts.com";
-const REMINDER_FROM = process.env.LEAD_FROM || "Gray Yachts <onboarding@resend.dev>";
 const refresh = (id: string) => {
   revalidatePath(`/portal/leads/${id}`);
   revalidatePath("/portal/leads");
@@ -104,42 +102,26 @@ export async function uploadLeadImage(listingId: string, formData: FormData) {
   await saveImage(listingId, await file.arrayBuffer(), file.type);
 }
 
-const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;",
-})[char] ?? char);
-
+/*
+ * Connor's one-email rule (2026-12-12): connor@grayyachts.com may receive
+ * exactly one automated email, the VPS leads handoff alert, which this repo
+ * never sends. This action used to schedule a Resend email reminder (and
+ * cancel the previous one) to connor@grayyachts.com; both Resend calls are
+ * now inert so no mail goes out, while the reminder date/reason still save
+ * to fb_leads so the queue and lead profile keep showing the due date.
+ */
 export async function scheduleFollowUp(listingId: string, scheduledAt: string, note: string) {
   await requireAdmin();
   const when = new Date(scheduledAt);
   if (!Number.isFinite(when.getTime()) || when.getTime() < Date.now() + 60_000) throw new Error("choose a future follow-up time");
-  const key = process.env.RESEND_API_KEY;
-  if (!key) throw new Error("email reminders are not configured");
   const db = createAdminClient();
-  const { data: lead, error } = await db.from("fb_leads").select("title,url,reminder_email_id").eq("listing_id", listingId).single();
-  if (error) throw new Error(error.message);
-  if (lead.reminder_email_id) {
-    await fetch(`https://api.resend.com/emails/${lead.reminder_email_id}/cancel`, { method: "POST", headers: { Authorization: `Bearer ${key}` } });
-  }
+  const { error: readError } = await db.from("fb_leads").select("listing_id").eq("listing_id", listingId).single();
+  if (readError) throw new Error(readError.message);
   const reason = note.trim() || "Follow up with this seller";
-  const send = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: REMINDER_FROM, to: [REMINDER_TO], subject: `Follow up — ${lead.title}`,
-      scheduled_at: when.toISOString(),
-      html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:600px"><p style="color:#C9A96E;text-transform:uppercase;letter-spacing:.14em;font-size:12px">Gray Yachts · FB CRM reminder</p><h2>${esc(lead.title)}</h2><p>${esc(reason)}</p><p><a href="https://grayyachts.com/portal/leads/${encodeURIComponent(listingId)}">Open the lead profile</a> · <a href="${esc(lead.url)}">Open Facebook listing</a></p></div>`,
-    }),
-  });
-  if (!send.ok) throw new Error(`Resend scheduling failed (${send.status})`);
-  const sent = (await send.json()) as { id?: string };
-  if (!sent.id) throw new Error("Resend did not return a reminder id");
   const { error: updateError } = await db.from("fb_leads").update({
     next_touch_at: when.toISOString(), touch_reason: reason,
-    reminder_email_id: sent.id, reminder_scheduled_at: when.toISOString(),
+    reminder_email_id: null, reminder_scheduled_at: when.toISOString(),
   }).eq("listing_id", listingId);
-  if (updateError) {
-    await fetch(`https://api.resend.com/emails/${sent.id}/cancel`, { method: "POST", headers: { Authorization: `Bearer ${key}` } });
-    throw new Error(updateError.message);
-  }
+  if (updateError) throw new Error(updateError.message);
   refresh(listingId);
 }
