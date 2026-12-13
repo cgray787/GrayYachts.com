@@ -13,6 +13,10 @@ import urllib.request
 from zoneinfo import ZoneInfo
 from show_calendar import show_context, due_date, TOPICS
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, os.environ.get('GMAIL_ALERT_DIR', '/opt/grayyachts-alerts'))
+from gmail_alert import send_alert, AlertError  # noqa: E402
+
 HOME = Path.home()
 WORK = HOME / '.hermes/workspaces/grayyachts-newsletter'
 SECRET = HOME / '.config/grayyachts/newsletter-automation-secret'
@@ -44,30 +48,14 @@ def request(path, payload=None):
             SLEEP(RETRY_DELAYS[attempt])
 
 # Failure alert (added 2026-10-19): Codex OAuth expired and every run failed from 2026-10-02 to 10-18
-# while the cron delivered output only to a local file. One email per edition slot.
-RESEND_ENV = Path('/opt/grayyachts-automation/private/seo.env')
-DEFAULT_ALERT_TO = 'connor@grayyachts.com'
-def _alert_to():
-    # Optional ALERT_TO=<address> in the private seo.env overrides the default (Resend's testing
-    # sender only delivers to the Resend account owner until a grayyachts.com domain is verified).
-    try:
-        for l in RESEND_ENV.read_text().splitlines():
-            if l.startswith('ALERT_TO='):
-                v = l.split('=', 1)[1].strip().strip('"\'')
-                if '@' in v:
-                    return v
-    except OSError:
-        pass
-    return DEFAULT_ALERT_TO
-ALERT_TO = _alert_to()
+# while the cron delivered output only to a local file. One email per edition slot. Always to
+# connor@grayyachts.com — gmail_alert.py has no parameter or env var that can change the recipient.
+ALERT_TO = 'connor@grayyachts.com'
 
 def alert(slot, reason):
     marker = WORK / (slot + '.alerted')
     if marker.exists():
         return
-    key = os.environ.get('RESEND_API_KEY', '').strip()
-    if not key and RESEND_ENV.exists():
-        key = next((l.split('=', 1)[1].strip().strip('"\'') for l in RESEND_ENV.read_text().splitlines() if l.startswith('RESEND_API_KEY=')), '')
     log = WORK / (slot + '.agent.log')
     hint = ''
     if log.exists():
@@ -75,14 +63,10 @@ def alert(slot, reason):
         hint = hits[-1][:400] if hits else ''
     body = f'The Gray Yachts newsletter edition for {slot} failed.\n\nReason: {reason}\nLast agent log error: {hint or "none found"}\n\nIf this is a Codex login problem, re-run the Hermes login on the VPS. Log: {log}'
     try:
-        if not key:
-            raise RuntimeError('no RESEND_API_KEY')
-        req = urllib.request.Request('https://api.resend.com/emails', data=json.dumps({'from': 'Gray Yachts Newsletter <onboarding@resend.dev>', 'to': [ALERT_TO], 'subject': f'Gray Yachts newsletter failed ({slot})', 'text': body}).encode(), headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'User-Agent': 'GrayYachts-Hermes-Newsletter/1.0'})
-        with urllib.request.urlopen(req, timeout=25) as response:
-            response.read()
+        send_alert(f'Gray Yachts newsletter failed ({slot})', body, 'Gray Yachts Newsletter')
         marker.write_text(dt.datetime.now().isoformat())
         print('Alert emailed to ' + ALERT_TO)
-    except Exception as error:
+    except AlertError as error:
         print('Alert not sent: ' + str(error)[:200])
 
 # Past editions are context for topic choice only; image reuse is enforced by the server. Full image

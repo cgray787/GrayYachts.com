@@ -57,5 +57,11 @@ run "c) recovery" 'recovered|||emailed "\[TEST\] Gray Yachts: /sell is back up'
 [ "$EMAILS" = 1 ] || { echo "   FAIL: expected exactly 1 email"; FAIL=1; }
 [ -f "$STATE_DIR/down" ] && { echo "   FAIL: down flag still set after recovery"; FAIL=1; }
 
+# d) WATCHDOG_MAIL_DRY=1 (no deploy dry run): logs a "gmail" line, no gmail_alert.py invoked.
+rm -rf "$STATE_DIR"/*
+run "d) WATCHDOG_MAIL_DRY logs gmail, sends nothing" 'DOWN: http 404|||emailed "\[TEST\] Gray Yachts: /sell is DOWN.*gmail \{"id":"dry-run"\}' \
+    WATCHDOG_URL="https://grayyachts.com/__watchdog_test_404" WATCHDOG_MAIL_DRY=1
+[ -f "$STATE_DIR/down" ] || { echo "   FAIL: down flag not set after outage"; FAIL=1; }
+
 [ "$FAIL" = 0 ] && echo "ALL PASS" || echo "SOME TESTS FAILED"
 exit "$FAIL"
