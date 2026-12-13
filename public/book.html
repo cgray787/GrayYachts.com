@@ -26,6 +26,15 @@
   button{font:inherit}
   .wrap{max-width:980px;margin:0 auto;padding:0 20px}
 
+  /* home button — absolute to body, top-left, never shifts the centered logo */
+  .home{position:absolute;top:18px;left:18px;z-index:10;display:inline-flex;align-items:center;gap:7px;
+    padding:8px 14px 8px 12px;border-radius:999px;color:var(--gold);font-size:13.5px;font-weight:600;
+    letter-spacing:.01em;text-decoration:none;background:rgba(12,21,36,.55);border:1px solid rgba(201,169,110,.28);
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:background .18s,border-color .18s,color .18s}
+  .home svg{width:15px;height:15px;flex:0 0 auto}
+  .home:hover{background:rgba(12,21,36,.75);border-color:rgba(201,169,110,.5);color:var(--gold-soft)}
+  .home:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+
   /* header */
   .top{padding:34px 0 26px;text-align:center}
   .mark{width:78px;height:78px;margin:0 auto 22px}
@@ -153,6 +162,8 @@
     .wrap{padding:0 16px}
     .top{padding:26px 0 20px}
     .mark{width:64px;height:64px;margin-bottom:18px}
+    .home{top:12px;left:12px;padding:7px 11px 7px 10px;font-size:12.5px;gap:6px}
+    .home svg{width:13px;height:13px}
     .pane{padding:20px 16px 22px}
     .formwrap{padding:20px 16px}
     .fields{grid-template-columns:1fr}
@@ -163,6 +174,11 @@
 </style>
 </head>
 <body>
+
+<a class="home" href="/" aria-label="Back to Gray Yachts home">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+  Home
+</a>
 
 <header class="top wrap">
   <img class="mark" src="/sell/img/logo-gy.png" alt="Gray Yachts" width="78" height="78">
