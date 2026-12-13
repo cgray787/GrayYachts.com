@@ -37,6 +37,9 @@ beforeEach(() => {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
+  // Connor's one-email rule (2026-12-12) suppresses sendOwnerMail by default;
+  // every existing test below wants a real Gmail call, so opt back in.
+  vi.stubEnv("GY_OWNER_EMAIL", "on");
 });
 afterEach(() => {
   resetGmailTokenCache();
@@ -180,5 +183,17 @@ describe("subject line separators", () => {
     expect(SEP_RE.test(subject)).toBe(false);
     expect(subject).toContain("Test Visitor X Y");
     expect(subject).toContain("New booked call");
+  });
+});
+
+describe("owner email suppression (Connor's one-email rule, 2026-12-12)", () => {
+  it("still returns true when the owner email is suppressed, without calling Gmail", async () => {
+    vi.stubEnv("GY_OWNER_EMAIL", ""); // override the module beforeEach's "on"
+    const fetchImpl = vi.fn();
+
+    const ok = await sendOwnerAlert(booking, fetchImpl as unknown as typeof fetch);
+
+    expect(ok).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

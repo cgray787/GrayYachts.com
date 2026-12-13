@@ -83,11 +83,17 @@ beforeEach(() => {
 });
 afterEach(() => { resetGmailTokenCache(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
-/** Bind all three Gmail secrets, as a configured Worker would. */
+/**
+ * Bind all three Gmail secrets, as a configured Worker would, and enable the
+ * owner-email switch. Connor's one-email rule (2026-12-12) suppresses
+ * sendOwnerMail by default — every existing test here wants a real send, so
+ * this shared helper opts back in.
+ */
 function configureGmail() {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
+  vi.stubEnv("GY_OWNER_EMAIL", "on");
 }
 
 it("rejects bad JSON and honeypot submissions before touching the limiter", async () => {
@@ -133,6 +139,38 @@ it("defaults the lead notification recipient to connor@grayyachts.com", async ()
   expect(mime).toContain("Reply-To: owner@example.com");
 
   fetchSpy.mockRestore();
+});
+
+// Connor's one-email rule (2026-12-12): sendOwnerMail is suppressed unless
+// GY_OWNER_EMAIL=on. These bind Gmail secrets (so the route gets past the
+// mailer_unconfigured check) but deliberately skip configureGmail()'s switch.
+it("still returns ok with the lead_id when the owner email is suppressed", async () => {
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
+  vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-900");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  const fetchSpy = vi.spyOn(global, "fetch");
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.90" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, lead_id: "lead-900" });
+  expect(fetchSpy).not.toHaveBeenCalled(); // no Gmail call at all
+});
+
+it("still returns ok:true (no lead_id) when the owner email is suppressed and storage is unconfigured", async () => {
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
+  vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
+  const fetchSpy = vi.spyOn(global, "fetch");
+
+  const res = await post(lead, { "cf-connecting-ip": "203.0.113.91" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, lead_id: null });
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
 
 it("does not forward to the sell engine when storage is unconfigured", async () => {

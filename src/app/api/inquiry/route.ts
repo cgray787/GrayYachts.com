@@ -3,6 +3,7 @@ import { clientIp, rateLimited, INQUIRY_LIMIT } from "@/lib/rate-limit";
 import { faqConsent } from "@/lib/lead-consent";
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { gmailCredsFromEnv, sendOwnerMail } from "@/lib/gmail-send";
+import { photoBucket } from "@/lib/yacht-photo-store";
 
 export const dynamic = "force-dynamic";
 
@@ -28,11 +29,53 @@ type Body = {
   sms_consent?: boolean;
 };
 
+/**
+ * The consent boolean the caller sent, or null when the field was absent at
+ * all. Non-booleans (e.g. a forged string "true") count as not granted, same
+ * as `smsConsentLine`, which is built from this.
+ */
+function smsConsentValue(body: Body): boolean | null {
+  if (!Object.prototype.hasOwnProperty.call(body, "sms_consent")) return null;
+  return body.sms_consent === true;
+}
+
 /** Line for the email when the caller sent a consent boolean. Non-booleans count as not granted. */
 function smsConsentLine(body: Body): string {
-  if (!Object.prototype.hasOwnProperty.call(body, "sms_consent")) return "";
-  const granted = body.sms_consent === true;
-  return `<p><strong>sms_consent:</strong> ${granted ? "true" : "false"}</p>`;
+  const value = smsConsentValue(body);
+  if (value === null) return "";
+  return `<p><strong>sms_consent:</strong> ${value ? "true" : "false"}</p>`;
+}
+
+/**
+ * Durable copy of the inquiry, written to R2 before the (possibly suppressed)
+ * owner email. Connor's one-email rule (2026-12-12) suppresses sendOwnerMail
+ * by default, so this is the only record of a buyer inquiry unless
+ * GY_OWNER_EMAIL=on — without it, a failed/suppressed send would otherwise
+ * silently lose the lead. Returns whether the save succeeded; never throws.
+ */
+async function saveInquiry(record: {
+  id: string;
+  received_at: string;
+  name: string;
+  email: string;
+  phone: string;
+  vessel: string;
+  message: string;
+  sms_consent: boolean | null;
+}): Promise<boolean> {
+  try {
+    const bucket = await photoBucket();
+    const key = `inquiries/${record.received_at}-${record.id}.json`;
+    await bucket.put(key, new TextEncoder().encode(JSON.stringify(record)).buffer, {
+      httpMetadata: { contentType: "application/json" },
+    });
+    return true;
+  } catch (err) {
+    // The error itself is storage plumbing (missing binding, R2 outage) and
+    // never carries visitor data, so it is safe to log as-is.
+    console.error("[inquiry] durable save failed", err instanceof Error ? err.message : "unknown error");
+    return false;
+  }
 }
 
 function esc(s: string) {
@@ -127,21 +170,47 @@ export async function POST(req: Request) {
     `<hr><p style="color:#888;font-size:12px">Sent from grayyachts.com</p>`,
   ].join("");
 
+  /*
+   * Connor's one-email rule (2026-12-12) suppresses sendOwnerMail below by
+   * default, so the email is no longer a durable record of this inquiry.
+   * Save it to R2 first — before the (possibly suppressed) send — so a
+   * suppressed or failed send never silently drops a lead.
+   */
+  const receivedAt = new Date().toISOString();
+  const stored = await saveInquiry({
+    id: crypto.randomUUID(),
+    received_at: receivedAt,
+    name,
+    email,
+    phone,
+    vessel,
+    message,
+    sms_consent: smsConsentValue(body),
+  });
+
+  const fallback = () =>
+    NextResponse.json(
+      { ok: false, error: "Could not send right now.", fallbackEmail: PUBLIC_CONTACT },
+      { status: 502 },
+    );
+
   try {
-    await sendOwnerMail(creds, {
+    const sent = await sendOwnerMail(creds, {
       fromName: FROM_NAME,
       ...(email ? { replyTo: email } : {}),
       subject,
       html,
     });
+    // Delivered (GY_OWNER_EMAIL=on and Gmail accepted it) also counts as a
+    // durable record, even on the rare request where the R2 save failed too.
+    const delivered = sent.id !== "suppressed";
+    if (!stored && !delivered) return fallback();
     return NextResponse.json({ ok: true });
   } catch (e) {
     // sendOwnerMail already redacted its own message; log that rather than the
     // error object, which can carry the request it was built from.
     console.error("[inquiry] error", e instanceof Error ? e.message : "gmail send failed");
-    return NextResponse.json(
-      { ok: false, error: "Could not send right now.", fallbackEmail: PUBLIC_CONTACT },
-      { status: 502 },
-    );
+    if (stored) return NextResponse.json({ ok: true });
+    return fallback();
   }
 }

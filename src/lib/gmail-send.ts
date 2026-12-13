@@ -72,6 +72,21 @@ export function gmailCredsFromEnv(env: GmailEnvLike): GmailCreds | null {
 }
 
 /**
+ * Connor's one-email rule (2026-12-12): connor@grayyachts.com may receive
+ * exactly one automated email — the VPS leads handoff alert, which this repo
+ * never sends. Every alert here (inquiry, valuation, booking, newsletter
+ * review/stall) goes through `sendOwnerMail`, so it is suppressed by default
+ * at that single choke point. Set the Worker var/secret `GY_OWNER_EMAIL=on`
+ * to turn real sending back on. Read the same way `gmailCredsFromEnv` reads
+ * its secrets, so it works from both `process.env` (Next routes) and a
+ * Worker env bindings object (newsletter paths).
+ */
+export function ownerEmailEnabled(env: GmailEnvLike = process.env): boolean {
+  const value = env?.GY_OWNER_EMAIL;
+  return typeof value === "string" && value.trim() === "on";
+}
+
+/**
  * Display name out of a configured From value, so `NEWSLETTER_FROM` can stay a
  * full "Name <address>" string while the address itself is fixed.
  */
@@ -282,12 +297,27 @@ async function accessToken(
 /**
  * Send one alert to the owner address. Resolves with the Gmail message id;
  * throws `GmailSendError` on any failure, with the status and no secrets.
+ *
+ * Suppressed by default (Connor's one-email rule, 2026-12-12): unless
+ * `ownerEmailEnabled(env)` is true, this never reaches `oauth2.googleapis.com`
+ * or the Gmail API at all. It resolves with `{ id: "suppressed" }` instead of
+ * throwing, so every caller's existing success path runs unchanged — the
+ * caller just does not actually get a message delivered. `env` defaults to
+ * `process.env` for the Next routes; newsletter paths pass their Worker env
+ * object explicitly, the same way they call `gmailCredsFromEnv`.
  */
 export async function sendOwnerMail(
   creds: GmailCreds,
   mail: OwnerMail,
   fetchImpl: typeof fetch = fetch,
+  env: GmailEnvLike = process.env,
 ): Promise<{ id: string }> {
+  if (!ownerEmailEnabled(env)) {
+    // Never log the subject, body or any lead-supplied address here.
+    console.log('[owner-email] suppressed: GY_OWNER_EMAIL is not "on"');
+    return { id: "suppressed" };
+  }
+
   const raw = base64Url(buildMime(mail));
   let token = "";
   try {
