@@ -15,6 +15,9 @@ from zoneinfo import ZoneInfo
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
+# newsletter.py falls back to GMAIL_ALERT_DIR (default /opt/grayyachts-alerts) for gmail_alert.py
+# when it isn't in the script's own directory; point it at the repo copy for the test run.
+os.environ.setdefault('GMAIL_ALERT_DIR',str(HERE.parent/'ops'))
 spec=importlib.util.spec_from_file_location('newsletter',HERE/'newsletter.py')
 newsletter=importlib.util.module_from_spec(spec);spec.loader.exec_module(newsletter)
 
@@ -24,16 +27,11 @@ class RunAlertTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.work=Path(self.tmp.name)
         self.emails=[]
-        class Response:
-            def read(self):return b'{}'
-            def __enter__(self):return self
-            def __exit__(self,*a):return None
-        def fake_urlopen(req,timeout=None):
-            self.emails.append(json.loads(req.data));return Response()
+        def fake_send_alert(subject,body,from_name):
+            self.emails.append({'subject':subject,'text':body,'from_name':from_name});return 'fake-message-id'
         self.stack=__import__('contextlib').ExitStack()
         self.stack.enter_context(patch.object(newsletter,'WORK',self.work))
-        self.stack.enter_context(patch.object(newsletter.urllib.request,'urlopen',fake_urlopen))
-        self.stack.enter_context(patch.dict(os.environ,{'RESEND_API_KEY':'test-key'}))
+        self.stack.enter_context(patch.object(newsletter,'send_alert',fake_send_alert))
         self.stack.enter_context(patch.object(newsletter,'codex_logged_in',return_value=(True,'logged in')))
         (self.work/'shows.json').write_text('[]')
     def tearDown(self):self.stack.close();self.tmp.cleanup()

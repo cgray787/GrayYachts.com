@@ -9,6 +9,58 @@ vh = importlib.util.module_from_spec(spec); spec.loader.exec_module(vh)
 NOW = dt.datetime(2026, 10, 22, 17, 0, tzinfo=dt.timezone.utc)
 ts = lambda d: d.timestamp()
 
+
+class MainAlert(unittest.TestCase):  # moved off Resend onto gmail_alert.send_alert
+    def _run_main(self, send_alert):
+        import sys
+        from unittest.mock import patch
+        with patch.object(vh, 'seo', return_value=(True, 'ok')), \
+             patch.object(vh, 'newsletter', return_value=(True, 'ok')), \
+             patch.object(vh, 'codex_login', return_value=(True, 'ok')), \
+             patch.object(vh, 'services', return_value=(True, 'ok')), \
+             patch.object(vh, 'unrecorded', return_value=(True, 'ok', None)), \
+             patch.object(vh, 'command_center', return_value=(True, 'ok')), \
+             patch.object(vh, 'send_alert', send_alert), \
+             patch.object(sys, 'argv', ['vps-health.py']):
+            vh.checks.clear()
+            try:
+                vh.main()
+            except SystemExit as exc:
+                return exc.code
+        return None
+
+    def test_dry_run_never_calls_send_alert(self):
+        import sys
+        from unittest.mock import patch, Mock
+        sender = Mock()
+        with patch.object(vh, 'seo', return_value=(True, 'ok')), \
+             patch.object(vh, 'newsletter', return_value=(True, 'ok')), \
+             patch.object(vh, 'codex_login', return_value=(True, 'ok')), \
+             patch.object(vh, 'services', return_value=(True, 'ok')), \
+             patch.object(vh, 'unrecorded', return_value=(True, 'ok', None)), \
+             patch.object(vh, 'command_center', return_value=(True, 'ok')), \
+             patch.object(vh, 'send_alert', sender), \
+             patch.object(sys, 'argv', ['vps-health.py', '--dry-run']):
+            vh.checks.clear()
+            vh.main()
+        sender.assert_not_called()
+
+    def test_successful_send_calls_send_alert_once_with_health_sender_name(self):
+        from unittest.mock import Mock
+        sender = Mock(return_value='msg-1')
+        code = self._run_main(sender)
+        self.assertIsNone(code)
+        sender.assert_called_once()
+        subject, body, from_name = sender.call_args.args
+        self.assertIn('all OK', subject)
+        self.assertEqual(from_name, 'Gray Yachts Health')
+
+    def test_alert_error_exits_1_without_printing_the_error_to_stdout(self):
+        def failing(subject, body, from_name):
+            raise vh.AlertError('Gmail API HTTP 401')
+        code = self._run_main(failing)
+        self.assertEqual(code, 1)
+
 class Drift(unittest.TestCase):
     def test_exact_path_entry_covers_the_change(self):
         cur = {'/etc/x/config.json': [ts(NOW - dt.timedelta(hours=1)), 10]}

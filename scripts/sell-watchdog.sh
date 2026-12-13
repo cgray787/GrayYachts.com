@@ -22,6 +22,7 @@
 #   WATCHDOG_DRY_RUN=1             never reset/build/deploy; log what would run
 #   WATCHDOG_ALERT_SUBJECT_PREFIX  prepended to every email subject, e.g. "[TEST] "
 #   WATCHDOG_REPAIR_WAIT           seconds to wait before re-checking (default 15)
+#   GMAIL_ALERT_HELPER             path to gmail_alert.py (default /opt/grayyachts-alerts/gmail_alert.py)
 set -uo pipefail
 
 URL="${WATCHDOG_URL:-https://grayyachts.com/sell}"
@@ -39,12 +40,9 @@ STATE="${WATCHDOG_STATE_DIR:-$HOME/.local/state/grayyachts-sell-watchdog}"
 DRY_RUN="${WATCHDOG_DRY_RUN:-0}"
 SUBJECT_PREFIX="${WATCHDOG_ALERT_SUBJECT_PREFIX:-}"
 REPAIR_WAIT="${WATCHDOG_REPAIR_WAIT:-15}"
-# Resend's testing sender only delivers to the Resend account owner until a grayyachts.com
-# domain is verified. Until then the VPS seo.env carries a temporary ALERT_TO (the Resend
-# account owner) that the unit loads; delete that line once the domain is verified.
-# Precedence: WATCHDOG_ALERT_TO, then ALERT_TO, then connor@grayyachts.com.
-ALERT_TO="${WATCHDOG_ALERT_TO:-${ALERT_TO:-connor@grayyachts.com}}"
-ALERT_FROM="Gray Yachts Watchdog <onboarding@resend.dev>"
+GMAIL_ALERT_HELPER="${GMAIL_ALERT_HELPER:-/opt/grayyachts-alerts/gmail_alert.py}"
+# Hard recipient: connor@grayyachts.com, always. gmail_alert.py has no
+# parameter or env var that can change this.
 # Expected on a healthy page. If the markup is rewritten, update these.
 MUST_CONTAIN="Sell Your Yacht"
 MIN_VESSELS=6
@@ -52,33 +50,17 @@ MIN_VESSELS=6
 mkdir -p "$STATE"
 log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
-# The Resend key comes from the environment (the VPS unit loads the private seo.env).
-resend_key() {
-  printf '%s' "${RESEND_API_KEY:-}"
-}
-
 send_mail() {  # subject, body
-  local key resp subject="${SUBJECT_PREFIX}$1"
-  key="$(resend_key)"
+  local resp subject="${SUBJECT_PREFIX}$1"
   if [ "${WATCHDOG_MAIL_DRY:-0}" = "1" ]; then
-    log "emailed \"$subject\" — resend {\"id\":\"dry-run\"} (WATCHDOG_MAIL_DRY, nothing sent, to $ALERT_TO)"
+    log "emailed \"$subject\" — gmail {\"id\":\"dry-run\"} (WATCHDOG_MAIL_DRY, nothing sent, to connor@grayyachts.com)"
     return 0
   fi
-  [ -z "$key" ] && { log "no RESEND_API_KEY in the environment — cannot email"; return 1; }
-  resp="$(/usr/bin/curl -s -m 25 -X POST https://api.resend.com/emails \
-    -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
-    --data "$(/usr/bin/python3 - "$ALERT_FROM" "$ALERT_TO" "$subject" "$2" <<'PY'
-import json,sys
-print(json.dumps({"from":sys.argv[1],
-  "to":[sys.argv[2]],
-  "subject":sys.argv[3],
-  "text":sys.argv[4]}))
-PY
-)")"
-  # Log Resend's answer: a rejected send used to vanish into /dev/null.
+  resp="$(printf '%s' "$2" | /usr/bin/python3 "$GMAIL_ALERT_HELPER" --from-name "Gray Yachts Watchdog" --subject "$subject" 2>&1)"
+  # Log the helper's answer: a rejected send used to vanish into /dev/null.
   case "$resp" in
-    *'"id"'*) log "emailed \"$subject\" — resend $resp" ;;
-    *)        log "EMAIL FAILED \"$subject\" — resend said: ${resp:-<no response>}"; return 1 ;;
+    *'"id"'*) log "emailed \"$subject\" — gmail $resp" ;;
+    *)        log "EMAIL FAILED \"$subject\" — gmail said: ${resp:-<no response>}"; return 1 ;;
   esac
 }
 
@@ -114,7 +96,7 @@ REASON="$(check)"; CHECK_RC=$?
 # Couldn't reach the site at all. If this host is offline too (network drop)
 # that is not an outage — a redeploy can't fix it and the alert couldn't be
 # sent anyway — so don't touch production.
-if [ "$CHECK_RC" = "2" ] && ! /usr/bin/curl -s -m 15 -o /dev/null https://api.resend.com; then
+if [ "$CHECK_RC" = "2" ] && ! /usr/bin/curl -s -m 15 -o /dev/null https://oauth2.googleapis.com; then
   log "inconclusive: $REASON, and this host is offline — skipping"
   exit 0
 fi

@@ -20,28 +20,15 @@ import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, os.environ.get('GMAIL_ALERT_DIR', '/opt/grayyachts-alerts'))
+from gmail_alert import send_alert, AlertError  # noqa: E402
+
 LA = ZoneInfo('America/Los_Angeles')
 SEO = Path('/opt/grayyachts-automation/private/seo-editorial')
 NEWSLETTER = Path('/root/.hermes/scripts/grayyachts-newsletter.py')
 CRON_OUT = Path('/root/.hermes/cron/output/4c4b201a5833')
 AUTH = Path('/root/.hermes/auth.json')
-RESEND_ENV = Path('/opt/grayyachts-automation/private/seo.env')
-DEFAULT_TO = 'connor@grayyachts.com'
-def _alert_to():
-    # Optional ALERT_TO=<address> in the private seo.env overrides the default. Resend's
-    # onboarding@resend.dev testing sender only delivers to the Resend account owner, so until a
-    # grayyachts.com sending domain is verified in Resend the VPS keeps the override there (private
-    # config, never committed). Remove it once the domain is verified.
-    try:
-        for l in RESEND_ENV.read_text().splitlines():
-            if l.startswith('ALERT_TO='):
-                v = l.split('=', 1)[1].strip().strip('"\'')
-                if '@' in v:
-                    return v
-    except OSError:
-        pass
-    return DEFAULT_TO
-TO = _alert_to()
 # Same pattern as scripts/seo/editorial_loop.py TOOL_FAILURE.
 TOOL_FAILURE = re.compile(r'(?:providers?|backends?) (?:is |are )?not configured|no [a-z ]{0,30}?(?:providers?|backends?) (?:is |are )?configured|(?:retrieval|fetch|extraction)\b[^.]{0,80}?\bfailed|search (?:fallback )?(?:is |was )?(?:also )?unavailable|web (?:tools?|access) (?:is |are |was |were )?unavailable', re.I)
 # Failing services that are not Gray Yachts automation; listed, but they do not mark the email ACTION NEEDED.
@@ -380,11 +367,11 @@ def main():
     if '--dry-run' in sys.argv:  # a dry run never moves the baseline
         print(subject + '\n\n' + body)
         return
-    key = next((l.split('=', 1)[1].strip().strip('"\'') for l in RESEND_ENV.read_text().splitlines() if l.startswith('RESEND_API_KEY=')), '')
-    request = urllib.request.Request('https://api.resend.com/emails', data=json.dumps({'from': 'Gray Yachts Health <onboarding@resend.dev>', 'to': [TO], 'subject': subject, 'text': body}).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'User-Agent': 'GrayYachts-Health/1.0'})
-    with urllib.request.urlopen(request, timeout=25) as response:
-        response.read()
+    try:
+        send_alert(subject, body, 'Gray Yachts Health')
+    except AlertError as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)
     if commit_inventory: commit_inventory()  # only after delivery, so undelivered findings are re-reported
     print(subject)
 

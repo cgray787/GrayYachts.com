@@ -14,11 +14,12 @@ nothing depends on a laptop being on or awake.
 | `/opt/grayyachts-sell-watchdog/repo` | throwaway repair checkout (`git reset --hard` happens here) |
 | `/var/lib/grayyachts-sell-watchdog` | `down` / `notified` state flags |
 | `/etc/systemd/system/grayyachts-sell-watchdog.{service,timer}` | from `ops/systemd/` |
+| `/opt/grayyachts-alerts/gmail_alert.py` | installed copy of `scripts/ops/gmail_alert.py`, shared with the other VPS alert senders |
 
-Alerts: `connor@grayyachts.com`. Resend's `onboarding@resend.dev` testing sender only delivers to the
-Resend account owner until grayyachts.com is verified in Resend, so the unit loads the private
-`seo.env`, which holds a temporary `ALERT_TO` override. Delete that line once the domain is verified.
-Precedence: `WATCHDOG_ALERT_TO`, then `ALERT_TO`, then `connor@grayyachts.com`.
+Alerts: always `connor@grayyachts.com`, sent via Gmail (the connor@grayyachts.com account's own
+OAuth refresh token) through the shared helper `/opt/grayyachts-alerts/gmail_alert.py`
+(`scripts/ops/gmail_alert.py` in the repo). There is no override; the recipient cannot be changed
+by any environment variable or config value.
 
 ## Operate
 ```

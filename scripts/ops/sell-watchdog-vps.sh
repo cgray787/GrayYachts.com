@@ -5,8 +5,9 @@
 # Infisical token (kept in this process only, never written to disk or printed)
 # and runs the watchdog with the /cloudflare secrets injected, so an automatic
 # repair can run `wrangler deploy`. If the Infisical login fails the checks and
-# the email alerts still run (Resend key comes from the unit's EnvironmentFile),
-# but a repair would fail at the deploy step and the alert says so.
+# the email alerts still run (email goes via /opt/grayyachts-alerts/gmail_alert.py,
+# independent of Infisical), but a repair would fail at the deploy step and the
+# alert says so.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WATCHDOG="${WATCHDOG_SCRIPT:-$HERE/sell-watchdog.sh}"
