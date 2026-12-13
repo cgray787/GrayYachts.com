@@ -1,4 +1,4 @@
-import {describe,it,expect,vi,afterEach} from 'vitest';
+import {describe,it,expect,vi,afterEach,beforeEach} from 'vitest';
 // @ts-expect-error Node 22+ built-in SQLite; project retains Node 20 type definitions.
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
@@ -12,6 +12,15 @@ import {checkImages,ImageMismatchError,RELEVANCE_MODEL} from './relevance';
 import {imageSize} from './resize';
 import {storeOwnerPhoto,ownerPhotosById,availableOwnerPhotos,ownerPhotosUnusedCount,ownerHealth,ownerLibraryEmpty,ownerHashes,hamming,OWNER_CREDIT,OWNER_LOW_WATER} from './owner-photos';
 import {reserveInsightsImages,ConflictError} from './insights-ledger';
+import {resetGmailTokenCache} from '../gmail-send';
+
+// The newsletter mailer reads these three Worker secrets (src/lib/gmail-send.ts).
+const GMAIL={GMAIL_OAUTH_CLIENT_ID:'test-client-id',GMAIL_OAUTH_CLIENT_SECRET:'test-client-secret',GMAIL_REFRESH_TOKEN_GRAYYACHTS:'test-refresh-token'};
+// Gmail needs a token refresh before each send, so a fetch stub must answer both.
+const gmailToken=()=>Response.json({access_token:'access-token',expires_in:3600});
+const isGmailToken=(url:string)=>String(url).includes('oauth2.googleapis.com');
+
+beforeEach(()=>resetGmailTokenCache());
 
 const insightUrls=new Set(Object.values(articleImages).map(p=>p.url));
 const insightKeys=new Set(Object.values(articleImages).map(p=>pictureKey((p as {source?:string}).source)).filter(Boolean));
@@ -58,7 +67,7 @@ describe('scheduled draft and review delivery',()=>{
   return {title:'Preparing for your next yacht viewing',excerpt:'Practical questions to bring to a yacht viewing, with space to compare your priorities and decide what to ask the broker next.',introduction:paragraph,sections:Array.from({length:4},(_,i)=>({heading:`Planning your viewing: step ${i+1}`,paragraphs:[paragraph,paragraph]})),questions:[{question:'What should I bring to a viewing?',answer:paragraph},{question:'How should I compare my notes?',answer:paragraph}]};
  }
  it('edits with Humanizer, retries a failed email without regenerating, and sends once',async()=>{
-  const {db,env}=database();Object.assign(env,{NEWSLETTER_START_DATE:'2026-09-08',ANTHROPIC_API_KEY:'test',RESEND_API_KEY:'test',NEWSLETTER_REVIEW_TO:'test@example.com',NEWSLETTER_FROM:'test@example.com'});
+  const {db,env}=database();Object.assign(env,{NEWSLETTER_START_DATE:'2026-09-08',ANTHROPIC_API_KEY:'test',...GMAIL,NEWSLETTER_REVIEW_TO:'connor@grayyachts.com',NEWSLETTER_FROM:'Gray Yachts <connor@grayyachts.com>'});
   const systems:string[]=[];let modelCalls=0;let emails=0;
   vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
    if(url.includes('anthropic')){
@@ -66,6 +75,7 @@ describe('scheduled draft and review delivery',()=>{
     const payload=modelCalls===3?{pass:true,issues:[]}:article();
     return Response.json({content:[{type:'text',text:JSON.stringify(payload)}]});
    }
+   if(isGmailToken(url))return gmailToken();
    emails++;return emails===1?new Response('temporary outage',{status:503}):Response.json({id:'email-1'});
   }));
   await expect(runNewsletter(env,new Date('2026-09-08T16:00:00Z'))).rejects.toThrow('Review email failed');
@@ -77,22 +87,23 @@ describe('scheduled draft and review delivery',()=>{
   expect(db.prepare("SELECT COUNT(*) n FROM newsletter_issues WHERE status='published'").get()?.n).toBe(0);db.close();
  });
  it('accepts a Hermes draft once, requires editorial checks, and never calls an AI provider',async()=>{
-  const {db,env}=database();Object.assign(env,{NEWSLETTER_AI_PROVIDER:'hermes',NEWSLETTER_START_DATE:'2026-09-08',RESEND_API_KEY:'test',NEWSLETTER_REVIEW_TO:'test@example.com',NEWSLETTER_FROM:'test@example.com'});
+  const {db,env}=database();Object.assign(env,{NEWSLETTER_AI_PROVIDER:'hermes',NEWSLETTER_START_DATE:'2026-09-08',...GMAIL,NEWSLETTER_REVIEW_TO:'connor@grayyachts.com',NEWSLETTER_FROM:'Gray Yachts <connor@grayyachts.com>'});
   vi.useFakeTimers();vi.setSystemTime(new Date('2026-09-08T17:00:00Z'));
   try {
    const payload={slot:'2026-09-08',original:article(),article:article(),humanizerVersion:'3.0.0',factCheck:{pass:true},images:oneEach.slice(0,6).map(p=>({id:p.id,alt:'A yacht in the Gray Yachts photo library',caption:'Brokerage photography used as an example',relevance:'Shows the kind of brokerage boat the section discusses'})),sources:[{title:'Gray Yachts',url:'https://grayyachts.com'}]};
    await expect(acceptHermesDraft(env,{...payload,factCheck:{pass:false}})).rejects.toThrow('factual review');
    expect(await acceptHermesDraft(env,payload)).toMatchObject({state:'draft-stored'});
    expect(await acceptHermesDraft(env,{...payload,article:{...article(),title:'This must not replace the saved draft'}})).toMatchObject({state:'draft-already-stored'});
-   const requests:string[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string)=>{requests.push(url);return Response.json({id:'hermes-email'});}));
+   const requests:string[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string)=>{requests.push(url);return isGmailToken(url)?gmailToken():Response.json({id:'hermes-email'});}));
    expect(await runNewsletter(env)).toMatchObject({state:'review-sent'});
    expect(await runNewsletter(env)).toMatchObject({state:'awaiting-hermes'});
-   expect(requests).toEqual(['https://api.resend.com/emails']);
+   // One OAuth refresh, then exactly one Gmail send. No AI provider call.
+   expect(requests).toEqual(['https://oauth2.googleapis.com/token','https://gmail.googleapis.com/gmail/v1/users/me/messages/send']);
    expect(db.prepare('SELECT status,title FROM newsletter_issues').get()).toMatchObject({status:'pending',title:article().title});
   } finally {vi.useRealTimers();db.close();}
  });
  it('leaves a draft private when factual review fails',async()=>{
-  const {db,env}=database();Object.assign(env,{NEWSLETTER_START_DATE:'2026-09-08',ANTHROPIC_API_KEY:'test',RESEND_API_KEY:'test',NEWSLETTER_REVIEW_TO:'test@example.com'});
+  const {db,env}=database();Object.assign(env,{NEWSLETTER_START_DATE:'2026-09-08',ANTHROPIC_API_KEY:'test',...GMAIL,NEWSLETTER_REVIEW_TO:'connor@grayyachts.com'});
   let calls=0;vi.stubGlobal('fetch',vi.fn(async()=>{calls++;return Response.json({content:[{type:'text',text:JSON.stringify(calls===3?{pass:false,issues:['Invented claim']}:article())}]});}));
   await expect(runNewsletter(env,new Date('2026-09-08T16:00:00Z'))).rejects.toThrow('factual review');
   expect(db.prepare('SELECT status,email_sent_at,lock_until FROM newsletter_issues').get()).toMatchObject({status:'failed',email_sent_at:null,lock_until:null});expect(calls).toBe(3);db.close();
@@ -262,16 +273,23 @@ describe('newsletter stall alert',()=>{
  it('emails the editor once when no draft has arrived for 72 hours, then stays quiet',async()=>{
   const {db,env}=database();
   const kv=new Map<string,string>();
-  Object.assign(env,{NEWSLETTER_AI_PROVIDER:'hermes',NEWSLETTER_START_DATE:'2026-09-08',RESEND_API_KEY:'test',NEWSLETTER_REVIEW_TO:'editor@example.com',NEWSLETTER_FROM:'test@example.com',
+  Object.assign(env,{NEWSLETTER_AI_PROVIDER:'hermes',NEWSLETTER_START_DATE:'2026-09-08',...GMAIL,NEWSLETTER_REVIEW_TO:'connor@grayyachts.com',NEWSLETTER_FROM:'Gray Yachts <connor@grayyachts.com>',
    RATE_LIMIT:{get:async(k:string)=>kv.get(k)??null,put:async(k:string,v:string)=>{kv.set(k,v);}}});
   db.prepare("INSERT INTO newsletter_issues(id,slot,created_at) VALUES('a','2026-09-30','2026-09-30T16:12:18.290Z')").run();
-  const sent:string[]=[];vi.stubGlobal('fetch',vi.fn(async(_url:string,init:RequestInit)=>{sent.push(String(init.body));return Response.json({id:'alert'});}));
+  const sent:string[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+   if(isGmailToken(url))return gmailToken();
+   const {raw}=JSON.parse(String(init.body)) as {raw:string};
+   sent.push(Buffer.from(raw.replace(/-/g,'+').replace(/_/g,'/'),'base64').toString('utf8'));
+   return Response.json({id:'alert'});
+  }));
   try {
    expect(await runNewsletter(env,new Date('2026-10-02T16:00:00Z'))).toMatchObject({state:'awaiting-hermes',stall:{state:'ok'}});
    expect(await runNewsletter(env,new Date('2026-10-17T16:00:00Z'))).toMatchObject({stall:{state:'stalled-alert-sent'}});
    expect(await runNewsletter(env,new Date('2026-10-17T17:00:00Z'))).toMatchObject({stall:{state:'stalled-already-alerted'}});
    expect(sent).toHaveLength(1);
-   expect(JSON.parse(sent[0])).toMatchObject({to:['editor@example.com'],subject:'Gray Yachts newsletter: no new draft for 16 days'});
+   expect(sent[0]).toContain('To: connor@grayyachts.com');
+   expect(sent[0]).toContain('Subject: Gray Yachts newsletter: no new draft for 16 days');
+   expect(sent[0]).toContain('From: Gray Yachts <connor@grayyachts.com>');
   } finally {db.close();}
  });
 });

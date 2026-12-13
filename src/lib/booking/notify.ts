@@ -1,18 +1,17 @@
 /**
  * The one owner alert for a booked call.
  *
- * This mirrors the Resend call in src/app/api/inquiry/route.ts rather than
- * sharing a helper, because the repo has no shared email module and the
- * inquiry/valuation routes are not in scope to refactor. Failure is logged
- * without secrets and swallowed: the calendar event already exists, so a mail
- * outage must not turn a real booking into an error for the visitor.
+ * Sends through the shared Gmail helper (src/lib/gmail-send.ts), which pins the
+ * recipient to Connor's address. Failure is logged without secrets and
+ * swallowed: the calendar event already exists, so a mail outage must not turn
+ * a real booking into an error for the visitor.
  */
 
 import { TZ } from "./slots";
 import { LINE_SEPARATORS, type BookingInput } from "./validate";
+import { gmailCredsFromEnv, sendOwnerMail, GmailSendError } from "../gmail-send";
 
-const TO = "connor@grayyachts.com";
-const FROM = "Gray Yachts Website <onboarding@resend.dev>";
+const FROM_NAME = "Gray Yachts Website";
 
 const whenFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: TZ,
@@ -30,11 +29,10 @@ function esc(s: string) {
 /**
  * U+2028, U+2029 and U+0085 out of the subject line.
  *
- * validate.ts already strips them from every field, and Resend takes the
- * subject as JSON rather than as a raw mail header, so this is belt and
- * braces: the subject is the one place a visitor-supplied name goes out
- * unescaped, and a line separator there would be a header-injection shape if
- * anything downstream ever serialized it into a real header.
+ * validate.ts already strips them from every field and gmail-send.ts strips
+ * them again when it builds the header, so this is belt and braces — but the
+ * subject is now serialized into a real mail header, so it is the layer that
+ * keeps a visitor-supplied name from looking like header injection.
  */
 function singleLine(s: string) {
   return s.replace(LINE_SEPARATORS, " ").replace(/\s+/g, " ").trim();
@@ -51,9 +49,9 @@ export async function sendOwnerAlert(
   booking: BookingInput,
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
-    console.error("[booking] RESEND_API_KEY not configured; owner alert skipped");
+  const creds = gmailCredsFromEnv(process.env);
+  if (!creds) {
+    console.error("[booking] Gmail credentials not configured; owner alert skipped");
     return false;
   }
 
@@ -73,29 +71,18 @@ export async function sendOwnerAlert(
   ].join("");
 
   try {
-    const res = await fetchImpl("https://api.resend.com/emails", {
-      method: "POST",
-      signal: AbortSignal.timeout(20000),
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: FROM,
-        to: [TO],
-        reply_to: booking.email,
-        subject,
-        html,
-      }),
-    });
-    if (!res.ok) {
-      console.error("[booking] owner alert failed", res.status);
-      return false;
-    }
+    await sendOwnerMail(
+      creds,
+      { fromName: FROM_NAME, replyTo: booking.email, subject, html },
+      fetchImpl,
+    );
     return true;
-  } catch {
-    // No error value logged: it can carry the request, including the header.
-    console.error("[booking] owner alert could not be delivered");
+  } catch (error) {
+    // Status only, as before. The error value itself is never logged: it can
+    // carry the request, including the header.
+    const status = error instanceof GmailSendError ? error.status : undefined;
+    if (status) console.error("[booking] owner alert failed", status);
+    else console.error("[booking] owner alert could not be delivered");
     return false;
   }
 }

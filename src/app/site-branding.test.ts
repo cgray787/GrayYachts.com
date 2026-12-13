@@ -57,9 +57,17 @@ describe('other customer-facing surfaces have no Jeff Brown Yachts co-branding',
 
 describe('inquiry route sends to Gray Yachts, not Jeff Brown Yachts', () => {
   const route = readFileSync('src/app/api/inquiry/route.ts', 'utf8');
+  const mailer = readFileSync('src/lib/gmail-send.ts', 'utf8');
 
-  it('hardcodes the Gray Yachts recipient address', () => {
-    expect(route).toMatch(/const TO = "connor@grayyachts\.com";/);
+  // The recipient moved out of this route when internal alerts went to Gmail:
+  // the mailer pins it for every caller, so the guard now checks it there.
+  it('sends through the shared owner mailer rather than naming its own recipient', () => {
+    expect(route).toMatch(/sendOwnerMail\(/);
+    expect(route).not.toMatch(/to:\s*\[/);
+  });
+
+  it('hardcodes the Gray Yachts recipient address in the mailer', () => {
+    expect(mailer).toMatch(/export const OWNER_ADDRESS = "connor@grayyachts\.com";/);
   });
 });
 

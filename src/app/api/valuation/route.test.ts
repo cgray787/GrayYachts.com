@@ -6,6 +6,7 @@ import { storageConfigured, insertLead, attachPhotos } from "@/lib/valuation-sto
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 import { FAQ_CONSENT_VERSION } from "@/lib/lead-consent";
+import { resetGmailTokenCache } from "@/lib/gmail-send";
 import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
@@ -25,6 +26,47 @@ function post(body: unknown, headers: Record<string, string> = {}) {
   return POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }));
 }
 
+/** Stub both Gmail endpoints on the global fetch the route uses. */
+function stubGmail() {
+  return vi.spyOn(global, "fetch").mockImplementation((async (url: string) => {
+    if (String(url).includes("oauth2.googleapis.com")) {
+      return Response.json({ access_token: "access-token", expires_in: 3600 });
+    }
+    return Response.json({ id: "gmail-message-1" });
+  }) as unknown as typeof fetch);
+}
+
+/** Sends only — the token refresh is not a message. */
+function sends(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.filter((c) => String(c[0]).includes("gmail/v1"));
+}
+
+/** The decoded RFC 5322 message of the first send. */
+function sentMime(spy: { mock: { calls: unknown[][] } }) {
+  const { raw } = JSON.parse(String((sends(spy)[0][1] as RequestInit).body)) as { raw: string };
+  return Buffer.from(raw.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+}
+
+/**
+ * Every base64 part of the first send, decoded: the html body first, then one
+ * entry per attachment in order.
+ */
+function partsOf(spy: { mock: { calls: unknown[][] } }) {
+  const mime = sentMime(spy);
+  // Entities are separated by a blank line; the body of each is base64.
+  return mime
+    .split(/\r\n\r\n/)
+    .slice(1)
+    .map((chunk) => chunk.split(/\r\n--/)[0].replace(/\r\n/g, "").trim())
+    .filter((body) => body.length > 0 && /^[A-Za-z0-9+/=]+$/.test(body))
+    .map((body) => Buffer.from(body, "base64").toString("utf8"));
+}
+
+/** The decoded html body of the first send. */
+function htmlOf(spy: { mock: { calls: unknown[][] } }) {
+  return partsOf(spy).find((part) => part.includes("<div")) ?? "";
+}
+
 let ns: ReturnType<typeof fakeLimiterNamespace>;
 beforeEach(() => {
   ns = fakeLimiterNamespace();
@@ -32,11 +74,21 @@ beforeEach(() => {
   // No mailer in tests: a request that reaches the mailer check (500
   // mailer_unconfigured) has therefore passed validation AND the limiter,
   // without any email or storage side effect.
-  vi.stubEnv("RESEND_API_KEY", "");
+  resetGmailTokenCache();
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "");
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "");
+  vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "");
   vi.mocked(storageConfigured).mockReturnValue(false);
   vi.mocked(insertWebsiteQuestion).mockResolvedValue(true);
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+afterEach(() => { resetGmailTokenCache(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+/** Bind all three Gmail secrets, as a configured Worker would. */
+function configureGmail() {
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
+  vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
+}
 
 it("rejects bad JSON and honeypot submissions before touching the limiter", async () => {
   expect((await post("{not json")).status).toBe(400);
@@ -66,25 +118,26 @@ it("fails open when the limiter binding is absent instead of blocking sellers", 
 });
 
 it("defaults the lead notification recipient to connor@grayyachts.com", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
-  const fetchSpy = vi
-    .spyOn(global, "fetch")
-    .mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  configureGmail();
+  const fetchSpy = stubGmail();
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.20" });
   expect(res.status).toBe(200);
 
-  const [sentUrl, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-  expect(sentUrl).toBe("https://api.resend.com/emails");
-  const sentBody = JSON.parse(init.body as string);
-  expect(sentBody.to).toEqual(["connor@grayyachts.com"]);
+  expect(String(sends(fetchSpy)[0][0])).toBe(
+    "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+  );
+  const mime = sentMime(fetchSpy);
+  expect(mime).toContain("To: connor@grayyachts.com");
+  expect(mime).toContain("From: Gray Yachts <connor@grayyachts.com>");
+  expect(mime).toContain("Reply-To: owner@example.com");
 
   fetchSpy.mockRestore();
 });
 
 it("does not forward to the sell engine when storage is unconfigured", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  configureGmail();
+  stubGmail();
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.30" });
 
@@ -93,11 +146,11 @@ it("does not forward to the sell engine when storage is unconfigured", async () 
 });
 
 it("forwards the saved lead to the sell engine after a successful insert", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-123");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.31" });
 
@@ -114,12 +167,12 @@ it("forwards the saved lead to the sell engine after a successful insert", async
 });
 
 it("still returns success if the sell-engine forward unexpectedly throws", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-123");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   vi.mocked(forwardToSellEngine).mockRejectedValue(new Error("boom"));
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.32" });
 
@@ -128,8 +181,8 @@ it("still returns success if the sell-engine forward unexpectedly throws", async
 });
 
 it("accepts up to 10 photos and ignores the 11th", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
-  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  configureGmail();
+  const fetchSpy = stubGmail();
 
   const tinyJpegBase64 = "/9j/4AAQSkZJRg=="; // short but matches the JPEG-base64 shape the route validates against
   const photos = Array.from({ length: 11 }, (_, i) => ({ filename: `yacht-${i + 1}.jpg`, content: tinyJpegBase64 }));
@@ -137,17 +190,19 @@ it("accepts up to 10 photos and ignores the 11th", async () => {
   const res = await post({ ...lead, photos }, { "cf-connecting-ip": "203.0.113.40" });
   expect(res.status).toBe(200);
 
-  const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-  const sentBody = JSON.parse(init.body as string);
-  expect(sentBody.attachments).toHaveLength(10);
+  const mime = sentMime(fetchSpy);
+  expect(mime).toMatch(/^Content-Type: multipart\/mixed/m);
+  expect(mime.match(/Content-Disposition: attachment; filename="yacht-\d+\.jpg"/g)).toHaveLength(10);
+  // The 11th photo was dropped before the MIME was built.
+  expect(mime).not.toContain('filename="yacht-11.jpg"');
 });
 
 it("saves a typed question with faq_consent=false when the box is left unticked, and still emails", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-200");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  const fetchSpy = stubGmail();
 
   const res = await post({ ...lead, faq_question: "How long does it usually take to sell?" }, { "cf-connecting-ip": "203.0.113.60" });
 
@@ -158,19 +213,16 @@ it("saves a typed question with faq_consent=false when the box is left unticked,
   expect(call.consent.faq_consent).toBe(false);
   expect(call.source).toBe("sell_quiz");
   expect(call.valuationLeadId).toBe("lead-200");
-  expect(fetchSpy).toHaveBeenCalledTimes(1); // email still sent
-
-  const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-  const sentBody = JSON.parse(init.body as string);
-  expect(sentBody.html).toContain("How long does it usually take to sell?");
+  expect(sends(fetchSpy)).toHaveLength(1); // email still sent
+  expect(htmlOf(fetchSpy)).toContain("How long does it usually take to sell?");
 });
 
 it("saves a typed question with faq_consent=true when ticked with the current version", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-201");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   const res = await post(
     { ...lead, faq_question: "Do you handle paperwork?", faq_consent: true, faq_consent_version: FAQ_CONSENT_VERSION },
@@ -183,11 +235,11 @@ it("saves a typed question with faq_consent=true when ticked with the current ve
 });
 
 it("does not insert a website question when no question was typed", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-202");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.62" });
 
@@ -196,26 +248,26 @@ it("does not insert a website question when no question was typed", async () => 
 });
 
 it("still returns success and still emails when the question store fails", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-203");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   vi.mocked(insertWebsiteQuestion).mockRejectedValue(new Error("boom"));
-  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  const fetchSpy = stubGmail();
 
   const res = await post({ ...lead, faq_question: "Still works?" }, { "cf-connecting-ip": "203.0.113.63" });
 
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({ ok: true, lead_id: "lead-203" });
-  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(sends(fetchSpy)).toHaveLength(1);
 });
 
 it("never includes name/email/phone in the website-question insert, and never adds faq_* to the lead insert", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-204");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   await post({ ...lead, faq_question: "Any discounts?" }, { "cf-connecting-ip": "203.0.113.64" });
 
@@ -227,24 +279,23 @@ it("never includes name/email/phone in the website-question insert, and never ad
 });
 
 it("includes Price goal in ORDER so it is length-clamped and reaches the notification email", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
-  const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  configureGmail();
+  const fetchSpy = stubGmail();
 
   const res = await post({ ...lead, price_goal: "$250,000 – $500,000" }, { "cf-connecting-ip": "203.0.113.70" });
 
   expect(res.status).toBe(200);
-  const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-  const sentBody = JSON.parse(init.body as string);
-  expect(sentBody.html).toContain("Price goal");
-  expect(sentBody.html).toContain("$250,000 – $500,000");
+  const html = htmlOf(fetchSpy);
+  expect(html).toContain("Price goal");
+  expect(html).toContain("$250,000 – $500,000");
 });
 
 it("builds parsed.price_goal for a band answer and passes it to insertLead", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-300");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   await post(
     { ...lead, price_goal: "$250,000 – $500,000", price_goal_kind: "band", submitted_at: "2026-12-01T00:00:00.000Z" },
@@ -258,11 +309,11 @@ it("builds parsed.price_goal for a band answer and passes it to insertLead", asy
 });
 
 it("builds parsed.price_goal for a typed amount and passes it to insertLead", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-301");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   await post(
     { ...lead, price_goal: "$285,000", price_goal_kind: "typed", price_goal_amount: 285000 },
@@ -275,11 +326,11 @@ it("builds parsed.price_goal for a typed amount and passes it to insertLead", as
 });
 
 it("builds parsed.price_goal with kind not_sure for \"Not sure yet\"", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-302");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   await post({ ...lead, price_goal: "Not sure yet" }, { "cf-connecting-ip": "203.0.113.73" });
 
@@ -288,11 +339,11 @@ it("builds parsed.price_goal with kind not_sure for \"Not sure yet\"", async () 
 });
 
 it("drops the price goal (parsed: null) when price_goal_kind is typed but the amount is garbage and the answer matches no band", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-303");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   await post(
     { ...lead, price_goal: "$285,000", price_goal_kind: "typed", price_goal_amount: "not-a-number" },
@@ -304,11 +355,11 @@ it("drops the price goal (parsed: null) when price_goal_kind is typed but the am
 });
 
 it("passes parsed: null when no price_goal answer was submitted at all", async () => {
-  vi.stubEnv("RESEND_API_KEY", "test-key");
+  configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-304");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
-  vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+  stubGmail();
 
   await post(lead, { "cf-connecting-ip": "203.0.113.75" });
 

@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { clientIp, rateLimited, INQUIRY_LIMIT } from "@/lib/rate-limit";
 import { faqConsent } from "@/lib/lead-consent";
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
+import { gmailCredsFromEnv, sendOwnerMail } from "@/lib/gmail-send";
 
 export const dynamic = "force-dynamic";
 
-const TO = "connor@grayyachts.com";
-const FROM = "Gray Yachts Website <onboarding@resend.dev>";
+const FROM_NAME = "Gray Yachts Website";
 /** Shown to the visitor when we can't send — the public-facing address. */
 const PUBLIC_CONTACT = "connor@grayyachts.com";
 
@@ -103,8 +103,8 @@ export async function POST(req: Request) {
     }
   }
 
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
+  const creds = gmailCredsFromEnv(process.env);
+  if (!creds) {
     // Not configured yet — tell the client so it can show the direct-contact
     // fallback rather than pretending the inquiry was delivered.
     return NextResponse.json(
@@ -128,32 +128,17 @@ export async function POST(req: Request) {
   ].join("");
 
   try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: FROM,
-        to: [TO],
-        ...(email ? { reply_to: email } : {}),
-        subject,
-        html,
-      }),
+    await sendOwnerMail(creds, {
+      fromName: FROM_NAME,
+      ...(email ? { replyTo: email } : {}),
+      subject,
+      html,
     });
-
-    if (!res.ok) {
-      const detail = await res.text();
-      console.error("[inquiry] resend failed", res.status, detail.slice(0, 300));
-      return NextResponse.json(
-        { ok: false, error: "Could not send right now.", fallbackEmail: PUBLIC_CONTACT },
-        { status: 502 },
-      );
-    }
     return NextResponse.json({ ok: true });
   } catch (e) {
-    console.error("[inquiry] error", e);
+    // sendOwnerMail already redacted its own message; log that rather than the
+    // error object, which can carry the request it was built from.
+    console.error("[inquiry] error", e instanceof Error ? e.message : "gmail send failed");
     return NextResponse.json(
       { ok: false, error: "Could not send right now.", fallbackEmail: PUBLIC_CONTACT },
       { status: 502 },

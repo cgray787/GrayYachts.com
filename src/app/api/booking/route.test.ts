@@ -750,7 +750,7 @@ describe("post-calendar failures are not the visitor's problem", () => {
 
   it("still returns 200 when the owner alert fails", async () => {
     stubServer();
-    vi.mocked(sendOwnerAlert).mockRejectedValue(new Error("resend down"));
+    vi.mocked(sendOwnerAlert).mockRejectedValue(new Error("mailer down"));
 
     const res = await post(valid);
 
@@ -761,7 +761,7 @@ describe("post-calendar failures are not the visitor's problem", () => {
   it("still returns 200 when both fail", async () => {
     stubServer();
     vi.mocked(insertBookedCall).mockRejectedValue(new Error("supabase down"));
-    vi.mocked(sendOwnerAlert).mockRejectedValue(new Error("resend down"));
+    vi.mocked(sendOwnerAlert).mockRejectedValue(new Error("mailer down"));
 
     const res = await post(valid);
 
