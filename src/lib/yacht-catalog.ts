@@ -57,6 +57,12 @@ export interface YachtListing {
    * highlighting — a guess should never look like data the listing stated.
    */
   estimatedFields?: string[];
+  /**
+   * Fields kept when the listing page had no spec table (model-name length,
+   * a beam that agrees with the extract). The compare card marks these
+   * "approx." A stated spec is never included.
+   */
+  approx?: string[];
   /** "sold" when the listing says the boat is sold / sale pending / off market. */
   listingStatus?: "active" | "sold";
   /** The prior asking price, kept for reference once a listing is marked sold. */
@@ -95,6 +101,8 @@ export interface ScrapeResult {
   error?: string;
   code?: ScrapeErrorCode;
   estimatedFields?: string[];
+  /** See YachtListing.approx. Omitted when every shown figure is stated. */
+  approx?: string[];
   listingStatus?: "active" | "sold";
   lastAskingPrice?: string;
   /** "Price on Request" when the listing has no numeric asking price. */
@@ -505,6 +513,7 @@ export function listingFromScrapeResult(data: ScrapeResult, url: string): YachtL
     verified: false,
     edited: [],
     estimatedFields: data.estimatedFields ?? [],
+    ...(data.approx?.length ? { approx: data.approx } : {}),
     listingStatus,
     lastAskingPrice: data.lastAskingPrice,
   };

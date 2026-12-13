@@ -22,12 +22,16 @@ import {
   ERROR_MESSAGE,
   ERROR_STATUS,
   cabinCountFromText,
+  approximateBeamFt,
   engineFromListing,
   engineHoursCorroborated,
   labelledYear,
+  lengthWhenPageHasNoSpecTable,
+  mainEngineHours,
   maskGeneratorHours,
   nullUnsupportedPageSpecs,
   pageBeamFeet,
+  pageHasSpecSection,
   parseFeetInches,
   ScrapeError,
   soldListingPage,
@@ -90,6 +94,12 @@ interface ScrapedYacht {
    * "Estimate".
    */
   estimatedFields?: EstimatedField[];
+  /**
+   * Fields kept from the model name or the extract because the page never
+   * rendered a spec table. The compare card prints a subtle "approx." mark.
+   * A stated spec is never listed here.
+   */
+  approx?: string[];
   /** "sold" when the page presents the boat as sold / pending / off market. */
   listingStatus?: "active" | "sold";
   /** The figure a sold listing still displays, kept out of `price`. */
@@ -422,8 +432,13 @@ function extractEngineHours(html: string): number | null {
      figure in adjacent cells, and on a real page those carry class
      attributes (`<td class="spec-value">`) that push the gap past what the
      mask will span — so masking raw HTML let the genset figure through on
-     exactly the pages this protects. */
-  const text = maskGeneratorHours(htmlToText(html));
+     exactly the pages this protects.
+     "main engine (8953 hrs.)" is the description form boats.com uses when
+     the spec accordion never rendered. It wins over a wing-engine clock. */
+  const plain = htmlToText(html);
+  const described = mainEngineHours(plain);
+  if (described != null) return described;
+  const text = maskGeneratorHours(plain);
   // Require the "engine hours" or "hours on engine(s)" phrasing to avoid picking up
   // "24 hours" or "open 24 hours" in disclaimers/footers.
   const s = firstMatch(text,
@@ -761,8 +776,16 @@ const FIRECRAWL_PROMPT =
  * not `data.extract`), and the `screenshot@fullPage` string became
  * `{type:"screenshot", fullPage:true}`.
  */
+function isBoatsComListing(url: string): boolean {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "") === "boats.com";
+  } catch {
+    return false;
+  }
+}
+
 export function firecrawlV2Body(url: string) {
-  return {
+  const body = {
     url,
     formats: [
       { type: "json" as const, prompt: FIRECRAWL_PROMPT, schema: YACHT_EXTRACT_SCHEMA },
@@ -775,6 +798,29 @@ export function firecrawlV2Body(url: string) {
       "html",
       "markdown",
     ],
+  };
+  const request: typeof body & {
+    onlyMainContent?: false;
+    maxAge?: number;
+    waitFor?: number;
+    actions?: { type: "scroll"; direction: "down" }[];
+  } = body;
+  /* boats.com only. A live v2 capture (Dec 12 2026, cache hit, 5 credits)
+     rendered the gallery and the description and then stopped: no Boat
+     Details / Measurements / Propulsion accordion, no <script>, no JSON-LD,
+     and no __NEXT_DATA__. There is no expander to click and no embedded spec
+     payload to read. The accordion is the <details name="bdp-specs"> block
+     that sits below that gallery when the page finishes rendering, so give
+     it one scroll and a short wait, keep the whole DOM (onlyMainContent
+     would be free to drop a <details> table), and skip the stale cache that
+     served the incomplete page. One action is the only added credit. */
+  if (!isBoatsComListing(url)) return request;
+  return {
+    ...body,
+    onlyMainContent: false as const,
+    maxAge: 0,
+    waitFor: 1500,
+    actions: [{ type: "scroll" as const, direction: "down" as const }],
   };
 }
 
@@ -1765,6 +1811,12 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
       if (eMatch) htmlEngine = eMatch[1].trim();
     }
     // Engine hours — generator hours masked first; see extractEngineHours.
+    // "main engine (8953 hrs.)" is read before the generic hours pattern so
+    // a wing clock and "30 hrs ago" cannot win.
+    if (!htmlEngineHours) {
+      const described = mainEngineHours(md);
+      if (described != null) htmlEngineHours = described;
+    }
     if (!htmlEngineHours) {
       const hoursText = maskGeneratorHours(md);
       const hMatch = hoursText.match(/engine\s*usage\s*\(\s*hours?\s*\)[^0-9\n]{0,16}(\d[\d,]*)/i)
@@ -1981,6 +2033,28 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
   const listingBeamFt = parsedBeam ?? htmlBeamFt ?? vision?.beamFt ?? ai?.beamFt ?? null;
   const listingBeamM = parsedBeam != null ? ftToM(parsedBeam) : (htmlBeamM ?? vision?.beamM ?? ai?.beamM ?? null);
   const specLengthFt = htmlLengthFt ?? urlData.lengthFt ?? null;
+  const extractedLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? null;
+  const statedLengthFt =
+    htmlLengthFt
+    ?? (urlData.lengthFt != null && valueStatedOnPage("lengthFt", urlData.lengthFt, pageEvidence) ? urlData.lengthFt : null)
+    ?? (extractedLengthFt != null && valueStatedOnPage("lengthFt", extractedLengthFt, pageEvidence) ? extractedLengthFt : null)
+    ?? (inferredLengthFt != null && valueStatedOnPage("lengthFt", inferredLengthFt, pageEvidence) ? inferredLengthFt : null);
+  /* No Boat Details table: keep the extract's length (or the model number
+     it agrees with) and say so. The verifier must not turn that into N/A. */
+  const lengthDecision = lengthWhenPageHasNoSpecTable({
+    hasSpecTable: pageHasSpecSection(pageEvidence),
+    statedFt: statedLengthFt,
+    extractedFt: extractedLengthFt,
+    modelFt: inferredLengthFt,
+  });
+  const approximateLengthFt = lengthDecision.approximate ? lengthDecision.lengthFt : null;
+  /* Beam stays a fact only when the page states it. An extract beam is shown
+     as approximate only when a second figure (the builder profile) agrees. */
+  const approximateBeam = approximateBeamFt(
+    parsedBeam ?? htmlBeamFt,
+    vision?.beamFt ?? ai?.beamFt ?? null,
+    profileData.beamFt ?? null,
+  );
   const listingLengthFt = vision?.lengthFt ?? ai?.lengthFt ?? specLengthFt; // a slug that states "54ft" is the listing talking
   const rawSpeed = vision?.maxSpeed ?? ai?.maxSpeed ?? htmlSpeed ?? null;
   const listingSpeed = rawSpeed != null && valueStatedOnPage("maxSpeed", rawSpeed, pageEvidence) ? rawSpeed : null;
@@ -2133,8 +2207,8 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     price: asking.price,
     priceNum: asking.priceNum,
     ...(asking.priceLabel ? { priceLabel: asking.priceLabel } : {}),
-    lengthFt: mergedLengthFt,
-    lengthM: mergedLengthM,
+    lengthFt: approximateLengthFt ?? mergedLengthFt,
+    lengthM: approximateLengthFt != null ? ftToM(approximateLengthFt) : mergedLengthM,
     beamFt: finalBeamFt,
     beamM: finalBeamM,
     maxSpeed: finalSpeed,
@@ -2143,6 +2217,8 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     range: finalRange,
     engine: finalEngine,
     engineHours: (() => {
+      const described = mainEngineHours(pageEvidence);
+      if (described != null) return described;
       const pageHours = htmlEngineHours != null && valueStatedOnPage("engineHours", htmlEngineHours, pageEvidence) ? htmlEngineHours : null;
       const modelHours = engineHoursCorroborated(vision?.engineHours, hoursEvidence) ?? ai?.engineHours ?? null;
       const statedModel = modelHours != null && valueStatedOnPage("engineHours", modelHours, pageEvidence) ? modelHours : null;
@@ -2159,6 +2235,10 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     confidence: "high",
     ...(estimatedFields.length ? { estimatedFields } : {}),
   }, pageEvidence);
+  if (approximateBeam != null) {
+    draft.beamFt = approximateBeam;
+    draft.beamM = ftToM(approximateBeam);
+  }
 
   // Jev verification: ask, per field, whether the page text supports,
   // contradicts, or is silent on the merged value. An AI "not stated" or
@@ -2173,8 +2253,10 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
       const specValues: NonNullable<VerifyContext["specValues"]> = {};
       if (evidenceYear != null) specValues.year = evidenceYear;
       if (specLengthFt != null) specValues.lengthFt = specLengthFt;
+      else if (approximateLengthFt != null) specValues.lengthFt = approximateLengthFt;
       if (parsedBeam != null) specValues.beamFt = parsedBeam;
       else if (htmlBeamFt != null) specValues.beamFt = htmlBeamFt;
+      else if (approximateBeam != null) specValues.beamFt = approximateBeam;
       if (htmlSpeed != null && valueStatedOnPage("maxSpeed", htmlSpeed, pageEvidence)) specValues.maxSpeed = htmlSpeed;
       if (specCabins != null) specValues.cabins = specCabins;
       if (pageEngine) specValues.engine = pageEngine;
@@ -2217,6 +2299,20 @@ async function scrapeYacht(url: string): Promise<ScrapedYacht> {
     result.priceNum = null;
     result.priceLabel = "Price on Request";
   }
+  const approx: string[] = [];
+  if (
+    approximateLengthFt != null &&
+    result.lengthFt != null &&
+    Math.abs(result.lengthFt - approximateLengthFt) < 0.05 &&
+    !valueStatedOnPage("lengthFt", result.lengthFt, pageEvidence)
+  ) approx.push("length");
+  if (
+    approximateBeam != null &&
+    result.beamFt != null &&
+    parsedBeam == null &&
+    Math.abs(result.beamFt - approximateBeam) < 0.05
+  ) approx.push("beam");
+  if (approx.length) result.approx = approx;
   return result;
 }
 
@@ -2636,8 +2732,10 @@ export async function GET(request: NextRequest) {
      v10: page year, spec-table engine, and feet-and-inches beam beat the
          model. Numeric specs the page does not state are null.
      v11: an AI "not stated" verdict drops a value only when the page text
-         does not state it either. Spec-row values are kept. */
-  const SCRAPE_LOGIC_VERSION = 11;
+         does not state it either. Spec-row values are kept.
+     v12: boats.com pages with no spec accordion keep an approximate length,
+         the main engine (not the wing), and description hours. */
+  const SCRAPE_LOGIC_VERSION = 12;
   /* Key on the canonical listing URL and the version alone. Keying on the
      whole request URL let any extra query value (`&cb=12345`) mint a fresh
      key and bypass the shared cache, so a caller could make every request

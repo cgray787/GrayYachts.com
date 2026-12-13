@@ -181,6 +181,23 @@ describe("A1 Firecrawl v2 migration", () => {
     expect(body.formats).not.toContain("screenshot@fullPage");
   });
 
+  it("asks boats.com to render the spec accordion without an extra click", () => {
+    const boats = firecrawlV2Body("https://www.boats.com/power-boats/2000-nordhavn-46-10001500/");
+    // The Dec 12 live HTML has no Boat Details control and no JSON-LD, so
+    // there is nothing to click. One scroll plus a wait, a full DOM, and a
+    // cache bypass. YachtWorld stays on the shared 5-credit body.
+    expect(boats.onlyMainContent).toBe(false);
+    expect(boats.maxAge).toBe(0);
+    expect(boats.waitFor).toBeGreaterThan(0);
+    expect(boats.actions).toEqual([{ type: "scroll", direction: "down" }]);
+    expect(boats.formats).toContain("html");
+    const yachtworld = firecrawlV2Body("https://www.yachtworld.com/yacht/2016-sea-ray-l590-fly-10219106/");
+    expect(yachtworld).not.toHaveProperty("actions");
+    expect(yachtworld).not.toHaveProperty("maxAge");
+    expect(yachtworld).not.toHaveProperty("waitFor");
+    expect(yachtworld).not.toHaveProperty("onlyMainContent");
+  });
+
   it("reads the structured extraction from data.json", async () => {
     onlyFirecrawl(() =>
       firecrawlV2Response({

@@ -6,8 +6,12 @@ import {
   cleanYear,
   dedupeAdjacentTokens,
   cabinCountFromText,
+  approximateBeamFt,
   engineFromListing,
   engineHoursCorroborated,
+  lengthWhenPageHasNoSpecTable,
+  mainEngineHours,
+  pageHasSpecSection,
   ERROR_MESSAGE,
   ERROR_STATUS,
   expiredListingPage,
@@ -357,6 +361,8 @@ describe("page year and structured engine", () => {
     expect(valueStatedOnPage("engine", "3x Cummins QSC 8.3", "Triple Cummins QSC 8.3. 3 engines total.")).toBe(true);
     expect(valueStatedOnPage("engineHours", 8953, "Engine hours 8,953")).toBe(true);
     expect(valueStatedOnPage("engineHours", 8953, "Engine usage (hours) | 8953")).toBe(true);
+    expect(valueStatedOnPage("engineHours", 8953, "Lugger 668D main engine (8953 hrs.)")).toBe(true);
+    expect(valueStatedOnPage("engineHours", 311, "Yanmar 3GM 30hp wing engine (311 hrs)")).toBe(true);
     expect(valueStatedOnPage("maxSpeed", 8.75, "Cruising Speed | 8.75 kn")).toBe(false);
     expect(valueStatedOnPage("maxSpeed", 30, "Max Speed | 30 knots")).toBe(true);
     expect(cabinCountFromText("The three-stateroom layout")).toBe(3);
@@ -369,6 +375,28 @@ describe("page year and structured engine", () => {
     expect(engineFromListing("Engine Yanmar 2GM 20F\nTotal power 20 hp\n1 engine total")).toBe("Yanmar 2GM 20F 20 hp");
     expect(engineFromListing("Universal M-25 XP diesel, 23 hp, 3 cylinder")).toBe("Universal M-25 XP 23 hp");
     expect(engineFromListing("| Engine Make | Lugger |\n| Engine Model | L-668D |\n| Power | 105 hp |\n| Alternator | 160-amp |")).toBe("Lugger L-668D 105 hp");
+    expect(engineFromListing(
+      "Lugger 668D main engine (8953 hrs.)\nYanmar 3GM 30hp wing engine (311 hrs)\n8hp bow thruster\nNorthern Lights 12kW generator (5240 hrs.)",
+    )).toBe("Lugger 668D");
+    expect(mainEngineHours("Lugger 668D main engine (8,953 hrs.)\nYanmar 3GM wing engine (311 hrs)\nreplaced approx. 30 hrs ago\ngenerator (5240 hrs.)")).toBe(8953);
+    expect(mainEngineHours("Universal M-25 XP diesel, 23 hp")).toBeNull();
+  });
+
+  it("keeps an approximate length only when the page has no spec table", () => {
+    expect(pageHasSpecSection("| Length | 46 ft |\n| Beam | 15 ft 5 in |")).toBe(true);
+    expect(pageHasSpecSection("### Description\nLugger 668D main engine (8953 hrs.)")).toBe(false);
+    expect(lengthWhenPageHasNoSpecTable({
+      hasSpecTable: false, statedFt: null, extractedFt: 46, modelFt: 46,
+    })).toEqual({ lengthFt: 46, approximate: true });
+    expect(lengthWhenPageHasNoSpecTable({
+      hasSpecTable: false, statedFt: null, extractedFt: 99, modelFt: 46,
+    })).toEqual({ lengthFt: 46, approximate: true });
+    expect(lengthWhenPageHasNoSpecTable({
+      hasSpecTable: true, statedFt: 46, extractedFt: 46, modelFt: 46,
+    })).toEqual({ lengthFt: null, approximate: false });
+    expect(approximateBeamFt(null, 14, 11)).toBeNull();
+    expect(approximateBeamFt(null, 11, 11.2)).toBe(11);
+    expect(approximateBeamFt(15.4, 14, 11)).toBeNull();
   });
 
   it("keeps guests when the page says Sleeps N", () => {
