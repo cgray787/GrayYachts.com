@@ -1,10 +1,37 @@
 #!/usr/bin/env python3
-"""Shared Gmail-based alert sender for VPS ops scripts (replaces Resend).
+"""Shared VPS alert sender for ops scripts.
 
-Sends a plain-text email from the connor@grayyachts.com Gmail account (OAuth
-refresh token) to connor@grayyachts.com ONLY -- there is no parameter, env
-var, or config field anywhere in this module that can change the recipient.
-Internal alerts only; never used to email a lead or any other address.
+Connor's rule (2026-12-12): connor@grayyachts.com gets exactly ONE automated
+email -- the leads handoff alert from a different system. Every VPS system
+alert that used to go through this module (health, watchdog, newsletter
+failure/preflight, SEO editorial loop) must stop emailing by default and
+stay visible in a log on the VPS instead.
+
+DEFAULT BEHAVIOUR (no network, no OAuth): send_alert()/the CLI append one
+JSON line -- {"at": <ISO-8601 UTC>, "from_name":..., "subject":...,
+"body":...} -- to a log file (default /var/log/grayyachts-alerts/alerts.jsonl,
+overridable with GMAIL_ALERT_LOG) and return/print a synthetic id
+"logged-<epoch-millis>". Nothing is sent anywhere; Gmail/OAuth is never
+contacted. The log directory is created with mode 0o755 and the file with
+mode 0o640 if missing. If the log path cannot be written (permissions,
+read-only /var, etc.) a fallback path next to this script is tried, and
+failing that the line goes to stderr -- this module never raises for a
+logging failure.
+
+REVERSIBLE SWITCH -- the real send path (unchanged below) only runs when
+EITHER:
+  - env var GMAIL_ALERT_EMAIL_ENABLED=on, OR
+  - the file /opt/grayyachts-alerts/EMAIL_ENABLED exists
+    (path overridable with GMAIL_ALERT_ENABLE_FILE, mainly for tests).
+Default is OFF, per Connor's one-email rule above. Flipping either switch
+restores the original Gmail-send behaviour verbatim, including every safety
+check below.
+
+When enabled, sends a plain-text email from the connor@grayyachts.com Gmail
+account (OAuth refresh token) to connor@grayyachts.com ONLY -- there is no
+parameter, env var, or config field anywhere in this module that can change
+the recipient. Internal alerts only; never used to email a lead or any
+other address.
 
 Reads the same Gmail OAuth connection file the server email poller and CRM
 reminder worker already use: {client_id, client_secret, refresh_token,
@@ -20,9 +47,11 @@ CLI:
     echo "body text" | python3 gmail_alert.py --from-name "Gray Yachts Health" --subject "..."
     python3 gmail_alert.py --from-name "..." --subject "..." --dry-run < body.txt
 
-Prints {"id": "<gmail message id>"} on success. On failure, exits 1 with a
-short, non-secret reason on stderr (HTTP status codes only -- never config
-contents). --dry-run validates config presence/shape and sends nothing.
+Prints {"id": "<id>"} on success (a Gmail message id when the email switch is
+on, otherwise "logged-<epoch-millis>"). On failure, exits 1 with a short,
+non-secret reason on stderr (HTTP status codes only -- never config
+contents, never log contents). --dry-run validates/describes what would
+happen and sends/logs nothing.
 
 Library:
     from gmail_alert import send_alert, AlertError
@@ -30,10 +59,12 @@ Library:
 """
 import argparse
 import base64
+import datetime as dt
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,9 +78,92 @@ PROFILE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/profile'
 SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
 TIMEOUT = 25
 
+# -- log-only default (Connor's one-email rule, 2026-12-12) -----------------
+DEFAULT_LOG = Path('/var/log/grayyachts-alerts/alerts.jsonl')
+# Tried if the real log path can't be written (permissions, read-only /var, ...).
+FALLBACK_LOG = Path(__file__).resolve().with_name('.grayyachts-alerts.jsonl')
+LOG_DIR_MODE = 0o755
+LOG_FILE_MODE = 0o640
+BODY_CAP = 20000
+
+ENABLE_ENV = 'GMAIL_ALERT_EMAIL_ENABLED'
+DEFAULT_ENABLE_FILE = Path('/opt/grayyachts-alerts/EMAIL_ENABLED')
+
 
 class AlertError(RuntimeError):
     """Raised with a short, non-secret message only (never config contents)."""
+
+
+def _log_path():
+    return Path(os.environ.get('GMAIL_ALERT_LOG', str(DEFAULT_LOG)))
+
+
+def _enable_file_path():
+    return Path(os.environ.get('GMAIL_ALERT_ENABLE_FILE', str(DEFAULT_ENABLE_FILE)))
+
+
+def _email_enabled():
+    """True only if the reversible switch is explicitly on. Default: off."""
+    if os.environ.get(ENABLE_ENV, '').strip().lower() == 'on':
+        return True
+    try:
+        return _enable_file_path().exists()
+    except OSError:
+        return False
+
+
+def _utc_now_iso():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def _write_log_line(path, line):
+    """Create the dir/file with the required modes if missing, then append one line.
+    Raises OSError on any failure so the caller can fall back; never called directly
+    from outside this module."""
+    dir_existed = path.parent.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not dir_existed:
+        # Only set the mode on a directory we just created -- chmod'ing a pre-existing
+        # one could both mask a deliberately locked-down path and (since mkdir with
+        # exist_ok never fails on it) silently "fix" the exact unwritable-path case
+        # this function is supposed to let the caller fall back from.
+        try:
+            os.chmod(path.parent, LOG_DIR_MODE)
+        except OSError:
+            pass  # best-effort; a dir we don't own may refuse chmod
+    is_new = not path.exists()
+    with open(path, 'a', encoding='utf-8') as handle:
+        handle.write(line + '\n')
+    if is_new:
+        try:
+            os.chmod(path, LOG_FILE_MODE)
+        except OSError:
+            pass
+
+
+def _append_alert_log(subject, body, from_name):
+    """Append one JSON line describing the alert. Never raises -- falls back to a
+    path next to this script, then to stderr, if the primary path can't be used."""
+    record = {
+        'at': _utc_now_iso(),
+        'from_name': from_name,
+        'subject': subject,
+        'body': body[:BODY_CAP],
+    }
+    line = json.dumps(record)
+    for path in (_log_path(), FALLBACK_LOG):
+        try:
+            _write_log_line(path, line)
+            return
+        except OSError:
+            continue
+    print(line, file=sys.stderr)
+
+
+def _log_only_send(subject, body, from_name):
+    """The default alert path: log locally, contact nothing, return a synthetic id."""
+    _append_alert_log(subject, body, from_name)
+    return f'logged-{int(time.time() * 1000)}'
 
 
 def _config_path():
@@ -157,9 +271,9 @@ def _build_raw_message(sender, subject, body, from_name):
     return base64.urlsafe_b64encode(message).decode('ascii').rstrip('=')
 
 
-def send_alert(subject, body, from_name):
-    """Send subject/body to connor@grayyachts.com and return the Gmail message id.
-    Raises AlertError (short, non-secret message) on any failure."""
+def _send_via_gmail(subject, body, from_name):
+    """The original Gmail send path, unchanged. Only reached when the reversible
+    switch (GMAIL_ALERT_EMAIL_ENABLED=on or the EMAIL_ENABLED file) is on."""
     config = _load_config()
     sender = str(config['sender']).strip().lower()
     access_token = _refresh_token(config)
@@ -172,20 +286,40 @@ def send_alert(subject, body, from_name):
     return message_id
 
 
+def send_alert(subject, body, from_name):
+    """Log the alert locally and return a "logged-<epoch-millis>" id (default), or
+    -- only when the reversible email switch is on -- send it to
+    connor@grayyachts.com via Gmail and return the Gmail message id.
+    Raises AlertError (short, non-secret message) only on a real-send failure;
+    the log-only default path never raises."""
+    if not _email_enabled():
+        return _log_only_send(subject, body, from_name)
+    return _send_via_gmail(subject, body, from_name)
+
+
 def main():
-    parser = argparse.ArgumentParser(description='Send a VPS alert email via Gmail to connor@grayyachts.com.')
+    parser = argparse.ArgumentParser(
+        description='Record a VPS alert (logged by default; emailed via Gmail to '
+                    'connor@grayyachts.com only when explicitly enabled).')
     parser.add_argument('--from-name', required=True)
     parser.add_argument('--subject', required=True)
-    parser.add_argument('--dry-run', action='store_true', help='Validate config and print what would be sent; send nothing.')
+    parser.add_argument('--dry-run', action='store_true',
+                         help='Describe what would happen and do it to nothing: '
+                              'no log line written, no email sent.')
     args = parser.parse_args()
     body = sys.stdin.read()
     if args.dry_run:
-        try:
-            _load_config()  # validates presence/shape without printing it
-        except AlertError as error:
-            print(str(error), file=sys.stderr)
-            sys.exit(1)
-        print(json.dumps({'dry_run': True, 'to': RECIPIENT, 'subject': args.subject, 'from_name': args.from_name}))
+        if _email_enabled():
+            try:
+                _load_config()  # validates presence/shape without printing it
+            except AlertError as error:
+                print(str(error), file=sys.stderr)
+                sys.exit(1)
+            print(json.dumps({'dry_run': True, 'mode': 'email', 'to': RECIPIENT,
+                               'subject': args.subject, 'from_name': args.from_name}))
+        else:
+            print(json.dumps({'dry_run': True, 'mode': 'log', 'log_path': str(_log_path()),
+                               'subject': args.subject, 'from_name': args.from_name}))
         return
     try:
         message_id = send_alert(args.subject, body, args.from_name)

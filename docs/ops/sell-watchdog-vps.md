@@ -16,10 +16,16 @@ nothing depends on a laptop being on or awake.
 | `/etc/systemd/system/grayyachts-sell-watchdog.{service,timer}` | from `ops/systemd/` |
 | `/opt/grayyachts-alerts/gmail_alert.py` | installed copy of `scripts/ops/gmail_alert.py`, shared with the other VPS alert senders |
 
-Alerts: always `connor@grayyachts.com`, sent via Gmail (the connor@grayyachts.com account's own
-OAuth refresh token) through the shared helper `/opt/grayyachts-alerts/gmail_alert.py`
-(`scripts/ops/gmail_alert.py` in the repo). There is no override; the recipient cannot be changed
-by any environment variable or config value.
+Alerts: logged, not emailed, by default (Connor's rule, 2026-12-12: connor@grayyachts.com gets
+exactly one automated email — a separate system's leads handoff alert — and every VPS system
+alert must stay visible in a log instead). The watchdog calls the same shared helper as before,
+`/opt/grayyachts-alerts/gmail_alert.py` (`scripts/ops/gmail_alert.py` in the repo), but that
+helper now appends a JSON line to `/var/log/grayyachts-alerts/alerts.jsonl` on the VPS and
+contacts nothing — no Gmail, no OAuth — unless the helper's email switch
+(`GMAIL_ALERT_EMAIL_ENABLED=on` or the file `/opt/grayyachts-alerts/EMAIL_ENABLED`) is turned on.
+If it ever is turned on, sending is still always to `connor@grayyachts.com` via Gmail (the
+connor@grayyachts.com account's own OAuth refresh token); there is no override, and the recipient
+cannot be changed by any environment variable or config value.
 
 ## Operate
 ```
