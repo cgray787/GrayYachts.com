@@ -5,6 +5,7 @@ import {checkImages,type Judge} from './relevance';
 import type {MediaEnv} from './media';
 import { HUMANIZER } from './humanizer';
 import { scheduleSlot, reviewToken, validateArticle, escapeHtml, SITE, type Article, type Issue, type NewsletterEnv } from './core';
+import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, GmailSendError } from '../gmail-send';
 
 const TOPICS = [
  'How to price your yacht for sale in the Pacific Northwest',
@@ -79,21 +80,25 @@ export function articleEmail(a: Article, images:NewsletterImage[]) {
  return photo(0)+`<p style="font:21px/1.7 Georgia,serif">${escapeHtml(a.introduction)}</p>`+a.sections.map((section,index)=>`<div style="margin-top:44px;padding-top:24px;border-top:1px solid #d8c8a8"><p style="font:11px Arial,sans-serif;letter-spacing:3px;color:#917344">${String(index+1).padStart(2,'0')} · THE BRIEFING</p><h2 style="font:normal 30px/1.15 Georgia,serif">${escapeHtml(section.heading)}</h2>${illustrated?photo(index+1):''}${section.paragraphs.map(p=>`<p>${escapeHtml(p)}</p>`).join('')}${!illustrated&&index===1?photo(1):''}${!illustrated&&index===a.sections.length-1?photo(2):''}</div>`).join('')+`<div style="margin-top:40px;border-top:1px solid #d8c8a8;padding-top:24px"><h2 style="font:30px Georgia,serif">Questions worth asking</h2>${illustrated?photo(images.length-1):''}${a.questions.map(q=>`<h3 style="font:18px Georgia,serif">${escapeHtml(q.question)}</h3><p>${escapeHtml(q.answer)}</p>`).join('')}</div>`;
 }
 async function sendReview(env: NewsletterEnv, issue: Issue) {
+ const creds = gmailCredsFromEnv(env);
+ if (!creds) throw new Error('Review email failed (0): Gmail credentials are not configured');
  const token = await reviewToken(issue.id,env.NEWSLETTER_AUTOMATION_SECRET,issue.review_revision);
  const url = `${SITE}/newsletter/review/${issue.id}?token=${token}`;
- const response = await fetch('https://api.resend.com/emails',{
-  method:'POST',headers:{'Authorization':`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':`newsletter-review-${issue.id}-r${issue.review_revision||0}`},
-  body:JSON.stringify({from:env.NEWSLETTER_FROM,to:[env.NEWSLETTER_REVIEW_TO],subject:`Review your Gray Yachts newsletter: ${issue.title}`,
+ // Gmail has no idempotency key, so the per-revision Resend key is gone: a
+ // retry after a failed send can deliver a second review mail for the same
+ // revision. The email_sent_at write below is still what stops the normal path
+ // from sending twice.
+ let id: string;
+ try {
+  ({id} = await sendOwnerMail(creds,{
+   fromName:fromNameOf(env.NEWSLETTER_FROM),to:env.NEWSLETTER_REVIEW_TO,subject:`Review your Gray Yachts newsletter: ${issue.title}`,
    text:`Your ${issue.audience} newsletter draft is ready. It has been edited with Humanizer and is awaiting your approval. Review, approve publication, or reject with feedback: ${url}\n\n${issue.excerpt}\n\nApproval publishes to GrayYachts.com. This does not email a subscriber list.`,
-   html:`<div style="background:#060a12;padding:36px 12px"><div style="max-width:680px;margin:auto;background:#f7f4ee;padding:32px;color:#182333;font:16px/1.7 Arial,sans-serif"><div style="background:#101e2b;text-align:center;padding:28px;margin:-32px -32px 30px"><img src="${SITE}/brand/logo-nav.png" width="112" height="112" alt="Gray Yachts" style="display:block;margin:0 auto 18px"/><p style="color:#c9a96e;letter-spacing:4px;font-size:11px">THE GRAY YACHTS JOURNAL</p></div><p style="letter-spacing:3px;font-size:11px;color:#917344">EDITOR REVIEW</p><h1 style="font:36px/1.15 Georgia,serif">${escapeHtml(issue.title)}</h1><p>Your ${issue.audience} edition is ready. Humanizer editing and factual review are complete. Please check the full draft before publishing.</p><p><a style="display:inline-block;background:#172838;color:#fff;padding:14px 22px;text-decoration:none" href="${url}">Review, approve or reject</a></p><p style="font-size:13px">Approval publishes this article on GrayYachts.com. No subscriber email is sent.</p><hr>${articleEmail(JSON.parse(issue.content),JSON.parse(issue.images||'[]'))}</div></div>`}),signal:AbortSignal.timeout(30000)
- });
- if (!response.ok) {
-  const detail=await response.json().catch(()=>null) as {message?:string}|null;
-  const message=String(detail?.message||'').replaceAll(env.RESEND_API_KEY,'[redacted]').slice(0,500);
-  throw new Error(`Review email failed (${response.status}): ${message}`);
+   html:`<div style="background:#060a12;padding:36px 12px"><div style="max-width:680px;margin:auto;background:#f7f4ee;padding:32px;color:#182333;font:16px/1.7 Arial,sans-serif"><div style="background:#101e2b;text-align:center;padding:28px;margin:-32px -32px 30px"><img src="${SITE}/brand/logo-nav.png" width="112" height="112" alt="Gray Yachts" style="display:block;margin:0 auto 18px"/><p style="color:#c9a96e;letter-spacing:4px;font-size:11px">THE GRAY YACHTS JOURNAL</p></div><p style="letter-spacing:3px;font-size:11px;color:#917344">EDITOR REVIEW</p><h1 style="font:36px/1.15 Georgia,serif">${escapeHtml(issue.title)}</h1><p>Your ${issue.audience} edition is ready. Humanizer editing and factual review are complete. Please check the full draft before publishing.</p><p><a style="display:inline-block;background:#172838;color:#fff;padding:14px 22px;text-decoration:none" href="${url}">Review, approve or reject</a></p><p style="font-size:13px">Approval publishes this article on GrayYachts.com. No subscriber email is sent.</p><hr>${articleEmail(JSON.parse(issue.content),JSON.parse(issue.images||'[]'))}</div></div>`}));
+ } catch (error) {
+  // sendOwnerMail redacts its own message and carries the status in it.
+  throw new Error(`Review email failed: ${error instanceof Error?error.message.slice(0,500):''}`);
  }
- const data=await response.json() as {id:string};
- await env.NEWSLETTER_DB.prepare('UPDATE newsletter_issues SET email_sent_at=?,email_id=?,error=NULL WHERE id=?').bind(new Date().toISOString(),data.id,issue.id).run();
+ await env.NEWSLETTER_DB.prepare('UPDATE newsletter_issues SET email_sent_at=?,email_id=?,error=NULL WHERE id=?').bind(new Date().toISOString(),id,issue.id).run();
 }
 // Hermes failed silently from 2026-10-02 to 2026-10-17 (expired ChatGPT login on the VPS):
 // its failures only reached a VPS log. The Worker now emails the editor when no draft has
@@ -105,21 +110,22 @@ export async function stallAlert(env: NewsletterEnv, now = new Date()) {
  const since = latest?.at ? Date.parse(latest.at) : Date.parse(env.NEWSLETTER_START_DATE);
  const hours = Math.floor((now.getTime() - since) / 3600000);
  if (hours < STALL_HOURS) return { state: 'ok', hours };
- if (!env.RATE_LIMIT || !env.RESEND_API_KEY || !env.NEWSLETTER_REVIEW_TO) return { state: 'stalled-unalerted', hours };
+ const creds = gmailCredsFromEnv(env);
+ if (!env.RATE_LIMIT || !creds || !env.NEWSLETTER_REVIEW_TO) return { state: 'stalled-unalerted', hours };
  if (await env.RATE_LIMIT.get(STALL_KEY)) return { state: 'stalled-already-alerted', hours };
  const days = Math.floor(hours / 24);
  const last = latest?.at ? latest.at.slice(0, 10) : 'never';
- const response = await fetch('https://api.resend.com/emails', {
-  method: 'POST',
-  headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `newsletter-stall-${now.toISOString().slice(0, 10)}` },
-  body: JSON.stringify({
-   from: env.NEWSLETTER_FROM, to: [env.NEWSLETTER_REVIEW_TO],
+ try {
+  await sendOwnerMail(creds, {
+   fromName: fromNameOf(env.NEWSLETTER_FROM), to: env.NEWSLETTER_REVIEW_TO,
    subject: `Gray Yachts newsletter: no new draft for ${days} days`,
    text: `No newsletter draft has reached GrayYachts.com for ${days} days (last draft: ${last}). Drafts are written by the Hermes job on the VPS (job 4c4b201a5833). Check its log there: ~/.hermes/workspaces/grayyachts-newsletter/<date>.agent.log, and \`hermes auth status openai-codex\` (an expired ChatGPT sign-in caused the October 2026 outage). This alert repeats every 3 days until drafts resume.`,
-  }),
-  signal: AbortSignal.timeout(30000),
- });
- if (!response.ok) return { state: 'stalled-alert-failed', hours, status: response.status };
+  });
+ } catch (error) {
+  // Same shape as before: the alert is reported failed, never thrown, so a
+  // mail outage cannot break the run that noticed the stall.
+  return { state: 'stalled-alert-failed', hours, status: error instanceof GmailSendError ? error.status : undefined };
+ }
  await env.RATE_LIMIT.put(STALL_KEY, now.toISOString(), { expirationTtl: STALL_HOURS * 3600 });
  return { state: 'stalled-alert-sent', hours };
 }
@@ -155,7 +161,7 @@ export async function runNewsletter(env: NewsletterEnv, now=new Date()) {
  const slot=scheduleSlot(now,env.NEWSLETTER_START_DATE);
  if (!slot) return {state:'not-due'};
  const hasAI=env.NEWSLETTER_AI_PROVIDER==='cloudflare'?!!env.AI:!!env.ANTHROPIC_API_KEY;
- if (!hasAI || !env.RESEND_API_KEY || !env.NEWSLETTER_AUTOMATION_SECRET || !env.NEWSLETTER_REVIEW_TO) throw new Error('Newsletter configuration incomplete');
+ if (!hasAI || !gmailCredsFromEnv(env) || !env.NEWSLETTER_AUTOMATION_SECRET || !env.NEWSLETTER_REVIEW_TO) throw new Error('Newsletter configuration incomplete');
  const timestamp=now.toISOString();
  await env.NEWSLETTER_DB.prepare("INSERT OR IGNORE INTO newsletter_issues(id,slot,created_at) VALUES (?,?,?)").bind(crypto.randomUUID(),slot,timestamp).run();
  const lock=await env.NEWSLETTER_DB.prepare("UPDATE newsletter_issues SET lock_until=?,attempts=attempts+1 WHERE slot=? AND email_sent_at IS NULL AND status NOT IN ('published','rejected') AND attempts<5 AND (lock_until IS NULL OR lock_until<?)")

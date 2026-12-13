@@ -10,7 +10,11 @@ export type NewsletterEnv = {
  NEWSLETTER_AI_PROVIDER?: string;
  NEWSLETTER_DB: { prepare(sql: string): Statement };
  ANTHROPIC_API_KEY: string;
- RESEND_API_KEY: string;
+ // Review and stall-alert mail goes out from the connor@grayyachts.com Gmail
+ // login (src/lib/gmail-send.ts), which only ever delivers to that address.
+ GMAIL_OAUTH_CLIENT_ID: string;
+ GMAIL_OAUTH_CLIENT_SECRET: string;
+ GMAIL_REFRESH_TOKEN_GRAYYACHTS: string;
  NEWSLETTER_AUTOMATION_SECRET: string;
  NEWSLETTER_REVIEW_TO: string;
  NEWSLETTER_FROM: string;

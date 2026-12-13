@@ -17,7 +17,7 @@
   "vars": {
     "NEWSLETTER_AI_PROVIDER": "hermes",
     "NEWSLETTER_REVIEW_TO": "connor@grayyachts.com",
-    "NEWSLETTER_FROM": "Gray Yachts <onboarding@resend.dev>",
+    "NEWSLETTER_FROM": "Gray Yachts <connor@grayyachts.com>",
     "NEWSLETTER_START_DATE": "2026-09-08",
     "NEXT_PUBLIC_SUPABASE_URL": "https://eorkwxzhtidstznpzlyg.supabase.co",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVvcmt3eHpodGlkc3R6bnB6bHlnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM5NzA3MzAsImV4cCI6MjA4OTU0NjczMH0.2mPq25_musLoqHLZCzzLFjj_70fcNs5nYwJd9H94aEE",
@@ -51,8 +51,13 @@
   //   ICLOUD_CALDAV_USER          Apple ID whose calendars are read and written
   //   ICLOUD_CALDAV_APP_PASSWORD  app-specific password from appleid.apple.com
   //   ICLOUD_CALENDAR_NAME        display name of the calendar events go to (e.g. "Work")
-  //   RESEND_API_KEY              owner alert (already bound for the lead forms)
   //   SUPABASE_SERVICE_ROLE_KEY   booked_calls insert (already bound)
+  // Internal alert mail (owner alert here, plus the lead forms and the
+  // newsletter review/stall mail) sends as connor@grayyachts.com through the
+  // Gmail API — src/lib/gmail-send.ts. All three are secrets, not vars:
+  //   GMAIL_OAUTH_CLIENT_ID           OAuth client the refresh token belongs to
+  //   GMAIL_OAUTH_CLIENT_SECRET       secret for that OAuth client
+  //   GMAIL_REFRESH_TOKEN_GRAYYACHTS  refresh token for connor@grayyachts.com
   // The same three ICLOUD_ names are the canonical ones in Infisical /cloudflare,
   // so the engine and /book share one credential. Missing any of them makes both
   // booking routes answer 503 and the page show the phone fallback.

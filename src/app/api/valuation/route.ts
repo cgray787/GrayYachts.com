@@ -12,6 +12,7 @@ import {
 } from "@/lib/valuation-store";
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
+import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, OWNER_ADDRESS } from "@/lib/gmail-send";
 
 export const dynamic = "force-dynamic";
 
@@ -23,13 +24,13 @@ export const dynamic = "force-dynamic";
  * — speed-to-lead is the single biggest free lever on this funnel and every
  * extra step costs minutes.
  *
- * Sends via Resend. `grayyachts.com` is not yet a verified sending domain
- * there, so the From falls back to Resend's shared domain; verify the domain
- * in Resend and set LEAD_FROM to switch it over without touching this code.
+ * Sends from the connor@grayyachts.com Gmail login (src/lib/gmail-send.ts),
+ * which is also the only address it will deliver to. LEAD_FROM still sets the
+ * display name; the address itself is no longer configurable.
  */
 
-const LEAD_TO = process.env.LEAD_TO || "connor@grayyachts.com";
-const LEAD_FROM = process.env.LEAD_FROM || "Gray Yachts <onboarding@resend.dev>";
+const LEAD_TO = process.env.LEAD_TO || OWNER_ADDRESS;
+const LEAD_FROM_NAME = fromNameOf(process.env.LEAD_FROM);
 
 /** Fields the quiz collects, in the order they are worth reading. */
 const ORDER = [
@@ -119,10 +120,10 @@ export async function POST(req: Request) {
   const rl = await rateLimited(clientIp(req), VALUATION_LIMIT);
   if (rl.limited) return rateLimitResponse(rl);
 
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
+  const creds = gmailCredsFromEnv(process.env);
+  if (!creds) {
     // Fail loudly rather than swallowing a lead we cannot deliver.
-    console.error("[valuation] RESEND_API_KEY is not set — lead not delivered");
+    console.error("[valuation] Gmail credentials are not set — lead not delivered");
     return NextResponse.json(
       { ok: false, error: "mailer_unconfigured" },
       { status: 500 },
@@ -133,14 +134,14 @@ export async function POST(req: Request) {
     String(body.year_make_model ?? body.brand ?? "vessel").trim() || "vessel";
 
   /* Photos arrive already downscaled to ~1600px JPEG by the browser (each
-     typically 200-400KB), so ten of them still land well inside Resend's
-     40MB attachment ceiling — 20MB of decoded bytes is ~26.7MB once
-     re-encoded as the base64 Resend expects, leaving headroom for the email
-     HTML. Re-check here anyway: the client is not a trust boundary, and an
-     oversized payload would fail at the provider with a far less obvious
-     error than this one. */
+     typically 200-400KB), so ten of them still land well inside Gmail's 25MB
+     per-message ceiling — 17MB of decoded bytes is ~22.7MB once re-encoded as
+     the base64 the MIME body carries, leaving headroom for the email HTML.
+     Re-check here anyway: the client is not a trust boundary, and an oversized
+     payload would fail at the provider with a far less obvious error than this
+     one. (Resend allowed 40MB; Gmail is the tighter limit of the two.) */
   const MAX_PHOTOS = 10;
-  const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
+  const MAX_PHOTO_BYTES = 17 * 1024 * 1024;
   const rawPhotos = Array.isArray(body.photos) ? body.photos : [];
   const attachments: { filename: string; content: string }[] = [];
   let photoBytes = 0;
@@ -165,7 +166,7 @@ export async function POST(req: Request) {
   }
 
   /* Durable copy for the auto-reply pipeline (n8n GY-010 polls
-     valuation_leads for status='new'). Runs before the email so a Resend
+     valuation_leads for status='new'). Runs before the email so a mail
      outage still leaves the lead on file, and never blocks the email if
      Supabase is the one that is down. */
   let leadId: string | null = null;
@@ -190,7 +191,7 @@ export async function POST(req: Request) {
         }
         await attachPhotos(leadId, stored);
         // Fire-and-forget: bound at 3s inside the helper, but do not delay
-        // the seller response or Connor's Resend notification.
+        // the seller response or Connor's email notification.
         void Promise.resolve(forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel })).catch((err) => {
           console.error("[valuation] sell-engine forward failed unexpectedly", err);
         });
@@ -265,34 +266,30 @@ export async function POST(req: Request) {
     </p>
   </div>`;
 
-  let res: Response;
+  /* Gmail has no idempotency key, so the `valuation-alert-${leadId}` guard
+     that deduplicated Resend retries is gone. A retried request can therefore
+     deliver a second copy of the same alert — a duplicate in Connor's inbox is
+     an acceptable trade for a lost lead. */
   try {
-    res = await fetch("https://api.resend.com/emails", {
-    signal: AbortSignal.timeout(20000),
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      ...(leadId ? { "Idempotency-Key": `valuation-alert-${leadId}` } : {}),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: LEAD_FROM,
-      to: [LEAD_TO],
-      reply_to: email,
+    await sendOwnerMail(creds, {
+      fromName: LEAD_FROM_NAME,
+      to: LEAD_TO,
+      replyTo: email,
       subject: `New valuation request — ${name} (${vessel})`,
       html,
-      ...(attachments.length ? { attachments } : {}),
-    }),
-  });
-
-  } catch {
-    console.error("[valuation] notification delivery unavailable");
-    return NextResponse.json(leadId ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" }, { status: leadId ? 200 : 502 });
-  }
-
-  if (!res.ok) {
-    const detail = await res.text();
-    console.error("[valuation] resend failed", res.status, detail);
+      ...(attachments.length
+        ? {
+            attachments: attachments.map((a) => ({
+              filename: a.filename,
+              contentType: "image/jpeg",
+              base64: a.content,
+            })),
+          }
+        : {}),
+    });
+  } catch (err) {
+    // The message is already redacted by sendOwnerMail and carries the status.
+    console.error("[valuation] gmail send failed", err instanceof Error ? err.message : "");
     return NextResponse.json(
       leadId ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" },
       { status: leadId ? 200 : 502 },
