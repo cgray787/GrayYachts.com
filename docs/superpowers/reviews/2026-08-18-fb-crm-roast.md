@@ -40,7 +40,7 @@ both.
    11 OR. A Seattle solo operator cannot show/survey/sea-trial Alaska boats.
    Strike AK → 45 boats, median $200K; only 2 over $1M (both already brokered).
    Realistic per-deal take after co-broke and house splits: ~$2.5–3K on a
-   6–9-month cycle — worse than the opportunity cost of the JBY day-job book.
+   6–9-month cycle — worse than the opportunity cost of the brokerage day-job book.
 
 5. **The CRM is the tell; the extension is a loaded gun.** 8 leads in motion is
    a spreadsheet, not a cadence engine. And Messenger scraping + ~12 cold
@@ -82,7 +82,7 @@ asset class, and the machine is worth 10–50x what it's currently pointed at.
 
 4. **Geography and recency are free constraints.** Ketchikan/Whittier are the
    thinnest markets in North America; FL/Chesapeake/Great Lakes/SoCal are
-   10–50x denser and JBY co-broke isn't PNW-bound. And re-sweeping weekly to
+   10–50x denser and brokerage co-broke isn't PNW-bound. And re-sweeping weekly to
    pitch day-0–3 listings is a different business from pitching six-month-stale
    posts — recency is the highest-leverage filter and costs nothing.
 

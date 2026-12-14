@@ -125,12 +125,12 @@ HOURS         600 comes from the seller's walkthrough write-up.
               Confirm the current reading — you corrected the Back
               Cove to 728, so this one is likely up too.
 
-NO DOC NUMBER The JBY listing agreement's Reg/Doc field is BLANK.
+NO DOC NUMBER The listing agreement's Reg/Doc field is BLANK.
               Do NOT claim "USCG Documented" for this vessel the
               way the Back Cove listing does. Hull ID SERY1506D121
               is confirmed.
 
-PRICE         Reduced Oct 17 2026 to $380,000 from $400,000 per the JBY
+PRICE         Reduced Oct 17 2026 to $380,000 from $400,000 per the
               agreement, 180-day term. 2026-11-12: Connor approved
               matching the public price to the live YachtWorld ask,
               $379,999. The older Hampton Yacht Group sheet shows

@@ -16600,7 +16600,7 @@
                       "id": "qR0Fx",
                       "name": "pageSubtitle",
                       "fill": "$--gy-text-muted",
-                      "content": "Trusted marine insurance partners recommended by Jeff Brown Yachts",
+                      "content": "Trusted marine insurance partners recommended by Gray Yachts",
                       "fontFamily": "Inter",
                       "fontSize": 15,
                       "fontWeight": "normal"
@@ -16610,7 +16610,7 @@
                 {
                   "type": "frame",
                   "id": "nkAn5",
-                  "name": "jbyBadge",
+                  "name": "gyBadge",
                   "fill": "#1a2236",
                   "cornerRadius": 20,
                   "stroke": {
@@ -16628,7 +16628,7 @@
                     {
                       "type": "icon_font",
                       "id": "DbfVi",
-                      "name": "jbyIcon",
+                      "name": "gyIcon",
                       "width": 16,
                       "height": 16,
                       "iconFontName": "shield-check",
@@ -16638,9 +16638,9 @@
                     {
                       "type": "text",
                       "id": "ABwXM",
-                      "name": "jbyText",
+                      "name": "gyText",
                       "fill": "$--gy-gold",
-                      "content": "JBY Preferred Partner",
+                      "content": "Gray Yachts Preferred Partner",
                       "fontFamily": "Inter",
                       "fontSize": 12,
                       "fontWeight": "600"
@@ -17219,7 +17219,7 @@
                       "id": "uP1pc",
                       "name": "refTitle",
                       "fill": "$--gy-cream",
-                      "content": "Referral from Jeff Brown Yachts",
+                      "content": "Referral from Gray Yachts",
                       "fontFamily": "Inter",
                       "fontSize": 15,
                       "fontWeight": "600"
@@ -17231,7 +17231,7 @@
                       "fill": "$--gy-text-muted",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "content": "As a Gray Yachts client, you receive preferred rates and priority service through our exclusive partnership with Jeff Brown Yachts insurance network. All agents listed above are vetted and recommended by JBY.",
+                      "content": "As a Gray Yachts client, you receive preferred rates and priority service through our exclusive insurance partner network. All agents listed above are vetted and recommended by Gray Yachts.",
                       "lineHeight": 1.6,
                       "fontFamily": "Inter",
                       "fontSize": 13,
@@ -17322,7 +17322,7 @@
                   "fill": "$--gy-text-muted",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "content": "Trusted marine insurance partners recommended by Jeff Brown Yachts. Our preferred agents specialize in comprehensive yacht coverage, liability protection, and claims support.",
+                  "content": "Trusted marine insurance partners recommended by Gray Yachts. Our preferred agents specialize in comprehensive yacht coverage, liability protection, and claims support.",
                   "lineHeight": 1.6,
                   "fontFamily": "Inter",
                   "fontSize": 14,
@@ -17364,7 +17364,7 @@
                   "id": "BkAdR",
                   "name": "badgeText",
                   "fill": "$--gy-gold",
-                  "content": "Preferred Partner — Referral from Jeff Brown Yachts",
+                  "content": "Preferred Partner — Referral from Gray Yachts",
                   "fontFamily": "Inter",
                   "fontSize": 13,
                   "fontWeight": "500"
@@ -20010,7 +20010,7 @@
                   "fill": "$--gy-text-muted",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "content": "Premium moorage options in the Seattle area. Jeff Brown Yachts customers receive priority access and preferred rates at our designated marina locations.",
+                  "content": "Premium moorage options in the Seattle area. Gray Yachts customers receive priority access and preferred rates at our designated marina locations.",
                   "lineHeight": 1.6,
                   "fontFamily": "Inter",
                   "fontSize": 14,
@@ -20052,7 +20052,7 @@
                   "id": "W7VLi",
                   "name": "prefText",
                   "fill": "$--gy-gold",
-                  "content": "JBY Customer Preference — Priority placement at designated marina locations",
+                  "content": "Gray Yachts Customer Preference — Priority placement at designated marina locations",
                   "fontFamily": "Inter",
                   "fontSize": 13,
                   "fontWeight": "500"
