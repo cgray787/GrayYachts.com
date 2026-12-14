@@ -3,7 +3,7 @@
 ## Scope and status
 User explicitly asked to find and use the official API. Adapter implemented behind `BOATS_GROUP_API_KEY`; absent key means no API call and unchanged existing fallbacks. **No account-issued key found, no live authenticated feed verified, no API service purchased or activated.**
 
-Searched relevant canonical Gray Yachts projects and machine-local agents config by filename-only matches, checked deployed Wrangler secret names, and searched the connected connorgray@jeffbrownyachts.com mailbox read-only for API/feed provisioning. The Notion email tool was unavailable, so used the existing local Gmail integration. Exact API/feed searches found no setup message; seven Boats Group/BoatWizard sender messages were leads or product notices. Do not conclude that the brokerage has no entitlement—only that this search did not locate it. No outbound message sent.
+Searched relevant canonical Gray Yachts projects and machine-local agents config by filename-only matches, checked deployed Wrangler secret names, and searched the connected mailbox at the former brokerage address read-only for API/feed provisioning. The Notion email tool was unavailable, so used the existing local Gmail integration. Exact API/feed searches found no setup message; seven Boats Group/BoatWizard sender messages were leads or product notices. Do not conclude that the brokerage has no entitlement—only that this search did not locate it. No outbound message sent.
 
 ## Implementation
 - `src/lib/boats-group-api.ts` recognizes YachtWorld, BoatTrader and boats.com hosts and extracts the source listing ID.

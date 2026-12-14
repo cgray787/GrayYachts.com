@@ -127,7 +127,7 @@ a co-broke rolodex, and 139-day average days-on-market makes the long-tail
 follow-up thesis evidence-backed rather than hopeful.
 
 **Money read:** at a corrected 10% with a 5% co-broke, a ~$300K median boat is
-~$30K gross, ~$15K after co-broke, less the JBY house split. First dollar is
+~$30K gross, ~$15K after co-broke, less the brokerage house split. First dollar is
 realistically 6–9 months out. Honest expected value of the current 97-lead sweep
 is **0.5–1 close** — the pipeline needs widening by recency and geography far
 more than it needs software.
