@@ -12,14 +12,24 @@ export type PriceGoalParsed = {
   price_goal: { answer: string; kind: PriceGoalKind; amount: number | null; asked_at: string };
 } | null;
 
-/** The 6 selectable bands from the quiz's QUESTIONS entry (public/sell.html). "Not sure yet" is handled separately. */
-const BANDS: readonly string[] = [
+/**
+ * Selectable price bands. "Not sure yet" is handled separately.
+ * The first six are the live /sell quiz. The rest are the /sell-preview quiz.
+ * Both are accepted so a preview lead stores kind "band" the same way a live
+ * lead does. Length is not an enum — any string the quiz sends is kept as-is.
+ */
+export const PRICE_BANDS: readonly string[] = [
   "Under $100,000",
   "$100,000 – $250,000",
   "$250,000 – $500,000",
   "$500,000 – $1 million",
   "$1 million – $2.5 million",
   "$2.5 million and up",
+  "Under $25,000",
+  "$25,000 – $50,000",
+  "$50,000 – $100,000",
+  "$100,000 – $200,000",
+  "$200,000 and up",
 ];
 
 export function buildPriceGoal(body: Record<string, unknown>): PriceGoalParsed {
@@ -43,7 +53,7 @@ export function buildPriceGoal(body: Record<string, unknown>): PriceGoalParsed {
     amount = typedAmount;
     // Store the server's own formatting, never the client's free text.
     answer = "$" + typedAmount.toLocaleString("en-US");
-  } else if (BANDS.includes(answer)) {
+  } else if (PRICE_BANDS.includes(answer)) {
     kind = "band";
   }
 
