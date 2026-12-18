@@ -38,6 +38,12 @@ export type Vessel = {
    * capped to a phone-shaped column rather than stretched full width.
    */
   videoUrl?: string;
+  /** Optional narrative description from Command Center gy_inventory. */
+  description?: string;
+  /** Optional engine / propulsion summary from Command Center gy_inventory. */
+  engines?: string;
+  /** Optional live inventory status from Command Center gy_inventory. */
+  status?: "active" | "pending" | "sold" | "draft";
 };
 
 export const vessels: Vessel[] = [
