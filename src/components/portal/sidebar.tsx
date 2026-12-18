@@ -8,6 +8,7 @@ import {
   Ship,
   Columns2,
   FileText,
+  FileSignature,
   Wrench,
   Briefcase,
   ClipboardCheck,
@@ -83,7 +84,15 @@ const navItems = [
   },
 ];
 
+// Shown only when the GraySign integration is switched on (see docs/graysign-portal.md).
+const contractsItem: (typeof navItems)[number] = {
+  label: "Contracts",
+  href: "/portal/contracts",
+  icon: FileSignature,
+};
+
 interface SidebarProps {
+  contractsEnabled?: boolean;
   profile?: {
     full_name: string | null;
     email: string | null;
@@ -101,7 +110,10 @@ function getInitials(name: string): string {
     .slice(0, 2);
 }
 
-export function Sidebar({ profile }: SidebarProps) {
+export function Sidebar({ profile, contractsEnabled = false }: SidebarProps) {
+  const items = contractsEnabled
+    ? navItems.flatMap((item) => (item.href === "/portal/documents" ? [item, contractsItem] : [item]))
+    : navItems;
   const pathname = usePathname();
   const [servicesOpen, setServicesOpen] = useState(
     pathname.startsWith("/portal/services")
@@ -128,7 +140,7 @@ export function Sidebar({ profile }: SidebarProps) {
 
   const navContent = (onNavigate?: () => void) => (
     <ul className="space-y-1">
-      {navItems.map((item) => {
+      {items.map((item) => {
         const Icon = item.icon;
         const isActive =
           pathname === item.href ||

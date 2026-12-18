@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { countWaitingForSignature } from "@/lib/graysign/server";
 import DashboardClient from "./dashboard-client";
 import type { DashboardYacht, DashboardActivity, DashboardStats } from "./dashboard-client";
 
@@ -237,12 +239,30 @@ export default async function DashboardPage() {
     }
   }
 
+  // 0 unless the GraySign integration is on and this client has documents to sign.
+  const toSign = await countWaitingForSignature();
+
   return (
-    <DashboardClient
-      firstName={firstName}
-      yachts={yachts}
-      activities={activities}
-      stats={stats}
-    />
+    <>
+      {toSign > 0 && (
+        <div className="mx-auto mb-6 max-w-7xl">
+          <Link
+            href="/portal/contracts"
+            className="flex items-center justify-between rounded-xl border border-gold/40 bg-bg-card px-5 py-3 text-sm text-text-primary transition-colors hover:border-gold"
+          >
+            <span>
+              You have {toSign} document{toSign === 1 ? "" : "s"} to sign
+            </span>
+            <span className="font-medium text-gold">Review</span>
+          </Link>
+        </div>
+      )}
+      <DashboardClient
+        firstName={firstName}
+        yachts={yachts}
+        activities={activities}
+        stats={stats}
+      />
+    </>
   );
 }
