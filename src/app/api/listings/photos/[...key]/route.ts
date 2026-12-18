@@ -32,8 +32,10 @@ function validatePhotoKey(segments: string[]): string | null {
     cleaned.push(s);
   }
   const key = cleaned.join("/");
-  // Never allow public reads from private inquiry records stored in the same R2 bucket.
-  if (key.toLowerCase().startsWith("inquiries/")) return null;
+  const lowerKey = key.toLowerCase();
+  // Never allow public reads from private inquiry records or view-count
+  // metrics stored in the same R2 bucket.
+  if (lowerKey.startsWith("inquiries/") || lowerKey.startsWith("metrics/")) return null;
   return key;
 }
 

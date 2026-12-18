@@ -263,6 +263,8 @@ describe("auto-publish listing API routes", () => {
     expect(payload.by_slug["salish-star"]).toEqual({
       inquiries: 2,
       last_inquiry_at: "2026-12-18T02:00:00Z",
+      views: null,
+      last_view_at: null,
     });
 
     // Direct helper check

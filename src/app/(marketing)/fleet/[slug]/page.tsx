@@ -5,6 +5,7 @@ import { ArrowLeft, Check, ChevronRight, Download, Mail, Phone } from "lucide-re
 
 import { ListingGallery } from "@/components/marketing/listing-gallery";
 import { ListingStickyBar } from "@/components/marketing/listing-sticky-bar";
+import { ListingViewBeacon } from "@/components/marketing/listing-view-beacon";
 import { InquiryForm } from "@/components/marketing/inquiry-form";
 import { PaymentCalculator } from "@/components/marketing/payment-calculator";
 import { getLiveFleet } from "@/lib/fleet-live";
@@ -440,6 +441,8 @@ export default async function ListingPage({
           </Link>
         </div>
       </div>
+
+      <ListingViewBeacon slug={slug} />
 
       <ListingStickyBar
         name={vessel.name}
