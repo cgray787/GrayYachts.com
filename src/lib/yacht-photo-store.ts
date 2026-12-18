@@ -1,9 +1,15 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { assertPublicHttpUrl } from './scrape-shared';
 
+export interface R2ListResult {
+  objects: { key: string; size?: number; uploaded?: Date }[];
+  truncated: boolean;
+  cursor?: string;
+}
 export interface PhotoBucket {
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; httpMetadata?: { contentType?: string } } | null>;
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; text?: () => Promise<string>; httpMetadata?: { contentType?: string } } | null>;
   put(key: string, value: ArrayBuffer, options: { httpMetadata: { contentType: string } }): Promise<unknown>;
+  list?(options?: { prefix?: string; cursor?: string; limit?: number }): Promise<R2ListResult>;
 }
 export async function photoBucket(): Promise<PhotoBucket> {
   const { env } = await getCloudflareContext({ async: true });

@@ -7,20 +7,19 @@ import { ListingGallery } from "@/components/marketing/listing-gallery";
 import { ListingStickyBar } from "@/components/marketing/listing-sticky-bar";
 import { InquiryForm } from "@/components/marketing/inquiry-form";
 import { PaymentCalculator } from "@/components/marketing/payment-calculator";
-import { vessels } from "@/lib/fleet";
+import { getLiveFleet } from "@/lib/fleet-live";
 import { getBrochure } from "@/lib/brochures";
 import { listingJsonLd } from "@/lib/listing-schema";
 import { clip, withBrand } from "@/lib/editorial";
 import { responsive } from "@/lib/responsive-image";
 import { breadcrumbSchema, searchMetadata } from '@/lib/search-metadata';
 
-export function generateStaticParams() {
-  return vessels.filter((v) => v.slug).map((v) => ({ slug: v.slug as string }));
-}
+export const dynamic = "force-dynamic";
 
-function find(slug: string) {
-  const vessel = vessels.find((v) => v.slug === slug);
-  return vessel ? { vessel, brochure: getBrochure(slug) } : null;
+async function find(slug: string) {
+  const liveFleet = await getLiveFleet();
+  const vessel = liveFleet.find((v) => v.slug === slug);
+  return vessel ? { vessel, brochure: getBrochure(slug), fleet: liveFleet } : null;
 }
 
 export async function generateMetadata({
@@ -29,14 +28,16 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const found = find(slug);
+  const found = await find(slug);
   if (!found) return { title: "Listing not found — Gray Yachts", robots: { index: false } };
   const { vessel, brochure } = found;
 
   // Year, make and price, plus the brand when it fits; the vessel name is in the H1 and description.
   const title = withBrand(`${vessel.year} ${vessel.make} for Sale | ${vessel.price}`);
+  const firstParagraph = vessel.description?.split(/\n\s*\n/)[0]?.trim();
   const description = clip(
-    brochure?.narrative[0] ??
+    firstParagraph ||
+      brochure?.narrative[0] ||
       `${vessel.year} ${vessel.make}, ${vessel.length}, lying ${vessel.location}. Offered at ${vessel.price} by Gray Yachts.`,
   );
 
@@ -81,11 +82,26 @@ export default async function ListingPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const found = find(slug);
+  const found = await find(slug);
   if (!found) notFound();
-  const { vessel, brochure } = found;
+  const { vessel, brochure, fleet: liveFleet } = found;
 
-  const others = vessels.filter((v) => v.slug && v.slug !== slug).slice(0, 3);
+  const others = liveFleet.filter((v) => v.slug && v.slug !== slug).slice(0, 3);
+  const narrativeParagraphs = vessel.description
+    ? vessel.description
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : (brochure?.narrative ?? []);
+  const specItems = [
+    ...(brochure?.specStrip.map((s) => ({ label: s.label, value: s.value })) ?? []),
+  ];
+  if (
+    vessel.engines &&
+    !specItems.some((s) => /engine|power|propulsion/i.test(s.label))
+  ) {
+    specItems.push({ label: "Engines", value: vessel.engines });
+  }
   const features = brochure?.highlights.slice(0, 3) ?? [];
   const featureShots = vessel.gallery.slice(1, 4);
 
@@ -93,7 +109,7 @@ export default async function ListingPage({
   // Product schema: see src/lib/listing-schema.ts.
   const jsonLd = listingJsonLd(
     { ...vessel, slug },
-    brochure?.narrative[0] ?? `${vessel.year} ${vessel.make} for sale.`,
+    narrativeParagraphs[0] ?? `${vessel.year} ${vessel.make} for sale.`,
   );
 
   return (
@@ -246,10 +262,10 @@ export default async function ListingPage({
             )}
 
             {/* Narrative */}
-            {brochure && (
+            {narrativeParagraphs.length > 0 && (
               <Section title={`More About ${vessel.name}`}>
                 <div className="space-y-5">
-                  {brochure.narrative.map((p, n) => (
+                  {narrativeParagraphs.map((p, n) => (
                     <p key={n} className="text-sm leading-relaxed text-text-secondary">
                       {p}
                     </p>
@@ -259,11 +275,9 @@ export default async function ListingPage({
             )}
 
             {/* Specifications — only what we actually hold */}
-            {brochure && brochure.specStrip.length > 0 && (
+            {specItems.length > 0 && (
               <Section title="Specifications">
-                <SpecRow
-                  items={brochure.specStrip.map((s) => ({ label: s.label, value: s.value }))}
-                />
+                <SpecRow items={specItems} />
               </Section>
             )}
 
