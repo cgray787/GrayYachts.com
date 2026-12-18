@@ -6,5 +6,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const session = await graySignSession();
   if (!session) return new Response("Not found", { status: 404 });
   const doc = new URL(request.url).searchParams.get("doc");
-  return downloadForUser(session.api, session.userId, (await params).id, "pdf", doc);
+  return downloadForUser(session.api, session.client, (await params).id, "pdf", doc);
 }

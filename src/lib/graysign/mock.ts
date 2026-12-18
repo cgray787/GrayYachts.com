@@ -1,37 +1,50 @@
 // In-memory stand-in for the GraySign portal API, for tests. It behaves the way
-// GraySign is expected to: everything is filtered by profileId.
+// GraySign does: a client sees an envelope only when both the profile id and
+// the email (case-insensitive) are the recipient's.
 
-import { GraySignError, type GraySignPortalApi, type PortalEnvelope } from "./server";
+import { GraySignError, type GraySignPortalApi, type PortalClient, type PortalEnvelope } from "./server";
 
 export const MOCK_SIGN_TOKEN = "tok_synthetic_123";
 
-export function createMockGraySign(byProfile: Record<string, PortalEnvelope[]>) {
-  const calls: { method: string; profileId: string; envelopeId?: string }[] = [];
-  const own = (profileId: string, envelopeId: string) => {
-    const envelope = (byProfile[profileId] ?? []).find((e) => e.id === envelopeId);
+export interface MockRecipient {
+  id: string;
+  email: string;
+  envelopes: PortalEnvelope[];
+}
+
+export function createMockGraySign(recipients: MockRecipient[]) {
+  const calls: { method: string; profileId: string; email: string; envelopeId?: string }[] = [];
+  const list = (client: PortalClient) =>
+    recipients
+      .filter((r) => r.id === client.id && r.email.toLowerCase() === client.email.toLowerCase())
+      .flatMap((r) => r.envelopes);
+  const own = (client: PortalClient, envelopeId: string) => {
+    const envelope = list(client).find((e) => e.id === envelopeId);
     if (!envelope) throw new GraySignError(404);
     return envelope;
   };
+  const record = (method: string, client: PortalClient, envelopeId?: string) =>
+    calls.push({ method, profileId: client.id, email: client.email, envelopeId });
   const pdf = (text: string) => new Response(text, { headers: { "Content-Type": "application/pdf" } });
 
   const api: GraySignPortalApi = {
-    async listEnvelopes(profileId) {
-      calls.push({ method: "listEnvelopes", profileId });
-      return byProfile[profileId] ?? [];
+    async listEnvelopes(client) {
+      record("listEnvelopes", client);
+      return list(client);
     },
-    async createSigningLink(profileId, envelopeId) {
-      calls.push({ method: "createSigningLink", profileId, envelopeId });
-      own(profileId, envelopeId);
+    async createSigningLink(client, envelopeId) {
+      record("createSigningLink", client, envelopeId);
+      own(client, envelopeId);
       return `https://sign.example.test/s#${MOCK_SIGN_TOKEN}`;
     },
-    async downloadSignedPdf(profileId, envelopeId, documentId) {
-      calls.push({ method: "downloadSignedPdf", profileId, envelopeId });
-      own(profileId, envelopeId);
+    async downloadSignedPdf(client, envelopeId, documentId) {
+      record("downloadSignedPdf", client, envelopeId);
+      own(client, envelopeId);
       return pdf(`signed:${envelopeId}:${documentId}`);
     },
-    async downloadCertificate(profileId, envelopeId) {
-      calls.push({ method: "downloadCertificate", profileId, envelopeId });
-      own(profileId, envelopeId);
+    async downloadCertificate(client, envelopeId) {
+      record("downloadCertificate", client, envelopeId);
+      own(client, envelopeId);
       return pdf(`certificate:${envelopeId}`);
     },
   };

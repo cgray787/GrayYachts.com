@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Synthetic data only. The signed-in user is whatever `currentUser` holds.
-let currentUser: { id: string } | null = null;
+let currentUser: { id: string; email?: string; email_confirmed_at?: string } | null = null;
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: currentUser } }) },
@@ -22,8 +22,9 @@ import { POST as signRoute } from "@/app/(portal)/portal/contracts/[id]/sign/rou
 import { GET as pdfRoute } from "@/app/(portal)/portal/contracts/[id]/signed-pdf/route";
 import { GET as certificateRoute } from "@/app/(portal)/portal/contracts/[id]/certificate/route";
 
-const USER_A = "11111111-1111-4111-8111-111111111111";
-const USER_B = "22222222-2222-4222-8222-222222222222";
+const USER_A = { id: "11111111-1111-4111-8111-111111111111", email: "client.a@example.test" };
+const USER_B = { id: "22222222-2222-4222-8222-222222222222", email: "client.b@example.test" };
+const signedIn = (user: { id: string; email: string }) => ({ ...user, email_confirmed_at: "2026-11-01T00:00:00Z" });
 const API_TOKEN = "service-token-synthetic";
 
 function envelope(id: string, over: Partial<PortalEnvelope> = {}): PortalEnvelope {
@@ -42,10 +43,10 @@ function envelope(id: string, over: Partial<PortalEnvelope> = {}): PortalEnvelop
 const done = (id: string) =>
   envelope(id, { status: "completed", recipientStatus: "signed", certificateAvailable: true, completedAt: "2026-12-05T00:00:00Z" });
 
-const data = () => ({
-  [USER_A]: [envelope("a-open"), done("a-done")],
-  [USER_B]: [envelope("b-open"), done("b-done")],
-});
+const data = () => [
+  { ...USER_A, envelopes: [envelope("a-open"), done("a-done")] },
+  { ...USER_B, envelopes: [envelope("b-open"), done("b-done")] },
+];
 
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
@@ -70,7 +71,7 @@ describe("off switch", () => {
     vi.stubEnv("GRAYSIGN_API_TOKEN", "");
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    currentUser = { id: USER_A };
+    currentUser = signedIn(USER_A);
 
     expect(await countWaitingForSignature()).toBe(0);
     expect((await signRoute(new Request("https://portal.example.test/x", { method: "POST" }), ctx("a-open"))).status).toBe(404);
@@ -81,7 +82,7 @@ describe("off switch", () => {
 });
 
 describe("HTTP client", () => {
-  it("sends the bearer token in a header and the given profile id, never the token in a URL", async () => {
+  it("sends the bearer token, the client's id and the client's email in headers, never the token in a URL", async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     const fakeFetch = (async (url: URL | string, init: RequestInit) => {
       seen.push({ url: String(url), init });
@@ -91,14 +92,23 @@ describe("HTTP client", () => {
 
     await api.listEnvelopes(USER_A);
     await api.createSigningLink(USER_A, "a-open");
+    await api.downloadSignedPdf(USER_A, "a-done", "doc-a-done");
+    await api.downloadCertificate(USER_A, "a-done");
 
-    expect(seen[0].url).toBe(`https://api.example.test/api/v1/portal/envelopes?profileId=${USER_A}`);
-    expect(seen[1].url).toBe("https://api.example.test/api/v1/portal/envelopes/a-open/signing-link");
+    expect(seen.map((call) => call.url)).toEqual([
+      `https://api.example.test/api/v1/portal/envelopes?profileId=${USER_A.id}`,
+      "https://api.example.test/api/v1/portal/envelopes/a-open/signing-link",
+      `https://api.example.test/api/v1/portal/envelopes/a-done/documents/doc-a-done/executed?profileId=${USER_A.id}`,
+      `https://api.example.test/api/v1/portal/envelopes/a-done/certificate?profileId=${USER_A.id}`,
+    ]);
     expect(seen[1].init.method).toBe("POST");
-    expect(JSON.parse(String(seen[1].init.body))).toEqual({ profileId: USER_A });
+    expect(JSON.parse(String(seen[1].init.body))).toEqual({ profileId: USER_A.id });
     for (const call of seen) {
       expect(call.url).not.toContain(API_TOKEN);
-      expect((call.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${API_TOKEN}`);
+      const headers = call.init.headers as Record<string, string>;
+      expect(headers.Authorization).toBe(`Bearer ${API_TOKEN}`);
+      expect(headers["X-GraySign-Acting-User-Id"]).toBe(USER_A.id);
+      expect(headers["X-GraySign-Acting-User-Email"]).toBe(USER_A.email);
     }
   });
 
@@ -128,6 +138,16 @@ describe("lists", () => {
     const ids = (await api.listEnvelopes(USER_A)).map((e) => e.id);
     expect(ids).toEqual(["a-open", "a-done"]);
   });
+
+  it("the right profile id with a different email gets nothing", async () => {
+    const { api } = createMockGraySign(data());
+    const wrongEmail = { id: USER_A.id, email: USER_B.email };
+    expect(await api.listEnvelopes(wrongEmail)).toEqual([]);
+    expect((await signRedirect(api, wrongEmail, "a-open")).status).toBe(404);
+    expect((await downloadForUser(api, wrongEmail, "a-done", "pdf")).status).toBe(404);
+    expect((await downloadForUser(api, wrongEmail, "a-done", "certificate")).status).toBe(404);
+    expect((await api.listEnvelopes({ id: USER_A.id, email: USER_A.email.toUpperCase() })).length).toBe(2);
+  });
 });
 
 describe("signing redirect", () => {
@@ -147,6 +167,12 @@ describe("signing redirect", () => {
     expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     for (const spy of logs) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("accepts plain http only for a GraySign on this machine", async () => {
+    const { api } = createMockGraySign(data());
+    api.createSigningLink = async () => `http://127.0.0.1:4517/s#${MOCK_SIGN_TOKEN}`;
+    expect((await signRedirect(api, USER_A, "a-open")).status).toBe(303);
   });
 
   it("refuses a link that carries anything in a query string, or is not https", async () => {
@@ -201,12 +227,12 @@ describe("downloads", () => {
     expect((await downloadForUser(api, USER_A, "nope", "pdf")).status).toBe(404);
     expect((await downloadForUser(api, USER_A, "a-open", "pdf")).status).toBe(404);
     expect((await downloadForUser(api, USER_A, "a-done", "pdf", "doc-b-done")).status).toBe(404);
-    expect(calls.every((c) => c.method === "listEnvelopes" && c.profileId === USER_A)).toBe(true);
+    expect(calls.every((c) => c.method === "listEnvelopes" && c.profileId === USER_A.id)).toBe(true);
   });
 });
 
 describe("routes take the user from the session, not the request", () => {
-  let calls: { url: URL; body: unknown }[];
+  let calls: { url: URL; body: unknown; email: string | null; actingId: string | null }[];
 
   beforeEach(() => {
     vi.stubEnv("GRAYSIGN_API_URL", "https://api.example.test");
@@ -217,8 +243,10 @@ describe("routes take the user from the session, not the request", () => {
     vi.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
       const url = new URL(String(input));
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ url, body });
-      const profileId = url.searchParams.get("profileId") ?? body?.profileId;
+      const headers = new Headers(init.headers);
+      const email = headers.get("X-GraySign-Acting-User-Email");
+      calls.push({ url, body, email, actingId: headers.get("X-GraySign-Acting-User-Id") });
+      const profileId = { id: url.searchParams.get("profileId") ?? body?.profileId, email: email ?? "" };
       const [, envelopeId, , documentId] = url.pathname.replace("/api/v1/portal/envelopes", "").split("/");
       try {
         if (!envelopeId) return Response.json({ envelopes: await api.listEnvelopes(profileId) });
@@ -234,9 +262,11 @@ describe("routes take the user from the session, not the request", () => {
   const profileIdsSent = () => calls.map((c) => c.url.searchParams.get("profileId") ?? (c.body as { profileId?: string })?.profileId);
 
   it("ignores a profileId, userId or email supplied in the URL or body", async () => {
-    currentUser = { id: USER_A };
+    currentUser = signedIn(USER_A);
     const res = await pdfRoute(
-      new Request(`https://portal.example.test/portal/contracts/b-done/signed-pdf?profileId=${USER_B}&userId=${USER_B}&email=b@example.test`),
+      new Request(`https://portal.example.test/portal/contracts/b-done/signed-pdf?profileId=${USER_B.id}&userId=${USER_B.id}&email=${USER_B.email}`, {
+        headers: { "X-GraySign-Acting-User-Email": USER_B.email, "X-GraySign-Acting-User-Id": USER_B.id },
+      }),
       ctx("b-done")
     );
     expect(res.status).toBe(404);
@@ -245,18 +275,37 @@ describe("routes take the user from the session, not the request", () => {
       new Request("https://portal.example.test/portal/contracts/b-open/sign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profileId: USER_B }),
+        body: JSON.stringify({ profileId: USER_B.id, email: USER_B.email }),
       }),
       ctx("b-open")
     );
     expect(sign.status).toBe(404);
 
     expect(profileIdsSent().length).toBeGreaterThan(0);
-    expect(profileIdsSent().every((id) => id === USER_A)).toBe(true);
+    expect(profileIdsSent().every((id) => id === USER_A.id)).toBe(true);
+    expect(calls.every((c) => c.email === USER_A.email && c.actingId === USER_A.id)).toBe(true);
+  });
+
+  it("uses the auth email, so a signed-in id whose auth email is not the recipient's gets 404 everywhere", async () => {
+    currentUser = signedIn({ id: USER_A.id, email: "someone.else@example.test" });
+    expect((await pdfRoute(new Request("https://portal.example.test/x"), ctx("a-done"))).status).toBe(404);
+    expect((await certificateRoute(new Request("https://portal.example.test/x"), ctx("a-done"))).status).toBe(404);
+    expect((await signRoute(new Request("https://portal.example.test/x", { method: "POST" }), ctx("a-open"))).status).toBe(404);
+    expect(await countWaitingForSignature()).toBe(0);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.email === "someone.else@example.test")).toBe(true);
+  });
+
+  it("makes no GraySign call for an account with no confirmed email", async () => {
+    currentUser = { id: USER_A.id, email: USER_A.email };
+    expect((await pdfRoute(new Request("https://portal.example.test/x"), ctx("a-done"))).status).toBe(404);
+    currentUser = { id: USER_A.id, email_confirmed_at: "2026-11-01T00:00:00Z" };
+    expect(await countWaitingForSignature()).toBe(0);
+    expect(calls).toHaveLength(0);
   });
 
   it("serves user A their own files and signing link end to end", async () => {
-    currentUser = { id: USER_A };
+    currentUser = signedIn(USER_A);
     const pdf = await pdfRoute(new Request("https://portal.example.test/x?doc=doc-a-done"), ctx("a-done"));
     expect(await pdf.text()).toBe("signed:a-done:doc-a-done");
     expect((await certificateRoute(new Request("https://portal.example.test/x"), ctx("a-done"))).status).toBe(200);
@@ -268,11 +317,11 @@ describe("routes take the user from the session, not the request", () => {
   });
 
   it("user B gets 404 for every one of user A's envelopes", async () => {
-    currentUser = { id: USER_B };
+    currentUser = signedIn(USER_B);
     expect((await pdfRoute(new Request("https://portal.example.test/x"), ctx("a-done"))).status).toBe(404);
     expect((await certificateRoute(new Request("https://portal.example.test/x"), ctx("a-done"))).status).toBe(404);
     expect((await signRoute(new Request("https://portal.example.test/x", { method: "POST" }), ctx("a-open"))).status).toBe(404);
-    expect(profileIdsSent().every((id) => id === USER_B)).toBe(true);
+    expect(profileIdsSent().every((id) => id === USER_B.id)).toBe(true);
   });
 
   it("404s when nobody is signed in, without calling GraySign", async () => {

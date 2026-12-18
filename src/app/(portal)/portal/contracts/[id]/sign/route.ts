@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await graySignSession();
   if (!session) return new Response("Not found", { status: 404 });
-  return signRedirect(session.api, session.userId, (await params).id);
+  return signRedirect(session.api, session.client, (await params).id);
 }

@@ -27,7 +27,7 @@ export default async function ContractsPage() {
 
   let envelopes: PortalEnvelope[] | null = null;
   try {
-    envelopes = await session.api.listEnvelopes(session.userId);
+    envelopes = await session.api.listEnvelopes(session.client);
   } catch {
     // GraySign unreachable: say so below rather than failing the page.
   }

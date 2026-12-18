@@ -4,11 +4,14 @@
 // Off switch: with GRAYSIGN_API_URL or GRAYSIGN_API_TOKEN unset, getGraySign()
 // returns null and the portal shows nothing new.
 //
-// Scoping rule: every call takes the signed-in client's auth user id, read from
-// supabase.auth.getUser() on the server. An id or email from a URL or request
-// body is never used to decide whose envelopes are returned.
+// Scoping rule: every call takes the signed-in client's auth user id and
+// verified auth email, both read from supabase.auth.getUser() on the server.
+// An id or email from a URL, a request body or the editable profiles table is
+// never used to decide whose envelopes are returned. GraySign matches a
+// recipient only when both the id and the email are that recipient's.
 //
-// The /portal/* endpoints below are a PROPOSED shape; see docs/graysign-portal.md.
+// The four /portal/* routes and the service sign-in are GraySign's own; see
+// docs/graysign-portal.md.
 
 import { createClient } from "@/lib/supabase/server";
 
@@ -26,13 +29,19 @@ export interface PortalEnvelope {
   documents: { id: string; name: string }[];
 }
 
-/** What the portal needs from GraySign. `profileId` is always the auth user id. */
+/** The signed-in client: auth user id and verified auth email, from supabase.auth.getUser() only. */
+export interface PortalClient {
+  id: string;
+  email: string;
+}
+
+/** What the portal needs from GraySign. */
 export interface GraySignPortalApi {
-  listEnvelopes(profileId: string): Promise<PortalEnvelope[]>;
+  listEnvelopes(client: PortalClient): Promise<PortalEnvelope[]>;
   /** Returns GraySign's own signing page URL with the one-time token in the fragment. */
-  createSigningLink(profileId: string, envelopeId: string): Promise<string>;
-  downloadSignedPdf(profileId: string, envelopeId: string, documentId: string): Promise<Response>;
-  downloadCertificate(profileId: string, envelopeId: string): Promise<Response>;
+  createSigningLink(client: PortalClient, envelopeId: string): Promise<string>;
+  downloadSignedPdf(client: PortalClient, envelopeId: string, documentId: string): Promise<Response>;
+  downloadCertificate(client: PortalClient, envelopeId: string): Promise<Response>;
 }
 
 export class GraySignError extends Error {
@@ -56,16 +65,19 @@ export function getGraySign(
   const token = env.GRAYSIGN_API_TOKEN;
   if (!base || !token) return null;
 
-  async function call(method: string, path: string, profileId: string, body?: unknown) {
+  // GET sends the client's id as ?profileId=, POST as { profileId }.
+  async function call(method: "GET" | "POST", path: string, client: PortalClient) {
     const url = new URL(`${base}/api/v1/portal${path}`);
-    if (method === "GET") url.searchParams.set("profileId", profileId);
+    if (method === "GET") url.searchParams.set("profileId", client.id);
     const res = await fetchImpl(url, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
-        ...(body ? { "Content-Type": "application/json" } : {}),
+        "X-GraySign-Acting-User-Id": client.id,
+        "X-GraySign-Acting-User-Email": client.email,
+        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: method === "POST" ? JSON.stringify({ profileId: client.id }) : undefined,
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
@@ -75,22 +87,20 @@ export function getGraySign(
   const seg = encodeURIComponent;
 
   return {
-    async listEnvelopes(profileId) {
-      const res = await call("GET", "/envelopes", profileId);
+    async listEnvelopes(client) {
+      const res = await call("GET", "/envelopes", client);
       const data = (await res.json()) as { envelopes?: PortalEnvelope[] };
       return data.envelopes ?? [];
     },
-    async createSigningLink(profileId, envelopeId) {
-      const res = await call("POST", `/envelopes/${seg(envelopeId)}/signing-link`, profileId, {
-        profileId,
-      });
+    async createSigningLink(client, envelopeId) {
+      const res = await call("POST", `/envelopes/${seg(envelopeId)}/signing-link`, client);
       return ((await res.json()) as { url: string }).url;
     },
-    downloadSignedPdf(profileId, envelopeId, documentId) {
-      return call("GET", `/envelopes/${seg(envelopeId)}/documents/${seg(documentId)}/executed`, profileId);
+    downloadSignedPdf(client, envelopeId, documentId) {
+      return call("GET", `/envelopes/${seg(envelopeId)}/documents/${seg(documentId)}/executed`, client);
     },
-    downloadCertificate(profileId, envelopeId) {
-      return call("GET", `/envelopes/${seg(envelopeId)}/certificate`, profileId);
+    downloadCertificate(client, envelopeId) {
+      return call("GET", `/envelopes/${seg(envelopeId)}/certificate`, client);
     },
   };
 }
@@ -111,20 +121,26 @@ export function splitEnvelopes(envelopes: PortalEnvelope[]) {
 const notFound = () => new Response("Not found", { status: 404 });
 
 /** The user's own envelope, or undefined. This is the ownership check. */
-async function ownEnvelope(api: GraySignPortalApi, userId: string, envelopeId: string) {
-  return (await api.listEnvelopes(userId)).find((e) => e.id === envelopeId);
+async function ownEnvelope(api: GraySignPortalApi, client: PortalClient, envelopeId: string) {
+  return (await api.listEnvelopes(client)).find((e) => e.id === envelopeId);
+}
+
+/** https, or plain http to this machine only (a local GraySign during development). */
+function isSafeLink(link: URL) {
+  const local = link.hostname === "localhost" || link.hostname === "127.0.0.1";
+  return link.protocol === "https:" || (link.protocol === "http:" && local);
 }
 
 /** Mint a signing link for the user and redirect to GraySign's signing page. */
-export async function signRedirect(api: GraySignPortalApi, userId: string, envelopeId: string) {
+export async function signRedirect(api: GraySignPortalApi, client: PortalClient, envelopeId: string) {
   try {
-    const envelope = await ownEnvelope(api, userId, envelopeId);
+    const envelope = await ownEnvelope(api, client, envelopeId);
     if (!envelope || !splitEnvelopes([envelope]).waiting.length) return notFound();
 
-    const link = new URL(await api.createSigningLink(userId, envelopeId));
+    const link = new URL(await api.createSigningLink(client, envelopeId));
     // The token must travel in the fragment only: a query string would reach
     // servers, access logs and Referer headers.
-    if (link.protocol !== "https:" || link.search || link.hash.length < 2) {
+    if (!isSafeLink(link) || link.search || link.hash.length < 2) {
       return new Response("Signing is unavailable right now.", { status: 502 });
     }
     return new Response(null, {
@@ -143,19 +159,19 @@ export async function signRedirect(api: GraySignPortalApi, userId: string, envel
 /** Stream the signed PDF (kind "pdf") or the certificate of completion. */
 export async function downloadForUser(
   api: GraySignPortalApi,
-  userId: string,
+  client: PortalClient,
   envelopeId: string,
   kind: "pdf" | "certificate",
   documentId?: string | null
 ) {
   try {
-    const envelope = await ownEnvelope(api, userId, envelopeId);
+    const envelope = await ownEnvelope(api, client, envelopeId);
     if (!envelope || envelope.status !== "completed") return notFound();
 
     let upstream: Response;
     let filename: string;
     if (kind === "certificate") {
-      upstream = await api.downloadCertificate(userId, envelopeId);
+      upstream = await api.downloadCertificate(client, envelopeId);
       filename = `${envelope.title} - certificate`;
     } else {
       // A document id from the URL only selects among this envelope's own documents.
@@ -163,7 +179,7 @@ export async function downloadForUser(
         ? envelope.documents.find((d) => d.id === documentId)
         : envelope.documents[0];
       if (!doc) return notFound();
-      upstream = await api.downloadSignedPdf(userId, envelopeId, doc.id);
+      upstream = await api.downloadSignedPdf(client, envelopeId, doc.id);
       filename = `${doc.name.replace(/\.pdf$/i, "")} - signed`;
     }
     const safe = filename.replace(/[^\w .()-]+/g, "_").slice(0, 120);
@@ -182,14 +198,19 @@ export async function downloadForUser(
 
 /* ───── Session glue ───── */
 
-/** The integration plus the signed-in user's id, or null when off or signed out. */
-export async function graySignSession(): Promise<{ api: GraySignPortalApi; userId: string } | null> {
+/**
+ * The integration plus the signed-in client, or null when off, signed out, or
+ * the account has no confirmed email (GraySign matches on the email as well).
+ */
+export async function graySignSession(): Promise<{ api: GraySignPortalApi; client: PortalClient } | null> {
   const api = getGraySign();
   if (!api) return null;
   try {
     const supabase = await createClient();
     const { data } = await supabase.auth.getUser();
-    return data.user ? { api, userId: data.user.id } : null;
+    const user = data.user;
+    if (!user?.email || !user.email_confirmed_at) return null;
+    return { api, client: { id: user.id, email: user.email } };
   } catch {
     return null;
   }
@@ -200,7 +221,7 @@ export async function countWaitingForSignature(): Promise<number> {
   const session = await graySignSession();
   if (!session) return 0;
   try {
-    return splitEnvelopes(await session.api.listEnvelopes(session.userId)).waiting.length;
+    return splitEnvelopes(await session.api.listEnvelopes(session.client)).waiting.length;
   } catch {
     return 0;
   }
