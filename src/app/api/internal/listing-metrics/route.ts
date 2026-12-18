@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyListingSyncAuth } from "@/lib/internal-listing-auth";
 import { photoBucket } from "@/lib/yacht-photo-store";
+import type { PhotoBucket } from "@/lib/yacht-photo-store";
 import { getLiveFleet } from "@/lib/fleet-live";
 import type { Vessel } from "@/lib/fleet";
 
@@ -16,13 +17,88 @@ export interface SlugInquiryMetrics {
   last_inquiry_at: string | null;
 }
 
+export interface SlugMetrics extends SlugInquiryMetrics {
+  views: number | null;
+  last_view_at: string | null;
+}
+
 export interface ListingMetricsPayload {
   ok: true;
   total_inquiries: number;
   matched_inquiries: number;
   unmatched_inquiries: number;
-  by_slug: Record<string, SlugInquiryMetrics>;
+  by_slug: Record<string, SlugMetrics>;
+  total_views: number | null;
+  views_tracked_slugs: number;
   captured_at: string;
+}
+
+interface ViewCounterRecord {
+  slug: string;
+  views: number;
+  last_view_at: string | null;
+}
+
+const VIEW_KEY_RE = /^metrics\/views\/([a-z0-9-]{1,80})\.json$/;
+
+/**
+ * Reads every per-slug view counter from R2. Best-effort: a malformed file is
+ * skipped rather than aborting the whole read, and callers decide what to do
+ * if the read fails outright (listing-metrics falls back to null views
+ * rather than failing the inquiry data it already has).
+ */
+export async function loadViewCounters(bucket: PhotoBucket): Promise<Map<string, ViewCounterRecord>> {
+  const result = new Map<string, ViewCounterRecord>();
+  if (typeof bucket.list !== "function") return result;
+
+  const keys: string[] = [];
+  let cursor: string | undefined;
+  // Safety cap at 50 pages (up to 50,000 objects) to prevent runaway loops.
+  for (let page = 0; page < 50; page++) {
+    const listed = await bucket.list({ prefix: "metrics/views/", cursor, limit: 1000 });
+    for (const obj of listed.objects) {
+      if (obj.key.endsWith(".json")) keys.push(obj.key);
+    }
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+
+  const decoder = new TextDecoder();
+  const BATCH = 20;
+  for (let i = 0; i < keys.length; i += BATCH) {
+    const slice = keys.slice(i, i + BATCH);
+    const loaded = await Promise.all(
+      slice.map(async (key): Promise<ViewCounterRecord | null> => {
+        const match = VIEW_KEY_RE.exec(key);
+        if (!match) return null;
+        const slug = match[1];
+        try {
+          const obj = await bucket.get(key);
+          if (!obj) return null;
+          const rawText =
+            typeof obj.text === "function"
+              ? await obj.text()
+              : decoder.decode(await obj.arrayBuffer());
+          const parsed = JSON.parse(rawText) as Record<string, unknown>;
+          if (typeof parsed.views !== "number" || !Number.isFinite(parsed.views) || parsed.views < 0) {
+            return null;
+          }
+          const lastViewAt =
+            typeof parsed.last_view_at === "string" && parsed.last_view_at.trim()
+              ? parsed.last_view_at.trim()
+              : null;
+          return { slug, views: Math.floor(parsed.views), last_view_at: lastViewAt };
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const item of loaded) {
+      if (item) result.set(item.slug, item);
+    }
+  }
+
+  return result;
 }
 
 function normalize(value: string): string {
@@ -80,7 +156,12 @@ export function matchInquiryToSlug(vesselText: string, fleet: Vessel[]): string 
 export function aggregateInquiryMetrics(
   records: InquiryRecordSummary[],
   fleet: Vessel[]
-): Omit<ListingMetricsPayload, "ok" | "captured_at"> {
+): {
+  total_inquiries: number;
+  matched_inquiries: number;
+  unmatched_inquiries: number;
+  by_slug: Record<string, SlugInquiryMetrics>;
+} {
   const bySlug: Record<string, SlugInquiryMetrics> = {};
   let matched = 0;
   let unmatched = 0;
@@ -170,9 +251,52 @@ export async function GET(request: Request) {
     }
 
     const aggregated = aggregateInquiryMetrics(records, fleet);
+
+    // Views are read best-effort: a failure here must not turn an otherwise
+    // healthy inquiries response into a 503. null distinguishes "we tried and
+    // it failed" from "we tried and found nothing" (0).
+    let viewCounters: Map<string, { slug: string; views: number; last_view_at: string | null }> | null = null;
+    try {
+      viewCounters = await loadViewCounters(bucket);
+    } catch (err) {
+      console.error(
+        "[internal/listing-metrics] view counters failed:",
+        err instanceof Error ? err.message : "unknown error"
+      );
+      viewCounters = null;
+    }
+
+    const bySlug: Record<string, SlugMetrics> = {};
+    for (const [slug, metrics] of Object.entries(aggregated.by_slug)) {
+      const view = viewCounters?.get(slug);
+      bySlug[slug] = {
+        ...metrics,
+        views: view ? view.views : null,
+        last_view_at: view ? view.last_view_at : null,
+      };
+    }
+    if (viewCounters) {
+      for (const [slug, view] of viewCounters) {
+        if (bySlug[slug]) continue;
+        bySlug[slug] = {
+          inquiries: 0,
+          last_inquiry_at: null,
+          views: view.views,
+          last_view_at: view.last_view_at,
+        };
+      }
+    }
+
     const payload: ListingMetricsPayload = {
       ok: true,
-      ...aggregated,
+      total_inquiries: aggregated.total_inquiries,
+      matched_inquiries: aggregated.matched_inquiries,
+      unmatched_inquiries: aggregated.unmatched_inquiries,
+      by_slug: bySlug,
+      total_views: viewCounters
+        ? Array.from(viewCounters.values()).reduce((sum, v) => sum + v.views, 0)
+        : null,
+      views_tracked_slugs: viewCounters ? viewCounters.size : 0,
       captured_at: new Date().toISOString(),
     };
 
