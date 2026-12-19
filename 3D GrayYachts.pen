@@ -7935,7 +7935,7 @@
           "id": "lMGHt",
           "name": "Services Section",
           "width": 1440,
-          "height": 1628,
+          "height": 1412,
           "fill": "$--gy-navy",
           "layout": "none",
           "children": [
@@ -8545,125 +8545,6 @@
                           "letterSpacing": 2
                         }
                       ]
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "type": "rectangle",
-              "id": "ypygj",
-              "x": 660,
-              "y": 1348,
-              "name": "statsDivider",
-              "fill": "$--gy-gold-dim",
-              "width": 120,
-              "height": 1
-            },
-            {
-              "type": "frame",
-              "id": "cBjW5",
-              "x": 80,
-              "y": 1405,
-              "name": "statsRow",
-              "width": 1280,
-              "gap": 80,
-              "padding": [
-                20,
-                0
-              ],
-              "justifyContent": "center",
-              "children": [
-                {
-                  "type": "frame",
-                  "id": "u4Zul",
-                  "name": "stat1",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "alignItems": "center",
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "JBvMJ",
-                      "name": "stat1Num",
-                      "fill": "$--gy-gold",
-                      "content": "$250M+",
-                      "fontFamily": "Cormorant Garamond",
-                      "fontSize": 36,
-                      "fontWeight": "300"
-                    },
-                    {
-                      "type": "text",
-                      "id": "dFYii",
-                      "name": "stat1Label",
-                      "fill": "$--gy-text-muted",
-                      "content": "VESSELS REPRESENTED",
-                      "fontFamily": "Inter",
-                      "fontSize": 9,
-                      "fontWeight": "500",
-                      "letterSpacing": 3
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "2qAMs",
-                  "name": "stat2",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "alignItems": "center",
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "GD5XJ",
-                      "name": "stat2Num",
-                      "fill": "$--gy-gold",
-                      "content": "15+",
-                      "fontFamily": "Cormorant Garamond",
-                      "fontSize": 36,
-                      "fontWeight": "300"
-                    },
-                    {
-                      "type": "text",
-                      "id": "vDGkR",
-                      "name": "stat2Label",
-                      "fill": "$--gy-text-muted",
-                      "content": "YEARS EXPERIENCE",
-                      "fontFamily": "Inter",
-                      "fontSize": 9,
-                      "fontWeight": "500",
-                      "letterSpacing": 3
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "GdlQh",
-                  "name": "stat3",
-                  "layout": "vertical",
-                  "gap": 8,
-                  "alignItems": "center",
-                  "children": [
-                    {
-                      "type": "text",
-                      "id": "h2Wt4",
-                      "name": "stat3Num",
-                      "fill": "$--gy-gold",
-                      "content": "PNW",
-                      "fontFamily": "Cormorant Garamond",
-                      "fontSize": 36,
-                      "fontWeight": "300"
-                    },
-                    {
-                      "type": "text",
-                      "id": "B31yw",
-                      "name": "stat3Label",
-                      "fill": "$--gy-text-muted",
-                      "content": "EXCLUSIVE TERRITORY",
-                      "fontFamily": "Inter",
-                      "fontSize": 9,
-                      "fontWeight": "500",
-                      "letterSpacing": 3
                     }
                   ]
                 }
@@ -16731,7 +16612,7 @@
                       "fill": "$--gy-text-muted",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "content": "Specializing in comprehensive yacht coverage with over 15 years of experience in marine insurance. Expert in hull, liability, and crew protection policies tailored to Pacific Northwest waters.",
+                      "content": "Specializing in comprehensive yacht coverage with deep experience in marine insurance. Expert in hull, liability, and crew protection policies tailored to Pacific Northwest waters.",
                       "lineHeight": 1.6,
                       "textAlign": "center",
                       "fontFamily": "Inter",
@@ -17457,7 +17338,7 @@
                       "fill": "$--gy-text-muted",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "content": "Specializing in comprehensive yacht hull coverage, P&I liability, and high-value vessel policies. 15+ years protecting Pacific Northwest boaters.",
+                      "content": "Specializing in comprehensive yacht hull coverage, P&I liability, and high-value vessel policies. Protecting Pacific Northwest boaters.",
                       "lineHeight": 1.5,
                       "textAlign": "center",
                       "fontFamily": "Inter",

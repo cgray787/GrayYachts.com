@@ -15,7 +15,7 @@ const agents = [
     role: "Senior Marine Insurance Advisor",
     company: "Pacific Maritime Insurance Group",
     description:
-      "Specializing in yacht hull coverage and P&I liability for vessels 30ft and above. Over 15 years of experience insuring Pacific Northwest pleasure craft and charter yachts.",
+      "Specializing in yacht hull coverage and P&I liability for vessels 30ft and above. Experienced insuring Pacific Northwest pleasure craft and charter yachts.",
     phone: "(206) 555-0142",
     email: "mtorres@pacificmarine.com",
     initials: "MT",

@@ -36,18 +36,6 @@ const stagger = {
   visible: { transition: { staggerChildren: 0.12 } },
 };
 
-/* ------------------------------------------------------------------ */
-/*  Data                                                               */
-/* ------------------------------------------------------------------ */
-
-const stats = [
-  { value: "$250M+", label: "VESSELS REPRESENTED" },
-  { value: "15+", label: "YEARS EXPERIENCE" },
-  { value: "PNW", label: "EXCLUSIVE TERRITORY" },
-];
-
-
-
 /* ================================================================== */
 /*  PAGE                                                               */
 /* ================================================================== */
@@ -205,7 +193,7 @@ export default function HomePage() {
       {/* ============================================================ */}
       <section
         id="fleet"
-        className="border-y border-border bg-bg-secondary py-28 px-6 lg:px-12"
+        className="border-t border-border bg-bg-secondary py-28 px-6 lg:px-12"
       >
         <motion.div
           initial="hidden"
@@ -231,35 +219,6 @@ export default function HomePage() {
               EXPLORE FULL FLEET <ArrowRight size={14} />
             </Link>
           </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ============================================================ */}
-      {/*  STATS                                                       */}
-      {/* ============================================================ */}
-      <section className="border-y border-border bg-bg-secondary py-24 px-6 lg:px-12">
-        <motion.div
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.3 }}
-          variants={stagger}
-          className="mx-auto grid max-w-5xl gap-12 sm:grid-cols-3"
-        >
-          {stats.map((stat, i) => (
-            <motion.div
-              key={stat.label}
-              variants={fadeUp}
-              custom={i}
-              className="text-center"
-            >
-              <p className="font-[family-name:var(--font-cormorant)] text-5xl font-light text-text-primary md:text-6xl">
-                {stat.value}
-              </p>
-              <p className="mt-3 text-[10px] tracking-[0.3em] text-text-secondary">
-                {stat.label}
-              </p>
-            </motion.div>
-          ))}
         </motion.div>
       </section>
 
@@ -333,7 +292,7 @@ export default function HomePage() {
             custom={4}
             className="mt-6 text-sm leading-relaxed text-text-secondary"
           >
-            With over fifteen years navigating the Pacific Northwest marine
+            Navigating the Pacific Northwest marine
             market, Connor Gray brings an unmatched combination of market
             knowledge, cinematic marketing capability, and white-glove client
             service to every engagement. Whether you&apos;re listing a vessel or
