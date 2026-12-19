@@ -1,5 +1,6 @@
 import { Sidebar } from "@/components/portal/sidebar";
 import { createClient } from "@/lib/supabase/server";
+import { isGraySignEnabled } from "@/lib/graysign/server";
 
 export default async function PortalLayout({
   children,
@@ -34,7 +35,7 @@ export default async function PortalLayout({
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar profile={profile} />
+      <Sidebar profile={profile} contractsEnabled={isGraySignEnabled()} />
       <main className="flex-1 overflow-y-auto p-4 pt-16 sm:p-8 sm:pt-16 lg:ml-60 lg:pt-8">{children}</main>
     </div>
   );

@@ -1,0 +1,111 @@
+import { notFound, redirect } from "next/navigation";
+import {
+  graySignSession,
+  isGraySignEnabled,
+  splitEnvelopes,
+  type PortalEnvelope,
+} from "@/lib/graysign/server";
+
+export const dynamic = "force-dynamic";
+
+const heading = "font-[family-name:var(--font-cormorant)] font-semibold text-text-primary";
+const card = "rounded-xl border border-border bg-bg-card p-5";
+const goldButton =
+  "rounded-lg bg-gold px-5 py-2.5 text-sm font-medium text-bg-primary transition-colors hover:bg-gold-hover";
+const quietButton =
+  "rounded-lg border border-border px-4 py-2 text-sm font-medium text-text-primary transition-colors hover:border-gold hover:text-gold";
+
+function day(value?: string) {
+  if (!value) return "";
+  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+export default async function ContractsPage() {
+  if (!isGraySignEnabled()) notFound();
+  const session = await graySignSession();
+  if (!session) redirect("/login");
+
+  let envelopes: PortalEnvelope[] | null = null;
+  try {
+    envelopes = await session.api.listEnvelopes(session.client);
+  } catch {
+    // GraySign unreachable: say so below rather than failing the page.
+  }
+  const { waiting, completed } = splitEnvelopes(envelopes ?? []);
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <h1 className={`${heading} text-3xl`}>Contracts</h1>
+      <p className="mt-1 mb-8 text-sm text-text-secondary">Documents from Gray Yachts for your signature</p>
+
+      {envelopes === null ? (
+        <p className={`${card} text-sm text-text-secondary`}>
+          Your contracts can&apos;t be loaded right now. Please try again in a few minutes.
+        </p>
+      ) : waiting.length + completed.length === 0 ? (
+        <p className={`${card} text-sm text-text-secondary`}>You have no contracts yet.</p>
+      ) : (
+        <div className="space-y-10">
+          {waiting.length > 0 && (
+            <section>
+              <h2 className={`${heading} mb-4 text-xl`}>Waiting for your signature</h2>
+              <ul className="space-y-3">
+                {waiting.map((e) => (
+                  <li key={e.id} className={`${card} flex flex-wrap items-center justify-between gap-4`}>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
+                      <p className="mt-1 text-xs text-text-secondary">
+                        Sent by {e.senderName ?? "Gray Yachts"}
+                        {e.sentAt ? ` · ${day(e.sentAt)}` : ""}
+                      </p>
+                    </div>
+                    <form method="post" action={`/portal/contracts/${e.id}/sign`} target="_blank">
+                      <button type="submit" className={goldButton}>
+                        Review &amp; Sign
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {completed.length > 0 && (
+            <section>
+              <h2 className={`${heading} mb-4 text-xl`}>Completed</h2>
+              <ul className="space-y-3">
+                {completed.map((e) => (
+                  <li key={e.id} className={`${card} flex flex-wrap items-center justify-between gap-4`}>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
+                      <p className="mt-1 text-xs text-text-secondary">
+                        Completed{e.completedAt ? ` ${day(e.completedAt)}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {e.documents.map((d) => (
+                        <a
+                          key={d.id}
+                          href={`/portal/contracts/${e.id}/signed-pdf?doc=${d.id}`}
+                          className={quietButton}
+                          title={d.name}
+                        >
+                          Download signed PDF
+                        </a>
+                      ))}
+                      {e.certificateAvailable && (
+                        <a href={`/portal/contracts/${e.id}/certificate`} className={quietButton}>
+                          Certificate
+                        </a>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
