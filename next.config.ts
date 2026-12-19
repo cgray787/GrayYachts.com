@@ -53,6 +53,13 @@ if (!URL_RE.test(resolvedUrl) || !JWT_RE.test(resolvedKey)) {
 const nextConfig: NextConfig = {
   // /valuation is an ad-friendly alias for the seller landing page, which is
   // the static file public/sell.html served at /sell.
+  // /sell-preview is public/sell-preview.html. Cloudflare's asset handler
+  // serves that file at /sell-preview the same way public/sell.html is /sell.
+  // This rewrite is what makes `next dev` do the same. It is not linked from
+  // nav, not listed in the sitemap, and the page itself is noindex.
+  async rewrites() {
+    return [{ source: "/sell-preview", destination: "/sell-preview.html" }];
+  },
   async redirects() {
     return [
       { source: "/valuation", destination: "/sell", permanent: false },
