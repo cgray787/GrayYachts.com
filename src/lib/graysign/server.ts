@@ -40,14 +40,27 @@ export interface GraySignPortalApi {
   listEnvelopes(client: PortalClient): Promise<PortalEnvelope[]>;
   /** Returns GraySign's own signing page URL with the one-time token in the fragment. */
   createSigningLink(client: PortalClient, envelopeId: string): Promise<string>;
-  downloadSignedPdf(client: PortalClient, envelopeId: string, documentId: string): Promise<Response>;
-  downloadCertificate(client: PortalClient, envelopeId: string): Promise<Response>;
+  downloadSignedPdf(client: PortalClient, envelopeId: string, documentId: string): Promise<PdfFile>;
+  downloadCertificate(client: PortalClient, envelopeId: string): Promise<PdfFile>;
+}
+
+/** A downloaded file, read in full exactly once. */
+export interface PdfFile {
+  bytes: Uint8Array;
 }
 
 export class GraySignError extends Error {
   constructor(public status: number) {
     // Deliberately no response body: it could quote a link or a token.
     super(`GraySign request failed (${status})`);
+  }
+}
+
+/** The file GraySign sent is larger than MAX_DOWNLOAD_BYTES; nothing of it is served. */
+export class GraySignFileTooLargeError extends GraySignError {
+  constructor() {
+    super(502);
+    this.message = "GraySign file exceeds the download size limit";
   }
 }
 
@@ -66,6 +79,51 @@ export interface GraySignTimeouts {
 }
 
 export const DEFAULT_TIMEOUTS: GraySignTimeouts = { json: 10_000, download: 60_000 };
+
+/** Largest file the portal will relay: 30 MiB (GraySign caps uploads at 25 MB). Bounds Worker memory. */
+export const MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Read a response body into one buffer, never holding more than `max` bytes.
+ * A declared Content-Length over the cap is refused before any byte is read;
+ * an undeclared body is counted while reading and cancelled at the cap. An
+ * abort (the deadline) also cancels the read.
+ */
+async function readCapped(res: Response, max: number, signal: AbortSignal): Promise<Uint8Array> {
+  const declared = res.headers.get("Content-Length");
+  if (declared !== null && Number(declared) > max) {
+    await res.body?.cancel().catch(() => {});
+    throw new GraySignFileTooLargeError();
+  }
+  if (!res.body) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const stop = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        throw new GraySignFileTooLargeError();
+      }
+      chunks.push(value);
+    }
+    if (chunks.length === 1) return chunks[0];
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 /**
  * Run `work` under one deadline. When it passes, the request is aborted and
@@ -94,7 +152,8 @@ async function withDeadline<T>(ms: number, work: (signal: AbortSignal) => Promis
 export function getGraySign(
   env: Env = process.env,
   fetchImpl: typeof fetch = fetch,
-  timeouts: GraySignTimeouts = DEFAULT_TIMEOUTS
+  timeouts: GraySignTimeouts = DEFAULT_TIMEOUTS,
+  maxDownloadBytes: number = MAX_DOWNLOAD_BYTES
 ): GraySignPortalApi | null {
   const base = env.GRAYSIGN_API_URL?.replace(/\/+$/, "");
   const token = env.GRAYSIGN_API_TOKEN;
@@ -129,20 +188,14 @@ export function getGraySign(
   }
 
   /**
-   * A PDF download, read in full inside the download deadline. The caller gets
-   * a complete in-memory Response with its real Content-Length, never a stream
-   * that could be cut off after the portal has answered 200.
+   * A PDF download, read in full (up to maxDownloadBytes) inside the download
+   * deadline, so the portal never answers 200 with a stream that could be cut
+   * off later.
    */
-  function download(path: string, client: PortalClient): Promise<Response> {
+  function download(path: string, client: PortalClient): Promise<PdfFile> {
     return withDeadline(timeouts.download, async (signal) => {
       const res = await request("GET", path, client, signal);
-      const bytes = await res.arrayBuffer();
-      return new Response(bytes, {
-        headers: {
-          "Content-Type": res.headers.get("Content-Type") ?? "application/pdf",
-          "Content-Length": String(bytes.byteLength),
-        },
-      });
+      return { bytes: await readCapped(res, maxDownloadBytes, signal) };
     });
   }
   const seg = encodeURIComponent;
@@ -217,8 +270,9 @@ export async function signRedirect(api: GraySignPortalApi, client: PortalClient,
 
 /**
  * Serve the signed PDF (kind "pdf") or the certificate of completion. The file
- * is read in full before answering, so a 200 always carries the whole file
- * with its Content-Length; a GraySign timeout answers 504 instead.
+ * is read in full (once, by the client) before answering, so a 200 always
+ * carries the whole file with its Content-Length. A GraySign timeout answers
+ * 504 and a file over MAX_DOWNLOAD_BYTES answers 502, with no PDF headers.
  */
 export async function downloadForUser(
   api: GraySignPortalApi,
@@ -231,7 +285,7 @@ export async function downloadForUser(
     const envelope = await ownEnvelope(api, client, envelopeId);
     if (!envelope || envelope.status !== "completed") return notFound();
 
-    let upstream: Response;
+    let upstream: PdfFile;
     let filename: string;
     if (kind === "certificate") {
       upstream = await api.downloadCertificate(client, envelopeId);
@@ -246,9 +300,8 @@ export async function downloadForUser(
       filename = `${doc.name.replace(/\.pdf$/i, "")} - signed`;
     }
     const safe = filename.replace(/[^\w .()-]+/g, "_").slice(0, 120);
-    // Already in memory for the real client; this also buffers a mock's stream.
-    const bytes = await upstream.arrayBuffer();
-    return new Response(bytes, {
+    const { bytes } = upstream; // Already read by the client: not copied again.
+    return new Response(bytes as Uint8Array<ArrayBuffer>, {
       headers: {
         "Content-Type": "application/pdf",
         "Content-Length": String(bytes.byteLength),
@@ -258,6 +311,12 @@ export async function downloadForUser(
       },
     });
   } catch (err) {
+    if (err instanceof GraySignFileTooLargeError) {
+      return new Response("This document is too large to download here. Please contact Gray Yachts.", {
+        status: 502,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
     if (err instanceof GraySignError && err.status === 504) {
       return new Response("The document is taking too long to load. Please try again.", {
         status: 504,

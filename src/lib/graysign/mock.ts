@@ -25,7 +25,7 @@ export function createMockGraySign(recipients: MockRecipient[]) {
   };
   const record = (method: string, client: PortalClient, envelopeId?: string) =>
     calls.push({ method, profileId: client.id, email: client.email, envelopeId });
-  const pdf = (text: string) => new Response(text, { headers: { "Content-Type": "application/pdf" } });
+  const pdf = (text: string) => ({ bytes: new TextEncoder().encode(text) });
 
   const api: GraySignPortalApi = {
     async listEnvelopes(client) {

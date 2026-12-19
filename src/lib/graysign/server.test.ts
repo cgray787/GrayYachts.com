@@ -9,6 +9,9 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import {
+  DEFAULT_TIMEOUTS,
+  GraySignFileTooLargeError,
+  MAX_DOWNLOAD_BYTES,
   countWaitingForSignature,
   downloadForUser,
   getGraySign,
@@ -170,9 +173,8 @@ describe("timeouts", () => {
     const api = getGraySign(ENV, fakeServer(() => slowBody(6, 3_000)))!;
     const pending = api.downloadCertificate(USER_A, "a-done");
     await vi.advanceTimersByTimeAsync(19_000);
-    const res = await pending;
-    expect(res.headers.get("Content-Length")).toBe(String(PDF_SIZE));
-    expect((await res.arrayBuffer()).byteLength).toBe(PDF_SIZE);
+    const file = await pending;
+    expect(file.bytes.byteLength).toBe(PDF_SIZE);
   });
 
   it("a JSON body that stalls after the headers times out at 10 s", async () => {
@@ -217,6 +219,102 @@ describe("timeouts", () => {
     expect(res.status).toBe(504);
     expect(res.headers.get("Content-Type")).not.toBe("application/pdf");
     expect(res.headers.get("Content-Disposition")).toBeNull();
+  });
+});
+
+describe("download size limit", () => {
+  const ENV = { GRAYSIGN_API_URL: "https://api.example.test", GRAYSIGN_API_TOKEN: API_TOKEN };
+  const MiB = 1024 * 1024;
+
+  it("is 30 MiB by default", () => {
+    expect(MAX_DOWNLOAD_BYTES).toBe(30 * MiB);
+  });
+
+  /** An endless body of 1 MiB chunks; records how many were pulled and whether it was cancelled. */
+  function endlessBody() {
+    const stats = { pulls: 0, cancelled: false };
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          stats.pulls += 1;
+          controller.enqueue(new Uint8Array(MiB));
+        },
+        cancel() {
+          stats.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    return { stream, stats };
+  }
+
+  function serverWith(pdf: () => Response) {
+    return (async (input: URL | string) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/envelopes")) return Response.json({ envelopes: [done("a-done")] });
+      return pdf();
+    }) as unknown as typeof fetch;
+  }
+
+  it("cuts off an oversized body sent WITHOUT Content-Length at the cap: 502, no PDF headers, reader cancelled", async () => {
+    const { stream, stats } = endlessBody();
+    const api = getGraySign(ENV, serverWith(() => new Response(stream, { headers: { "Content-Type": "application/pdf" } })))!;
+
+    const res = await downloadForUser(api, USER_A, "a-done", "pdf");
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get("Content-Type")).not.toBe("application/pdf");
+    expect(res.headers.get("Content-Disposition")).toBeNull();
+    expect(res.headers.get("Content-Length")).not.toBe(String(30 * MiB));
+    expect(stats.cancelled).toBe(true);
+    expect(stats.pulls).toBe(31); // Stopped at the first chunk past 30 MiB.
+  });
+
+  it("the client itself rejects the oversized body with a clear error", async () => {
+    const { stream, stats } = endlessBody();
+    const api = getGraySign(ENV, serverWith(() => new Response(stream)), DEFAULT_TIMEOUTS, 3 * MiB)!;
+    await expect(api.downloadCertificate(USER_A, "a-done")).rejects.toThrow(GraySignFileTooLargeError);
+    expect(stats).toEqual({ pulls: 4, cancelled: true });
+  });
+
+  it("refuses a declared Content-Length over the cap before reading any of the body", async () => {
+    const { stream, stats } = endlessBody();
+    const api = getGraySign(
+      ENV,
+      serverWith(() => new Response(stream, { headers: { "Content-Type": "application/pdf", "Content-Length": String(40 * MiB) } }))
+    )!;
+
+    const res = await downloadForUser(api, USER_A, "a-done", "certificate");
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get("Content-Disposition")).toBeNull();
+    expect(stats.pulls).toBe(0);
+    expect(stats.cancelled).toBe(true);
+  });
+
+  it("a normal multi-chunk file under the cap still arrives intact with its real length", async () => {
+    const size = 2 * MiB + 123;
+    const source = new Uint8Array(size).map((_, i) => i % 251);
+    const api = getGraySign(
+      ENV,
+      serverWith(() => {
+        let at = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (at >= size) return controller.close();
+            controller.enqueue(source.slice(at, at + 500_000));
+            at += 500_000;
+          },
+        });
+        return new Response(stream, { headers: { "Content-Type": "application/pdf" } });
+      })
+    )!;
+
+    const res = await downloadForUser(api, USER_A, "a-done", "pdf");
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Length")).toBe(String(size));
+    expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from(source))).toBe(true);
   });
 });
 
@@ -352,8 +450,10 @@ describe("routes take the user from the session, not the request", () => {
       try {
         if (!envelopeId) return Response.json({ envelopes: await api.listEnvelopes(profileId) });
         if (url.pathname.endsWith("/signing-link")) return Response.json({ url: await api.createSigningLink(profileId, envelopeId) });
-        if (url.pathname.endsWith("/certificate")) return await api.downloadCertificate(profileId, envelopeId);
-        return await api.downloadSignedPdf(profileId, envelopeId, documentId);
+        const file = url.pathname.endsWith("/certificate")
+          ? await api.downloadCertificate(profileId, envelopeId)
+          : await api.downloadSignedPdf(profileId, envelopeId, documentId);
+        return new Response(file.bytes as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": "application/pdf" } });
       } catch {
         return new Response("{}", { status: 404 });
       }
