@@ -9,7 +9,7 @@ client portal. It is **off by default** and stays off until two settings exist.
 |---|---|
 | `src/lib/graysign/server.ts` | Server-only GraySign client, the ownership checks, the redirect and download logic. |
 | `src/lib/graysign/mock.ts` | In-memory GraySign for tests. |
-| `src/lib/graysign/server.test.ts` | Tests: off switch, user scoping, redirect, download 404s. |
+| `src/lib/graysign/server.test.ts` | Tests: off switch, user scoping, redirect, download 404s, timeouts (10 s JSON, 60 s full-body PDF download, 504 on overrun). |
 | `src/app/(portal)/portal/contracts/page.tsx` | "Contracts": "Waiting for your signature" and "Completed". |
 | `.../contracts/[id]/sign/route.ts` | `POST`. Mints a signing link for the signed-in client and redirects to GraySign's signing page. |
 | `.../contracts/[id]/signed-pdf/route.ts` | `GET`. Streams the signed PDF (`?doc=` picks one of the envelope's own documents). |

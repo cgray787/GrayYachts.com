@@ -57,16 +57,51 @@ export function isGraySignEnabled(env: Env = process.env): boolean {
   return Boolean(env.GRAYSIGN_API_URL && env.GRAYSIGN_API_TOKEN);
 }
 
+/** Deadlines in ms. Each one covers the whole exchange: headers and the full body. */
+export interface GraySignTimeouts {
+  /** JSON calls: the envelope list and the signing link. */
+  json: number;
+  /** PDF downloads: the signed document and the certificate. */
+  download: number;
+}
+
+export const DEFAULT_TIMEOUTS: GraySignTimeouts = { json: 10_000, download: 60_000 };
+
+/**
+ * Run `work` under one deadline. When it passes, the request is aborted and
+ * the promise rejects with GraySignError(504), even if `work` ignores the
+ * signal (a stalled body read). The timer is always cleared.
+ */
+async function withDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Reject first so the 504 wins the race over the abort error.
+      reject(new GraySignError(504));
+      controller.abort();
+    }, ms);
+  });
+  const running = work(controller.signal);
+  running.catch(() => {}); // Its late abort error after a timeout is not unhandled.
+  try {
+    return await Promise.race([running, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function getGraySign(
   env: Env = process.env,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  timeouts: GraySignTimeouts = DEFAULT_TIMEOUTS
 ): GraySignPortalApi | null {
   const base = env.GRAYSIGN_API_URL?.replace(/\/+$/, "");
   const token = env.GRAYSIGN_API_TOKEN;
   if (!base || !token) return null;
 
   // GET sends the client's id as ?profileId=, POST as { profileId }.
-  async function call(method: "GET" | "POST", path: string, client: PortalClient) {
+  async function request(method: "GET" | "POST", path: string, client: PortalClient, signal: AbortSignal) {
     const url = new URL(`${base}/api/v1/portal${path}`);
     if (method === "GET") url.searchParams.set("profileId", client.id);
     const res = await fetchImpl(url, {
@@ -79,28 +114,52 @@ export function getGraySign(
       },
       body: method === "POST" ? JSON.stringify({ profileId: client.id }) : undefined,
       cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      signal,
     });
     if (!res.ok) throw new GraySignError(res.status);
     return res;
+  }
+
+  /** A JSON call: headers and the parsed body inside the json deadline. */
+  function callJson<T>(method: "GET" | "POST", path: string, client: PortalClient): Promise<T> {
+    return withDeadline(timeouts.json, async (signal) => {
+      const res = await request(method, path, client, signal);
+      return (await res.json()) as T;
+    });
+  }
+
+  /**
+   * A PDF download, read in full inside the download deadline. The caller gets
+   * a complete in-memory Response with its real Content-Length, never a stream
+   * that could be cut off after the portal has answered 200.
+   */
+  function download(path: string, client: PortalClient): Promise<Response> {
+    return withDeadline(timeouts.download, async (signal) => {
+      const res = await request("GET", path, client, signal);
+      const bytes = await res.arrayBuffer();
+      return new Response(bytes, {
+        headers: {
+          "Content-Type": res.headers.get("Content-Type") ?? "application/pdf",
+          "Content-Length": String(bytes.byteLength),
+        },
+      });
+    });
   }
   const seg = encodeURIComponent;
 
   return {
     async listEnvelopes(client) {
-      const res = await call("GET", "/envelopes", client);
-      const data = (await res.json()) as { envelopes?: PortalEnvelope[] };
+      const data = await callJson<{ envelopes?: PortalEnvelope[] }>("GET", "/envelopes", client);
       return data.envelopes ?? [];
     },
     async createSigningLink(client, envelopeId) {
-      const res = await call("POST", `/envelopes/${seg(envelopeId)}/signing-link`, client);
-      return ((await res.json()) as { url: string }).url;
+      return (await callJson<{ url: string }>("POST", `/envelopes/${seg(envelopeId)}/signing-link`, client)).url;
     },
     downloadSignedPdf(client, envelopeId, documentId) {
-      return call("GET", `/envelopes/${seg(envelopeId)}/documents/${seg(documentId)}/executed`, client);
+      return download(`/envelopes/${seg(envelopeId)}/documents/${seg(documentId)}/executed`, client);
     },
     downloadCertificate(client, envelopeId) {
-      return call("GET", `/envelopes/${seg(envelopeId)}/certificate`, client);
+      return download(`/envelopes/${seg(envelopeId)}/certificate`, client);
     },
   };
 }
@@ -156,7 +215,11 @@ export async function signRedirect(api: GraySignPortalApi, client: PortalClient,
   }
 }
 
-/** Stream the signed PDF (kind "pdf") or the certificate of completion. */
+/**
+ * Serve the signed PDF (kind "pdf") or the certificate of completion. The file
+ * is read in full before answering, so a 200 always carries the whole file
+ * with its Content-Length; a GraySign timeout answers 504 instead.
+ */
 export async function downloadForUser(
   api: GraySignPortalApi,
   client: PortalClient,
@@ -183,15 +246,24 @@ export async function downloadForUser(
       filename = `${doc.name.replace(/\.pdf$/i, "")} - signed`;
     }
     const safe = filename.replace(/[^\w .()-]+/g, "_").slice(0, 120);
-    return new Response(upstream.body, {
+    // Already in memory for the real client; this also buffers a mock's stream.
+    const bytes = await upstream.arrayBuffer();
+    return new Response(bytes, {
       headers: {
         "Content-Type": "application/pdf",
+        "Content-Length": String(bytes.byteLength),
         "Content-Disposition": `attachment; filename="${safe}.pdf"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof GraySignError && err.status === 504) {
+      return new Response("The document is taking too long to load. Please try again.", {
+        status: 504,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
     return notFound();
   }
 }

@@ -119,6 +119,107 @@ describe("HTTP client", () => {
   });
 });
 
+describe("timeouts", () => {
+  const ENV = { GRAYSIGN_API_URL: "https://api.example.test", GRAYSIGN_API_TOKEN: API_TOKEN };
+  const PDF_SIZE = 6 * 64 * 1024;
+
+  /** A body that sends `chunks` chunks of 64 KiB, one every `everyMs`, then closes (or never closes). */
+  function slowBody(chunks: number, everyMs: number, close = true) {
+    let sent = 0;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (sent === chunks) {
+          if (close) controller.close();
+          else await new Promise(() => {}); // Stalls forever.
+          return;
+        }
+        await new Promise((r) => setTimeout(r, everyMs));
+        controller.enqueue(new Uint8Array(64 * 1024).fill(sent + 1));
+        sent += 1;
+      },
+    });
+  }
+
+  /** Fake GraySign: JSON list of one completed envelope; downloads use `pdfBody`. */
+  function fakeServer(pdfBody: () => ReadableStream<Uint8Array>) {
+    return (async (input: URL | string) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/envelopes")) return Response.json({ envelopes: [done("a-done")] });
+      return new Response(pdfBody(), { headers: { "Content-Type": "application/pdf" } });
+    }) as unknown as typeof fetch;
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("a download whose body takes 30 s (past the 10 s JSON deadline) arrives whole, with its real length", async () => {
+    const api = getGraySign(ENV, fakeServer(() => slowBody(6, 5_000)))!;
+    const pending = downloadForUser(api, USER_A, "a-done", "pdf");
+    await vi.advanceTimersByTimeAsync(31_000);
+    const res = await pending;
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Length")).toBe(String(PDF_SIZE));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(bytes.byteLength).toBe(PDF_SIZE);
+    for (let i = 0; i < 6; i++) expect(bytes[i * 64 * 1024]).toBe(i + 1);
+    expect(vi.getTimerCount()).toBe(0); // The deadline timer was cleared.
+  });
+
+  it("a certificate download is read in full by the API client itself", async () => {
+    const api = getGraySign(ENV, fakeServer(() => slowBody(6, 3_000)))!;
+    const pending = api.downloadCertificate(USER_A, "a-done");
+    await vi.advanceTimersByTimeAsync(19_000);
+    const res = await pending;
+    expect(res.headers.get("Content-Length")).toBe(String(PDF_SIZE));
+    expect((await res.arrayBuffer()).byteLength).toBe(PDF_SIZE);
+  });
+
+  it("a JSON body that stalls after the headers times out at 10 s", async () => {
+    const stalled = (async () =>
+      new Response(slowBody(0, 0, false), { headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+    const api = getGraySign(ENV, stalled)!;
+    const pending = api.listEnvelopes(USER_A);
+    const outcome = expect(pending).rejects.toThrow("GraySign request failed (504)");
+    await vi.advanceTimersByTimeAsync(9_999);
+    let settled = false;
+    pending.catch(() => {}).finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    await outcome;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("aborts the upstream request when the deadline passes", async () => {
+    let signal: AbortSignal | undefined;
+    const hanging = (async (_: URL | string, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const api = getGraySign(ENV, hanging)!;
+    const outcome = expect(api.listEnvelopes(USER_A)).rejects.toThrow("(504)");
+    await vi.advanceTimersByTimeAsync(10_001);
+    await outcome;
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("a PDF body that stalls past the 60 s download deadline gives 504, never a partial 200", async () => {
+    const api = getGraySign(ENV, fakeServer(() => slowBody(2, 1_000, false)))!;
+    const pending = downloadForUser(api, USER_A, "a-done", "pdf");
+    await vi.advanceTimersByTimeAsync(59_000);
+    let settled = false;
+    pending.finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false); // Still inside the deadline: nothing has been answered yet.
+    await vi.advanceTimersByTimeAsync(2_000);
+    const res = await pending;
+    expect(res.status).toBe(504);
+    expect(res.headers.get("Content-Type")).not.toBe("application/pdf");
+    expect(res.headers.get("Content-Disposition")).toBeNull();
+  });
+});
+
 describe("lists", () => {
   it("splits into waiting and completed, hiding drafts, voided and not-yet-my-turn", () => {
     const { waiting, completed } = splitEnvelopes([
