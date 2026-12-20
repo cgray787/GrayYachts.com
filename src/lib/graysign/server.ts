@@ -13,6 +13,7 @@
 // The four /portal/* routes and the service sign-in are GraySign's own; see
 // docs/graysign-portal.md.
 
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createClient } from "@/lib/supabase/server";
 
 export interface PortalEnvelope {
@@ -163,7 +164,7 @@ export function getGraySign(
   async function request(method: "GET" | "POST", path: string, client: PortalClient, signal: AbortSignal) {
     const url = new URL(`${base}/api/v1/portal${path}`);
     if (method === "GET") url.searchParams.set("profileId", client.id);
-    const res = await fetchImpl(url, {
+    const res = await (await transport())(url, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -199,6 +200,31 @@ export function getGraySign(
     });
   }
   const seg = encodeURIComponent;
+
+  /**
+   * grayyachts-com and graysign-api are Workers on the same Cloudflare
+   * account, and a plain fetch from one to the other's custom domain
+   * (sign.grayyachts.com) does not arrive: the Command Center hit exactly
+   * this (502 "could not be reached", fixed there with a service binding,
+   * claude-os cbc7324). So every call goes through the GRAYSIGN_API service
+   * binding (wrangler.jsonc) when the Worker has one. A caller-supplied
+   * fetch (tests) is always used as given; without the binding (next dev,
+   * vitest) the global fetch is used as before.
+   */
+  async function transport(): Promise<typeof fetch> {
+    if (fetchImpl !== fetch) return fetchImpl;
+    try {
+      const { env } = await getCloudflareContext({ async: true });
+      const service = (env as unknown as Record<string, unknown>).GRAYSIGN_API as { fetch?: unknown } | undefined;
+      if (service && typeof service.fetch === "function") {
+        const bound = service as { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+        return ((input: RequestInfo | URL, init?: RequestInit) => bound.fetch(input, init)) as typeof fetch;
+      }
+    } catch {
+      // Not running on Cloudflare Workers: use the global fetch.
+    }
+    return fetchImpl;
+  }
 
   return {
     async listEnvelopes(client) {
