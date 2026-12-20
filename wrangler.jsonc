@@ -3,6 +3,10 @@
   "main": "newsletter-worker.ts",
   "compatibility_date": "2025-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // GraySign (sign.grayyachts.com) is another Worker on this account; a plain
+  // fetch to it from here does not arrive, so the portal's GraySign calls go
+  // through this service binding (src/lib/graysign/server.ts).
+  "services": [{ "binding": "GRAYSIGN_API", "service": "graysign-api" }],
   "workers_dev": true,
   "ai": { "binding": "AI" },
   // Resizes newsletter media (src/lib/newsletter/resize.ts); /cdn-cgi/image is not enabled on the zone.
