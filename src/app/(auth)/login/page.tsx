@@ -202,15 +202,12 @@ function LoginForm() {
                 I&apos;m not a bot
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setError("Please contact your Gray Yachts advisor to reset your password.");
-                }}
+              <Link
+                href="/forgot-password"
                 className="text-sm text-gold hover:text-gold-hover transition-colors"
               >
                 Forgot password?
-              </button>
+              </Link>
             </div>
 
             {/* Submit */}

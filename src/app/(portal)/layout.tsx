@@ -1,12 +1,14 @@
 import { Sidebar } from "@/components/portal/sidebar";
 import { createClient } from "@/lib/supabase/server";
 import { isGraySignEnabled } from "@/lib/graysign/server";
+import { isAdmin } from "@/lib/admin";
 
 export default async function PortalLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  let adminUser = false;
   let profile: {
     full_name: string | null;
     email: string | null;
@@ -19,6 +21,10 @@ export default async function PortalLayout({
       const {
         data: { user },
       } = await supabase.auth.getUser();
+
+      // Admin nav is decided from the verified auth email, the same check the
+      // admin pages use. Clients never receive the admin links.
+      adminUser = isAdmin(user?.email);
 
       if (user) {
         const { data } = await supabase
@@ -35,7 +41,7 @@ export default async function PortalLayout({
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar profile={profile} contractsEnabled={isGraySignEnabled()} />
+      <Sidebar profile={profile} contractsEnabled={isGraySignEnabled()} isAdminUser={adminUser} />
       <main className="flex-1 overflow-y-auto p-4 pt-16 sm:p-8 sm:pt-16 lg:ml-60 lg:pt-8">{children}</main>
     </div>
   );
