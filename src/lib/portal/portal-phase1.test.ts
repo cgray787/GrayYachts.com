@@ -246,3 +246,12 @@ describe("password reset helpers", () => {
     expect(safeDownloadName('a"b.pdf')).toBe("a_b.pdf");
   });
 });
+
+describe("password reset email template", () => {
+  it("links with the token hash as query parameters the callback can read", async () => {
+    const { readFileSync } = await import("node:fs");
+    const tpl = readFileSync(new URL("../../../supabase/templates/recovery.html", import.meta.url), "utf8");
+    expect(tpl).toContain("{{ .RedirectTo }}&amp;token_hash={{ .TokenHash }}&amp;type=recovery");
+    expect(tpl).not.toContain("{{ .ConfirmationURL }}");
+  });
+});

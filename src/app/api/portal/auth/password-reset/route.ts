@@ -28,7 +28,12 @@ export async function POST(request: Request) {
     // Implicit-flow client on purpose: the reset link is opened from an email,
     // often in a different browser than the one that asked for it, where a
     // PKCE code verifier cookie would not exist. The callback accepts the
-    // token hash that this flow produces.
+    // token hash, which requires the Supabase recovery email template to link
+    // to {{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=recovery (see
+    // supabase/templates/recovery.html and docs/portal-password-reset.md).
+    // The default template returns tokens in the URL fragment, which never
+    // reaches the server, so that template change is required before reset
+    // is enabled for clients.
     const supabase = createBareClient(url, anonKey, {
       auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
