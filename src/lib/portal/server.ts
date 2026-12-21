@@ -1,0 +1,204 @@
+// Client Portal Phase 1 server data layer. Server-only.
+//
+// Reads run through the signed-in user's own Supabase session, so the RLS
+// policies from 010_portal_phase1_foundation.sql apply. Every result is then
+// re-checked in code (./access.ts) so a policy mistake alone cannot leak a
+// vessel, a broker-only document, or another vessel's files.
+//
+// The only service-role use is reading the private storage object AFTER the
+// user's access and the document's client visibility have been verified.
+
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  groupByFolder,
+  isClientFolder,
+  isClientSafeDocument,
+  isUuid,
+  toClientDocument,
+  toClientVessel,
+  vesselRoleFor,
+  type ClientDocument,
+  type ClientFolder,
+  type ClientVessel,
+  type FolderGroup,
+  type MembershipRow,
+  type VesselDocumentRow,
+  type VesselRow,
+} from "./access";
+
+export const VESSEL_COLUMNS =
+  "id, user_id, name, manufacturer, model, year, length_m, type, status, image_url";
+export const DOCUMENT_COLUMNS =
+  "id, yacht_id, folder, client_visible, internal_kind, status, title, description, file_name, file_type, file_size, storage_bucket, storage_path, source, created_at";
+
+type QueryError = { message?: string; code?: string } | null;
+
+/** Minimal structural type so tests can supply an in-memory fake. */
+export interface PortalDb {
+  from(table: string): any; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+export class PortalDataError extends Error {
+  constructor(public code: string | undefined, message: string) {
+    super(message);
+  }
+}
+
+function fail(error: QueryError, what: string): never {
+  throw new PortalDataError(error?.code, "Portal query failed: " + what);
+}
+
+async function loadMemberships(db: PortalDb, userId: string): Promise<MembershipRow[]> {
+  const { data, error } = await db
+    .from("portal_vessel_members")
+    .select("yacht_id, profile_id, role, revoked_at")
+    .eq("profile_id", userId)
+    .is("revoked_at", null);
+  if (error) fail(error, "memberships");
+  return (data ?? []) as MembershipRow[];
+}
+
+async function loadVessel(db: PortalDb, vesselId: string): Promise<VesselRow | null> {
+  const { data, error } = await db.from("yachts").select(VESSEL_COLUMNS).eq("id", vesselId).maybeSingle();
+  if (error) fail(error, "vessel");
+  return (data ?? null) as VesselRow | null;
+}
+
+/** All vessels the user owns directly or is an active member of. */
+export async function listAccessibleVessels(db: PortalDb, userId: string): Promise<ClientVessel[]> {
+  if (!userId) return [];
+  const memberships = await loadMemberships(db, userId);
+
+  const owned = await db.from("yachts").select(VESSEL_COLUMNS).eq("user_id", userId).order("name");
+  if (owned.error) fail(owned.error, "owned vessels");
+
+  const byId = new Map<string, VesselRow>();
+  for (const v of (owned.data ?? []) as VesselRow[]) byId.set(v.id, v);
+
+  const memberIds = [...new Set(memberships.map((m) => m.yacht_id))].filter((id) => !byId.has(id));
+  if (memberIds.length > 0) {
+    const shared = await db.from("yachts").select(VESSEL_COLUMNS).in("id", memberIds);
+    if (shared.error) fail(shared.error, "member vessels");
+    for (const v of (shared.data ?? []) as VesselRow[]) byId.set(v.id, v);
+  }
+
+  const result: ClientVessel[] = [];
+  for (const vessel of byId.values()) {
+    const grant = vesselRoleFor(userId, vessel, memberships);
+    if (grant) result.push(toClientVessel(vessel, grant));
+  }
+  return result.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The vessel if the user may access it, otherwise null (callers answer 404). */
+export async function getAccessibleVessel(
+  db: PortalDb,
+  userId: string,
+  vesselId: string,
+): Promise<ClientVessel | null> {
+  if (!userId || !isUuid(vesselId)) return null;
+  const vessel = await loadVessel(db, vesselId);
+  if (!vessel) return null;
+  const memberships = vessel.user_id === userId ? [] : await loadMemberships(db, userId);
+  const grant = vesselRoleFor(userId, vessel, memberships);
+  return grant ? toClientVessel(vessel, grant) : null;
+}
+
+export interface VesselDocumentsResult {
+  vessel: ClientVessel;
+  folders: FolderGroup[];
+}
+
+/**
+ * Client-safe documents for one vessel, grouped into the four folders.
+ * Returns null when the vessel is not accessible to the user.
+ * Returns "invalid_folder" when a folder filter outside the four is requested.
+ */
+export async function listVesselDocuments(
+  db: PortalDb,
+  userId: string,
+  vesselId: string,
+  folder?: string | null,
+): Promise<VesselDocumentsResult | null | "invalid_folder"> {
+  if (folder !== undefined && folder !== null && folder !== "" && !isClientFolder(folder)) {
+    return "invalid_folder";
+  }
+  const vessel = await getAccessibleVessel(db, userId, vesselId);
+  if (!vessel) return null;
+
+  let query = db
+    .from("portal_vessel_documents")
+    .select(DOCUMENT_COLUMNS)
+    .eq("yacht_id", vessel.id)
+    .eq("client_visible", true)
+    .eq("status", "active")
+    .is("internal_kind", null);
+  if (folder && isClientFolder(folder)) query = query.eq("folder", folder);
+  const { data, error } = await query.order("created_at", { ascending: false });
+  if (error) fail(error, "vessel documents");
+
+  const safe = ((data ?? []) as VesselDocumentRow[])
+    .filter((d) => d.yacht_id === vessel.id && isClientSafeDocument(d))
+    .map(toClientDocument);
+  const folders = groupByFolder(safe).filter((g) => !folder || g.folder === folder);
+  return { vessel, folders };
+}
+
+export interface DownloadableDocument {
+  document: ClientDocument;
+  bucket: string;
+  path: string;
+}
+
+/**
+ * Resolve a document for download. Returns null unless the document exists,
+ * is client-safe, and belongs to a vessel the user can access.
+ */
+export async function getDownloadableDocument(
+  db: PortalDb,
+  userId: string,
+  documentId: string,
+): Promise<DownloadableDocument | null> {
+  if (!userId || !isUuid(documentId)) return null;
+  const { data, error } = await db
+    .from("portal_vessel_documents")
+    .select(DOCUMENT_COLUMNS)
+    .eq("id", documentId)
+    .maybeSingle();
+  if (error) fail(error, "document");
+  const doc = (data ?? null) as VesselDocumentRow | null;
+  if (!doc || !isClientSafeDocument(doc)) return null;
+  const vessel = await getAccessibleVessel(db, userId, doc.yacht_id);
+  if (!vessel) return null;
+  return { document: toClientDocument(doc), bucket: doc.storage_bucket, path: doc.storage_path };
+}
+
+/** Read a private storage object server-side, after authorization. */
+export async function readStoredFile(bucket: string, path: string): Promise<Blob | null> {
+  const admin = createAdminClient();
+  const { data, error } = await admin.storage.from(bucket).download(path);
+  if (error || !data) return null;
+  return data as Blob;
+}
+
+export interface PortalSession {
+  userId: string;
+  db: PortalDb;
+}
+
+/** Signed-in portal user from the session cookie, verified by Supabase Auth. */
+export async function portalSession(): Promise<PortalSession | null> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return null;
+    return { userId: user.id, db: supabase as unknown as PortalDb };
+  } catch {
+    return null;
+  }
+}
+
+export type { ClientDocument, ClientFolder };
