@@ -29,7 +29,7 @@ async function database(includeGrants=true){
  for(const file of files){
   const sql=clean(source(file));
   for(const statement of sql.match(/\bcreate\s+table(?:\s+if\s+not\s+exists)?\s+[\w.]+\s*\([\s\S]*?\n\);/gi)||[])await db.exec(statement);
-  if(includeGrants)for(const statement of sql.match(/\bgrant\s+(?:select|insert|update|delete)[^;]*\bon\s+(?:table\s+)?[^;]+;/gi)||[])await db.exec(statement);
+  if(includeGrants)for(const statement of sql.match(/\b(?:grant|revoke)\s+(?:all|select|insert|update|delete)[^;]*\bon\s+(?!function\b)(?:table\s+)?[^;]+;/gi)||[])await db.exec(statement);
  }
  return db;
 }
@@ -94,5 +94,36 @@ test('self-profile writes cannot elevate role and activity history is not editab
   await assert.rejects(db.query("insert into profiles(id,email,role) values ($1,'test@example.invalid','admin')",[id]),/permission denied/);
   await assert.rejects(db.query("update activity_log set action='rewritten'"),/permission denied/);
   await assert.rejects(db.query('delete from activity_log'),/permission denied/);
+ }finally{await db.close();}
+});
+
+test('migration 011 revokes Supabase default write grants on portal phase 1 tables',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+  create schema auth; create table auth.users(id uuid primary key);
+  grant usage on schema auth,public to anon,authenticated,service_role;
+  create table public.profiles(id uuid primary key);
+  create table public.yachts(id uuid primary key);
+  create table public.portal_vessel_members(id uuid primary key);
+  create table public.portal_vessel_documents(id uuid primary key);
+  create function public.portal_is_vessel_member(p_yacht_id uuid) returns boolean language sql as $$ select false $$;
+  create function public.portal_has_vessel_access(p_yacht_id uuid) returns boolean language sql as $$ select false $$;
+  create function public.portal_is_admin() returns boolean language sql as $$ select false $$;
+  grant all on table public.portal_vessel_members, public.portal_vessel_documents to anon, authenticated, service_role;
+  grant execute on function public.portal_is_vessel_member(uuid), public.portal_has_vessel_access(uuid), public.portal_is_admin() to public, anon, authenticated, service_role;`);
+  await db.exec(source('011_portal_phase1_grants_hardening.sql'));
+  for(const tbl of ['public.portal_vessel_members','public.portal_vessel_documents']){
+   for(const op of ['SELECT','INSERT','UPDATE','DELETE']){
+    assert.equal((await db.query('select has_table_privilege($1,$2,$3) as a',['anon',tbl,op])).rows[0].a,false,`anon ${op} ${tbl}`);
+    assert.equal((await db.query('select has_table_privilege($1,$2,$3) as a',['authenticated',tbl,op])).rows[0].a,op==='SELECT',`authenticated ${op} ${tbl}`);
+    assert.equal((await db.query('select has_table_privilege($1,$2,$3) as a',['service_role',tbl,op])).rows[0].a,true,`service_role ${op} ${tbl}`);
+   }
+  }
+  for(const fn of ['public.portal_is_vessel_member(uuid)','public.portal_has_vessel_access(uuid)','public.portal_is_admin()']){
+   assert.equal((await db.query('select has_function_privilege($1,$2,$3) as a',['anon',fn,'EXECUTE'])).rows[0].a,false,`anon exec ${fn}`);
+   assert.equal((await db.query('select has_function_privilege($1,$2,$3) as a',['authenticated',fn,'EXECUTE'])).rows[0].a,true,`authenticated exec ${fn}`);
+   assert.equal((await db.query('select has_function_privilege($1,$2,$3) as a',['service_role',fn,'EXECUTE'])).rows[0].a,true,`service_role exec ${fn}`);
+  }
  }finally{await db.close();}
 });
