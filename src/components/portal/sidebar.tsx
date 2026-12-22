@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState, useEffect } from "react";
+import { visibleNavItems } from "@/lib/portal/nav";
 
 const navItems = [
   {
@@ -93,6 +94,8 @@ const contractsItem: (typeof navItems)[number] = {
 
 interface SidebarProps {
   contractsEnabled?: boolean;
+  /** Admin-only nav links are shown only when true. Defaults to hidden. */
+  isAdminUser?: boolean;
   profile?: {
     full_name: string | null;
     email: string | null;
@@ -110,10 +113,11 @@ function getInitials(name: string): string {
     .slice(0, 2);
 }
 
-export function Sidebar({ profile, contractsEnabled = false }: SidebarProps) {
-  const items = contractsEnabled
+export function Sidebar({ profile, contractsEnabled = false, isAdminUser = false }: SidebarProps) {
+  const allItems = contractsEnabled
     ? navItems.flatMap((item) => (item.href === "/portal/documents" ? [item, contractsItem] : [item]))
     : navItems;
+  const items = visibleNavItems(allItems, isAdminUser);
   const pathname = usePathname();
   const [servicesOpen, setServicesOpen] = useState(
     pathname.startsWith("/portal/services")

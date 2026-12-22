@@ -1,0 +1,60 @@
+import Link from "next/link";
+import { Anchor } from "lucide-react";
+
+// Shared frame for the password reset pages, matching the /login
+// "Welcome Aboard" navy-and-gold layout.
+export function AuthShell({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-screen">
+      <div className="relative hidden w-1/2 lg:block">
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0a1628] to-[#060a12]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_40%,rgba(201,169,110,0.12),transparent_60%)]" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#060a12]/80 via-transparent to-transparent" />
+        <div className="absolute bottom-12 left-12 z-10">
+          <h1 className="font-[family-name:var(--font-cormorant)] text-4xl font-light tracking-[0.35em] text-gold">
+            GRAY YACHTS
+          </h1>
+          <p className="mt-3 text-sm tracking-wide text-text-secondary">Your Vessel. Your World. Your Portal.</p>
+        </div>
+      </div>
+
+      <div className="relative flex w-full items-center justify-center bg-bg-primary px-6 py-16 lg:w-1/2">
+        <Link href="/" className="absolute left-6 top-6 flex items-center gap-2 transition-opacity hover:opacity-80">
+          <Anchor className="h-5 w-5 text-gold" strokeWidth={1.5} />
+          <span className="font-[family-name:var(--font-cormorant)] text-sm tracking-[0.25em] text-gold">GRAY YACHTS</span>
+        </Link>
+
+        <div className="w-full max-w-md">
+          <div className="rounded-2xl border border-gold/15 bg-[linear-gradient(180deg,rgba(255,255,255,0.045),rgba(255,255,255,0.015)),rgba(17,24,39,0.72)] p-6 shadow-[0_10px_40px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl sm:p-8">
+            <div className="mb-6 flex justify-center">
+              <Anchor className="h-10 w-10 text-gold" strokeWidth={1.5} />
+            </div>
+            <div className="mb-6 text-center">
+              <h2 className="font-[family-name:var(--font-cormorant)] text-3xl font-light text-text-primary">{title}</h2>
+              <p className="mt-2 text-sm text-text-secondary">{subtitle}</p>
+            </div>
+            {children}
+          </div>
+          <p className="mt-6 text-center text-sm">
+            <Link href="/login" className="text-gold transition-colors hover:text-gold-hover">
+              Back to sign in
+            </Link>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const authInput =
+  "w-full rounded-md border border-border bg-bg-secondary py-2.5 pl-10 pr-4 text-sm text-text-primary placeholder:text-text-secondary/50 focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold";
+export const authButton =
+  "flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-gold py-2.5 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover disabled:cursor-not-allowed disabled:opacity-60";
