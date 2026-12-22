@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { isGraySignEnabled } from "@/lib/graysign/server";
 import SellerDocumentsClient from "./seller-documents-client";
 
 export const metadata: Metadata = {
@@ -16,5 +17,5 @@ export default async function DocumentsPage({
 }) {
   const sp = await searchParams;
   const requested = Array.isArray(sp.vessel) ? sp.vessel[0] : sp.vessel;
-  return <SellerDocumentsClient initialVesselId={requested ?? null} />;
+  return <SellerDocumentsClient initialVesselId={requested ?? null} contractsEnabled={isGraySignEnabled()} />;
 }

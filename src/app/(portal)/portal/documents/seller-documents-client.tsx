@@ -83,7 +83,14 @@ function VesselImage({ vessel, className }: { vessel: ClientVessel; className?: 
   );
 }
 
-export default function SellerDocumentsClient({ initialVesselId }: { initialVesselId: string | null }) {
+export default function SellerDocumentsClient({
+  initialVesselId,
+  contractsEnabled = false,
+}: {
+  initialVesselId: string | null;
+  /** Mirrors the sidebar: the Contracts card is hidden when GrayYachts Sign is off (that page 404s). */
+  contractsEnabled?: boolean;
+}) {
   const router = useRouter();
   const [vesselsState, setVesselsState] = useState<LoadState>("loading");
   const [vessels, setVessels] = useState<ClientVessel[]>([]);
@@ -384,6 +391,7 @@ export default function SellerDocumentsClient({ initialVesselId }: { initialVess
         </div>
 
         <div className="flex flex-col gap-4">
+          {contractsEnabled && (
           <div className={cn(glass, "relative overflow-hidden p-5")}>
             <div className="pointer-events-none absolute -right-14 -top-14 h-48 w-48 rounded-full bg-[radial-gradient(circle,rgba(201,169,110,0.22),transparent_70%)]" />
             <p className="relative flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-gold">
@@ -401,6 +409,7 @@ export default function SellerDocumentsClient({ initialVesselId }: { initialVess
               Open Contracts
             </Link>
           </div>
+          )}
 
           {people && people.length > 0 && (
             <div className={cn(glass, "p-5")}>

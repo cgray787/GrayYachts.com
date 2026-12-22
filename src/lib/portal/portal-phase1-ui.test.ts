@@ -184,4 +184,11 @@ describe("reset and documents pages", () => {
     expect(page).not.toMatch(/USCG Certificate|Serenity II|supabase/);
     expect(page).not.toMatch(/Jeff Brown|JBY/);
   });
+  it("Contracts card is gated on GrayYachts Sign availability, like the sidebar", () => {
+    const client = src("app/(portal)/portal/documents/seller-documents-client.tsx");
+    const page = src("app/(portal)/portal/documents/page.tsx");
+    expect(page).toContain("contractsEnabled={isGraySignEnabled()}");
+    expect(client).toContain("{contractsEnabled && (");
+    expect(client).toContain("contractsEnabled = false");
+  });
 });
