@@ -1,8 +1,12 @@
+"use client";
+
 import Link from "next/link";
 import { Anchor } from "lucide-react";
 
 // Shared frame for the password reset pages, matching the /login
-// "Welcome Aboard" navy-and-gold layout.
+// "Welcome Aboard" navy-and-gold layout. Used by the approved first password
+// and reset screens (Continue, set password, link expired, wrong account,
+// reset link sent).
 export function AuthShell({
   title,
   subtitle,
@@ -33,13 +37,15 @@ export function AuthShell({
         </Link>
 
         <div className="w-full max-w-md">
-          <div className="rounded-2xl border border-gold/15 bg-[linear-gradient(180deg,rgba(255,255,255,0.045),rgba(255,255,255,0.015)),rgba(17,24,39,0.72)] p-6 shadow-[0_10px_40px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl sm:p-8">
+          <div className="rounded-2xl border border-gold/15 bg-[linear-gradient(180deg,rgba(255,255,255,0.045),rgba(255,255,255,0.015)),rgba(17,24,39,0.72)] p-6 shadow-[0_10px_40px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl lg:p-8"
+            style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.045),rgba(255,255,255,0.015)),rgba(17,24,39,0.72)" }}
+          >
             <div className="mb-6 flex justify-center">
               <Anchor className="h-10 w-10 text-gold" strokeWidth={1.5} />
             </div>
             <div className="mb-6 text-center">
               <h2 className="font-[family-name:var(--font-cormorant)] text-3xl font-light text-text-primary">{title}</h2>
-              <p className="mt-2 text-sm text-text-secondary">{subtitle}</p>
+              <p className="mt-2 text-base text-text-secondary">{subtitle}</p>
             </div>
             {children}
           </div>
@@ -58,3 +64,12 @@ export const authInput =
   "w-full rounded-md border border-border bg-bg-secondary py-2.5 pl-10 pr-4 text-sm text-text-primary placeholder:text-text-secondary/50 focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold";
 export const authButton =
   "flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-gold py-2.5 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover disabled:cursor-not-allowed disabled:opacity-60";
+export const authButtonSecondary =
+  "flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-gold/40 bg-transparent py-2.5 text-sm font-semibold text-gold transition-colors hover:bg-gold/10 disabled:cursor-not-allowed disabled:opacity-60";
+export const authLabel = "mb-2 block text-[15px] font-medium text-text-secondary";
+export const authAlert =
+  "rounded-md border border-error/30 bg-error/10 px-4 py-3 text-base text-error";
+export const authNote =
+  "rounded-md border border-gold/30 bg-gold/10 px-4 py-3 text-base leading-normal text-text-primary";
+export const authHelp = "text-base leading-[1.55] text-text-secondary";
+export const authSmall = "text-center text-[15px] text-text-secondary";
