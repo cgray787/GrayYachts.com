@@ -27,8 +27,11 @@ import {
   type VesselRow,
 } from "./access";
 
+// Live public.yachts has "builder" (not "manufacturer") and no photo column
+// such as "image_url". Selecting a missing column makes PostgREST reject the
+// whole query, which broke every vessel lookup for signed-in clients.
 export const VESSEL_COLUMNS =
-  "id, user_id, name, manufacturer, model, year, length_m, type, status, image_url";
+  "id, user_id, name, builder, model, year, length_m, type, status";
 export const DOCUMENT_COLUMNS =
   "id, yacht_id, folder, client_visible, internal_kind, status, title, description, file_name, file_type, file_size, storage_bucket, storage_path, source, created_at";
 
@@ -45,7 +48,15 @@ export class PortalDataError extends Error {
   }
 }
 
+/** Error message with quoted values removed, so row data never reaches the logs. */
+function safeMessage(message: string | undefined): string {
+  return (message ?? "").replace(/'[^']*'/g, "'?'").slice(0, 200);
+}
+
 function fail(error: QueryError, what: string): never {
+  // Always log a failed query, so an outage shows in the logs instead of
+  // looking like an empty list.
+  console.error("[portal] query failed:", what, error?.code ?? "unknown", safeMessage(error?.message));
   throw new PortalDataError(error?.code, "Portal query failed: " + what);
 }
 
