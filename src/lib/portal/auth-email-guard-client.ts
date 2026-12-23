@@ -60,7 +60,9 @@ export function makeEmailGuard(ns: Namespace, defaultTimeoutMs: () => number): E
       return null;
     }
   }
-  const states = new Set(["claimed", "pending", "sent", "none"]);
+  // Every claim status the Durable Object can return: claim gives claimed,
+  // pending or sent; status gives pending, sent, failed or none.
+  const states = new Set(["claimed", "pending", "sent", "failed", "none"]);
   async function stateCall(key: string, path: string, t?: number): Promise<ClaimState | "unavailable"> {
     const r = await call(`portal-email:claim:${key}`, path, {}, t);
     const v = r?.result;

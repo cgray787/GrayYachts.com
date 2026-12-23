@@ -44,6 +44,8 @@ export const MAX_BODY_BYTES = 64 * 1024;
 export const WORK_CUTOFF_MS = 3200;
 export const RECORD_DEADLINE_MS = 3700;
 export const DUPLICATE_WAIT_UNTIL_MS = 3900;
+/** Every guard call of a waiting duplicate, including its last status read, ends by here. */
+export const DUPLICATE_ANSWER_BY_MS = 3950;
 /** Kept back from the work cutoff for answering a duplicate's last status read. */
 export const HOOK_DEADLINE_MS = RECORD_DEADLINE_MS;
 /** The duplicate check gets at most this long, so it cannot eat the budget. */
@@ -424,6 +426,7 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
   const workCutoff = startedAt + WORK_CUTOFF_MS;
   const recordDeadline = startedAt + RECORD_DEADLINE_MS;
   const waitUntil = startedAt + DUPLICATE_WAIT_UNTIL_MS;
+  const duplicateAnswerBy = startedAt + DUPLICATE_ANSWER_BY_MS;
   /** Time a guard call may take: what is left before `until`, at most 800 ms. */
   const guardTime = (until: number) => Math.max(1, Math.min(GUARD_CALL_MAX_MS, until - now()));
 
@@ -498,7 +501,7 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
       const leftToWait = waitUntil - now();
       if (leftToWait <= 0) break;
       await sleep(Math.min(DUPLICATE_POLL_MS, leftToWait));
-      const st = await guard.status(key, guardTime(waitUntil + GUARD_CALL_MAX_MS));
+      const st = await guard.status(key, guardTime(duplicateAnswerBy));
       if (st === "unavailable") {
         log(`[portal-auth-email] refused: guard_unavailable ${mapped.linkType}`);
         return fail(503, "guard_unavailable");
@@ -517,7 +520,7 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
     }
     if (last === "none") {
       // The claim expired. Treat this as a new attempt.
-      claim = await guard.claim(key, guardTime(workCutoff + GUARD_CALL_MAX_MS));
+      claim = await guard.claim(key, guardTime(duplicateAnswerBy));
       if (claim !== "claimed") {
         log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
         return reply(claim === "unavailable" ? 503 : 200, {});

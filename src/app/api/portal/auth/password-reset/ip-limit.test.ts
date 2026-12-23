@@ -44,8 +44,26 @@ describe("password reset per IP cap", () => {
     limiter.limited = false;
   });
 
-  it("is 5 per 15 minutes and fails open if the limiter is unavailable", () => {
-    expect(PASSWORD_RESET_IP_LIMIT).toMatchObject({ limit: 5, windowS: 900, onError: "open" });
+  it("is 5 per 15 minutes and sends nothing if the limiter is unavailable", () => {
+    expect(PASSWORD_RESET_IP_LIMIT).toMatchObject({ limit: 5, windowS: 900, onError: "closed" });
+  });
+
+  it("sends nothing and answers generically when cf-connecting-ip is missing, even with x-forwarded-for", async () => {
+    const ok = await POST(req());
+    const okBody = await ok.json();
+    await new Promise((r) => setTimeout(r, 10));
+    resetCalls.length = 0;
+    const res = await POST(
+      new Request("https://grayyachts.com/api/portal/auth/password-reset", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://grayyachts.com", "x-forwarded-for": "203.0.113.9" },
+        body: JSON.stringify({ email: "client@example.com" }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(res.status).toBe(ok.status);
+    expect(await res.json()).toEqual(okBody);
+    expect(resetCalls).toEqual([]);
   });
 
   it("asks Supabase when under the cap", async () => {
@@ -64,7 +82,8 @@ describe("password reset per IP cap", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(res.status).toBe(ok.status);
     expect(await res.json()).toEqual(okBody);
-    expect(res.headers.get("retry-after")).toBeNull();
+    const hdrs = (r: Response) => [...r.headers.entries()].sort();
+    expect(hdrs(res)).toEqual(hdrs(ok));
     expect(resetCalls).toEqual([]);
   });
 });
