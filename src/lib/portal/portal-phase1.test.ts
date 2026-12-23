@@ -51,7 +51,7 @@ const D_ARCHIVED = "20000000-0000-4000-8000-00000000000a";
 const D_V2 = "20000000-0000-4000-8000-00000000000b";
 
 function vessel(id: string, user_id: string, name: string) {
-  return { id, user_id, name, manufacturer: "Builder", model: "Model", year: 2019, length_m: "11.6", type: "motor_yacht", status: "for_sale", image_url: null };
+  return { id, user_id, name, builder: "Builder", model: "Model", year: 2019, length_m: "11.6", type: "motor_yacht", status: "for_sale" };
 }
 
 function doc(id: string, yacht_id: string, folder: string, over: Partial<VesselDocumentRow> = {}): VesselDocumentRow {

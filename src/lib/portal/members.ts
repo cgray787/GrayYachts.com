@@ -57,6 +57,14 @@ export function buildPeople(
   );
 }
 
+type QueryError = { message?: string; code?: string } | null | undefined;
+
+/** Log a failed people lookup (quoted values removed) before the route answers with its error. */
+function logQueryFailure(what: string, error: QueryError) {
+  const message = (error?.message ?? "").replace(/'[^']*'/g, "'?'").slice(0, 200);
+  console.error("[portal] query failed:", what, error?.code ?? "unknown", message);
+}
+
 export interface MembersAdminDb {
   from(table: string): any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
@@ -75,7 +83,10 @@ export async function listVesselPeople(
   if (!vessel) return null;
 
   const owner = await admin.from("yachts").select("id, user_id").eq("id", vessel.id).maybeSingle();
-  if (owner.error) throw new Error("owner lookup failed");
+  if (owner.error) {
+    logQueryFailure("vessel owner", owner.error);
+    throw new Error("owner lookup failed");
+  }
   const ownerId: string | undefined = owner.data?.user_id;
   if (!ownerId) return null;
 
@@ -84,12 +95,18 @@ export async function listVesselPeople(
     .select("yacht_id, profile_id, role, revoked_at")
     .eq("yacht_id", vessel.id)
     .is("revoked_at", null);
-  if (mem.error) throw new Error("members lookup failed");
+  if (mem.error) {
+    logQueryFailure("vessel members", mem.error);
+    throw new Error("members lookup failed");
+  }
   const members = (mem.data ?? []) as MemberProfileRow[];
 
   const ids = [...new Set([ownerId, ...members.map((m) => m.profile_id)])];
   const prof = await admin.from("profiles").select("id, full_name").in("id", ids);
-  if (prof.error) throw new Error("profiles lookup failed");
+  if (prof.error) {
+    logQueryFailure("member profiles", prof.error);
+    throw new Error("profiles lookup failed");
+  }
   const names = new Map<string, string | null>(
     ((prof.data ?? []) as { id: string; full_name: string | null }[]).map((p) => [p.id, p.full_name]),
   );
