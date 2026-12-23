@@ -842,6 +842,7 @@ const ATTR_KEY='gy_attr';
 function readAttr(){
   const q=k=>p.get(k)||'';
   const cookie=k=>(document.cookie.match('(^|; )'+k+'=([^;]*)')||[])[2]||'';
+  const landing=location.href.split('#')[0];
   return {
     utm_source:q('utm_source'), utm_medium:q('utm_medium'), utm_campaign:q('utm_campaign'),
     utm_content:q('utm_content'), utm_term:q('utm_term'), utm_id:q('utm_id'),
@@ -849,16 +850,21 @@ function readAttr(){
     gclid:q('gclid'), gbraid:q('gbraid'), wbraid:q('wbraid'),
     placement:q('placement'),
     fbp:cookie('_fbp'), fbc:cookie('_fbc'),
-    landing_page:location.href.split('#')[0], referrer:document.referrer||''
+    landing_page:landing, landing_url:landing, referrer:document.referrer||''
   };
+}
+function attrHasNewTags(fresh){
+  return !!(fresh.utm_source||fresh.utm_medium||fresh.utm_campaign||fresh.utm_content||fresh.utm_term
+    ||fresh.fbclid||fresh.gclid||fresh.gbraid||fresh.wbraid||fresh.ad_id);
 }
 let attribution;
 try{
   const saved=sessionStorage.getItem(ATTR_KEY);
   const fresh=readAttr();
-  const hasNew=fresh.utm_source||fresh.fbclid||fresh.ad_id;
-  if(saved && !hasNew) attribution=JSON.parse(saved);
-  else { attribution=fresh; sessionStorage.setItem(ATTR_KEY,JSON.stringify(attribution)); }
+  if(saved && !attrHasNewTags(fresh)){
+    attribution=JSON.parse(saved);
+    if(attribution && !attribution.landing_url) attribution.landing_url=attribution.landing_page||fresh.landing_url;
+  } else { attribution=fresh; sessionStorage.setItem(ATTR_KEY,JSON.stringify(attribution)); }
 }catch(e){ attribution=readAttr(); }
 
 /* ---------- render config-driven sections ---------- */
