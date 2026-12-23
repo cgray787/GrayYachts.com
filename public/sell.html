@@ -1101,58 +1101,6 @@ function readDraft(){
   catch(e){ return null; }
 }
 
-/* ---------- boat text ----------
-   year_make_model stays one string like "2021 Sea Ray Sundancer 350", the
-   same shape the old single box produced, so the comps parsers still read the
-   year from the front and the brand from the next words. */
-const squash = s => String(s||'').replace(/\s+/g,' ').trim();
-function normYear(raw){
-  const s=squash(raw);
-  let m=/\b((?:19|20)\d{2})\b/.exec(s);
-  if(m) return m[1];
-  m=/^'?(\d{2})$/.exec(s);
-  if(m){ const n=Number(m[1]); return String(n>30 ? 1900+n : 2000+n); }
-  return '';
-}
-function startsWithWords(text, prefix){
-  const t=text.toLowerCase(), p=prefix.toLowerCase();
-  return !!p && (t===p || t.startsWith(p+' '));
-}
-function buildBoat(brandRaw, modelRaw, yearRaw){
-  let brand=squash(brandRaw), model=squash(modelRaw);
-  let year=normYear(yearRaw);
-  // A year typed into the model or brand box ("2021 Sundancer 350") still counts.
-  for(const key of ['model','brand']){
-    const v = key==='model' ? model : brand;
-    const m=/^((?:19|20)\d{2})\s+(.+)$/.exec(v);
-    if(m){ if(!year) year=m[1]; if(key==='model') model=m[2]; else brand=m[2]; }
-  }
-  // "Brand: Sea Ray, Model: Sea Ray Sundancer 350" must not become "Sea Ray Sea Ray ...".
-  if(brand && startsWithWords(model, brand)) model=model.slice(brand.length).trim() || model;
-  // Model left blank but the brand box holds the whole boat ("Sea Ray Sundancer 350").
-  const boat=[brand, model && !startsWithWords(brand, model) ? model : ''].filter(Boolean).join(' ');
-  const yearMakeModel=[year, boat].filter(Boolean).join(' ');
-  return { brand, model, year, yearMakeModel };
-}
-function syncBoat(){
-  const b=buildBoat($('boatBrand').value, $('boatModel').value, $('boatYear').value);
-  answers.brand=b.brand;
-  answers.year_make_model=b.yearMakeModel;
-  return b;
-}
-
-/* ---------- engine hours ----------
-   Blank stays empty (null). "1,250", "650 hrs", "about 650" and "650.5" are
-   read as a number. Anything else is kept as typed, trimmed, so a seller is
-   never blocked over format. */
-function normalizeHours(raw){
-  const s=squash(raw);
-  if(!s) return null;
-  const m=/^(?:about|approx\.?|approximately|around|roughly|~)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:h|hr|hrs|hour|hours|engine hours|hrs\.)?\.?$/i.exec(s);
-  if(m) return m[1].replace(/,/g,'');
-  return s.slice(0,80);
-}
-
 /* ---------- step flow ---------- */
 function renderStep(focus){
   const id=STEPS[step];
@@ -1373,6 +1321,58 @@ wireDropZone('drop', 'photos');
 
 
 /* ---------- submit ---------- */
+/* ---------- boat text ----------
+   year_make_model stays one string like "2021 Sea Ray Sundancer 350", the
+   same shape the old single box produced, so the comps parsers still read the
+   year from the front and the brand from the next words. */
+const squash = s => String(s||'').replace(/\s+/g,' ').trim();
+function normYear(raw){
+  const s=squash(raw);
+  let m=/\b((?:19|20)\d{2})\b/.exec(s);
+  if(m) return m[1];
+  m=/^'?(\d{2})$/.exec(s);
+  if(m){ const n=Number(m[1]); return String(n>30 ? 1900+n : 2000+n); }
+  return '';
+}
+function startsWithWords(text, prefix){
+  const t=text.toLowerCase(), p=prefix.toLowerCase();
+  return !!p && (t===p || t.startsWith(p+' '));
+}
+function buildBoat(brandRaw, modelRaw, yearRaw){
+  let brand=squash(brandRaw), model=squash(modelRaw);
+  let year=normYear(yearRaw);
+  // A year typed into the model or brand box ("2021 Sundancer 350") still counts.
+  for(const key of ['model','brand']){
+    const v = key==='model' ? model : brand;
+    const m=/^((?:19|20)\d{2})\s+(.+)$/.exec(v);
+    if(m){ if(!year) year=m[1]; if(key==='model') model=m[2]; else brand=m[2]; }
+  }
+  // "Brand: Sea Ray, Model: Sea Ray Sundancer 350" must not become "Sea Ray Sea Ray ...".
+  if(brand && startsWithWords(model, brand)) model=model.slice(brand.length).trim() || model;
+  // Model left blank but the brand box holds the whole boat ("Sea Ray Sundancer 350").
+  const boat=[brand, model && !startsWithWords(brand, model) ? model : ''].filter(Boolean).join(' ');
+  const yearMakeModel=[year, boat].filter(Boolean).join(' ');
+  return { brand, model, year, yearMakeModel };
+}
+function syncBoat(){
+  const b=buildBoat($('boatBrand').value, $('boatModel').value, $('boatYear').value);
+  answers.brand=b.brand;
+  answers.year_make_model=b.yearMakeModel;
+  return b;
+}
+
+/* ---------- engine hours ----------
+   Blank stays empty (null). "1,250", "650 hrs", "about 650" and "650.5" are
+   read as a number. Anything else is kept as typed, trimmed, so a seller is
+   never blocked over format. */
+function normalizeHours(raw){
+  const s=squash(raw);
+  if(!s) return null;
+  const m=/^(?:about|approx\.?|approximately|around|roughly|~)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:h|hr|hrs|hour|hours|engine hours|hrs\.)?\.?$/i.exec(s);
+  if(m) return m[1].replace(/,/g,'');
+  return s.slice(0,80);
+}
+
 let googleLeadReported = false;
 function reportAcceptedValuation(){
   // Only the successful API response calls this. Never send contact details.

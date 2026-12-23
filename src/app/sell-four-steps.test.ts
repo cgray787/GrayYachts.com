@@ -9,7 +9,7 @@ import vm from 'node:vm';
 const html = readFileSync('public/sell.html', 'utf8');
 const helpers = html.slice(
   html.indexOf('/* ---------- boat text ----------'),
-  html.indexOf('/* ---------- step flow ---------- */'),
+  html.indexOf('let googleLeadReported'),
 );
 
 type Boat = { brand: string; model: string; year: string; yearMakeModel: string };
