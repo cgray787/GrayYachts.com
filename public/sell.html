@@ -283,8 +283,6 @@
   .broker p{font-size:14px;color:var(--muted);margin-top:3px}
 
   /* ---------- QUIZ ---------- */
-  #quizWrap{display:none}
-  body.inSteps #quizWrap{display:flex}
   #quizWrap{padding:44px 0 56px;border-top:1px solid rgba(255,255,255,.07);min-height:76vh;
     display:flex;flex-direction:column;justify-content:center}
   /* auto margins on a flex item override align-items:stretch — force full width */
@@ -433,6 +431,8 @@
   body.inSteps footer{margin-top:auto;font-size:12px;color:#6b7b93;padding:22px 20px 26px;border-top:1px solid rgba(255,255,255,.06)}
   body.inSteps .footmark, body.inSteps .footextra{display:none}
   body.inSteps{display:flex;flex-direction:column;min-height:100vh}
+  #quizWrap{display:none}
+  body.inSteps #quizWrap{display:flex}
   body.inSteps #quizWrap{flex:1}
   #quizWrap .q{font-size:clamp(28px,5.6vw,38px);line-height:1.2;margin:18px 0 6px;outline:none}
   #quizWrap .q:focus, #quizWrap .q:focus-visible{outline:none}
