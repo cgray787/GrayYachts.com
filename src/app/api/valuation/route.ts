@@ -63,6 +63,7 @@ const ATTRIBUTION = [
   "placement",
   "landing_page",
   "referrer",
+  "ab_sell_hero",
 ] as const;
 
 function esc(v: unknown) {
