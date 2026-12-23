@@ -6,6 +6,7 @@ import {
   passwordResetRedirectTo,
 } from "@/lib/portal/password-reset";
 import { json } from "@/lib/portal/http";
+import { isSameSitePost, portalOrigin } from "@/lib/portal/password-setup";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,13 @@ export async function POST(request: Request) {
   } catch {
     body = null;
   }
+  // Browser form posts carry Origin; refuse cross-site posts. Requests without
+  // Origin or Referer (for example server-side callers) are still allowed,
+  // because this endpoint only ever sends the same generic answer.
+  if ((request.headers.get("origin") || request.headers.get("referer")) && !isSameSitePost(request)) {
+    return json({ error: "forbidden" }, 403);
+  }
+
   const email = normalizeEmail((body as { email?: unknown } | null)?.email);
   if (!email) return json({ error: "invalid_email" }, 400);
 
@@ -37,7 +45,9 @@ export async function POST(request: Request) {
     const supabase = createBareClient(url, anonKey, {
       auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
-    const origin = new URL(request.url).origin;
+    // Only grayyachts.com (or localhost in development) is used, so a forged
+    // Host header cannot put another site into the emailed link.
+    const origin = portalOrigin(new URL(request.url).origin);
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: passwordResetRedirectTo(origin),
     });
