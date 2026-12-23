@@ -78,7 +78,7 @@ export function SetPasswordForm({ email }: { email: string | null }) {
           Your password has been saved. Taking you to your portal…
         </p>
       ) : (
-        <form onSubmit={onSubmit} noValidate>
+        <form method="post" action="/reset-password" onSubmit={onSubmit} noValidate>
           {error && (
             <div role="alert" className={authAlert + " mb-5"}>
               {error}

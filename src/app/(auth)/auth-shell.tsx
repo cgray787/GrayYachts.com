@@ -50,9 +50,10 @@ export function AuthShell({
             {children}
           </div>
           <p className="mt-6 text-center text-sm">
-            <Link href="/login" className="text-gold transition-colors hover:text-gold-hover">
+            {/* Full page load so /login loads its Google tag again. */}
+            <a href="/login" className="text-gold transition-colors hover:text-gold-hover">
               Back to sign in
-            </Link>
+            </a>
           </p>
         </div>
       </div>

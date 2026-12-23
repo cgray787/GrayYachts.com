@@ -206,8 +206,18 @@ export function isSameSitePost(request: Request): boolean {
 // Session check: the password may only be set from a recent link session.
 // ---------------------------------------------------------------------------
 
-/** Authentication methods (JWT amr claim) that mean "arrived from an email link". */
-export const LINK_AMR_METHODS = ["recovery", "invite"] as const;
+/**
+ * Authentication methods (JWT amr claim) that mean "arrived from an email link".
+ *
+ * Supabase Auth's POST /verify (used by verifyOtp with a token hash, and by
+ * the default email links) records the method "otp" for every email link,
+ * recovery and invite included (supabase/auth internal/api/verify.go issues
+ * the session with models.OTP). Confirmed against a local Supabase Auth
+ * v2.200.0: a recovery verification gives amr [{"method":"otp",...}], and the
+ * timestamp stays the same after a token refresh. "recovery" and "invite" are
+ * kept for flows that record them (for example PKCE links).
+ */
+export const LINK_AMR_METHODS = ["recovery", "invite", "otp"] as const;
 
 /** How long after opening the link the password may be set. */
 export const LINK_SESSION_MAX_AGE_SEC = 30 * 60;
@@ -216,7 +226,8 @@ type AmrLike = string | { method?: unknown; timestamp?: unknown };
 
 /**
  * Decide from verified JWT claims whether this session came from a recent
- * recovery or invite link. Fails closed when amr is missing or undated.
+ * recovery or invite link (recorded as "otp" by Supabase verify). Fails
+ * closed when amr is missing or undated.
  */
 export function claimsAllowPasswordSetup(claims: unknown, nowSec = Math.floor(Date.now() / 1000)): boolean {
   if (!claims || typeof claims !== "object") return false;

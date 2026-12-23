@@ -35,7 +35,7 @@ export function RequestLinkForm({ buttonLabel, onSent }: { buttonLabel: string; 
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-5 text-left">
+    <form method="post" action="/forgot-password" onSubmit={onSubmit} className="space-y-5 text-left">
       {error && (
         <div role="alert" className={authAlert}>
           {error}

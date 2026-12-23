@@ -5,7 +5,7 @@ import {
   isPasswordFlowPath,
   passwordRules,
 } from "./password-screens";
-import { isSameSitePost } from "./password-setup";
+import { claimsAllowPasswordSetup, isSameSitePost } from "./password-setup";
 import { validatePasswordSetup } from "./password-setup";
 
 const SITE = "https://grayyachts.com";
@@ -123,5 +123,47 @@ describe("screens keep the approved wording", () => {
     expect(page).toContain("claimsAllowPasswordSetup");
     expect(page).toContain("<WrongAccount />");
     expect(page).toContain("<ExpiredLink />");
+  });
+});
+
+describe("review fixes", () => {
+  const t = (ago: number) => Math.floor(Date.now() / 1000) - ago;
+
+  it("P1: accepts a recent otp session, which is what Supabase verify records for recovery and invite links", () => {
+    expect(claimsAllowPasswordSetup({ amr: [{ method: "otp", timestamp: t(60) }] })).toBe(true);
+    expect(claimsAllowPasswordSetup({ amr: [{ method: "otp", timestamp: t(29 * 60) }] })).toBe(true);
+  });
+
+  it("P1: refuses an otp session older than the limit", () => {
+    expect(claimsAllowPasswordSetup({ amr: [{ method: "otp", timestamp: t(31 * 60) }] })).toBe(false);
+  });
+
+  it("P1: refuses a plain password session, even with an old otp entry", () => {
+    expect(claimsAllowPasswordSetup({ amr: [{ method: "password", timestamp: t(10) }] })).toBe(false);
+    expect(
+      claimsAllowPasswordSetup({
+        amr: [
+          { method: "password", timestamp: t(10) },
+          { method: "otp", timestamp: t(2 * 60 * 60) },
+        ],
+      }),
+    ).toBe(false);
+    expect(claimsAllowPasswordSetup({ amr: [{ method: "otp" }] })).toBe(false);
+    expect(claimsAllowPasswordSetup({ amr: ["otp"] })).toBe(false);
+  });
+
+  it("P2: forms post, so without JavaScript nothing goes into the URL", () => {
+    const setpw = read("src/app/(auth)/reset-password/set-password-form.tsx");
+    expect(setpw).toContain('<form method="post" action="/reset-password"');
+    const email = read("src/app/(auth)/reset-password/request-link-form.tsx");
+    expect(email).toContain('<form method="post" action="/forgot-password"');
+  });
+
+  it("P3: links between login and the password pages use full page loads", () => {
+    const login = read("src/app/(auth)/login/page.tsx");
+    expect(login).toMatch(/<a\s+href="\/forgot-password"/);
+    expect(login).not.toMatch(/<Link\s+href="\/forgot-password"/);
+    const shell = read("src/app/(auth)/auth-shell.tsx");
+    expect(shell).toContain('<a href="/login"');
   });
 });

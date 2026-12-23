@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { createClient as createBareClient } from "@supabase/supabase-js";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 import {
@@ -31,29 +32,43 @@ export async function POST(request: Request) {
   const email = normalizeEmail((body as { email?: unknown } | null)?.email);
   if (!email) return json({ error: "invalid_email" }, 400);
 
+  // Answer straight away and ask Supabase afterwards. Supabase answers faster
+  // for an unknown address than for a known one (it sends an email only for a
+  // known one), so waiting for it would reveal which addresses have accounts
+  // through response time. after() keeps the work alive past the response,
+  // including on Cloudflare through ctx.waitUntil.
+  const origin = portalOrigin(new URL(request.url).origin);
+  const sendResetEmail = async () => {
+    try {
+      const { url, anonKey } = getSupabaseConfig();
+      // Implicit-flow client on purpose: the reset link is opened from an email,
+      // often in a different browser than the one that asked for it, where a
+      // PKCE code verifier cookie would not exist. The callback accepts the
+      // token hash, which requires the Supabase recovery email template to link
+      // to {{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=recovery (see
+      // supabase/templates/recovery.html and docs/portal-password-reset.md).
+      // The default template returns tokens in the URL fragment, which never
+      // reaches the server, so that template change is required before reset
+      // is enabled for clients.
+      const supabase = createBareClient(url, anonKey, {
+        auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      // Only grayyachts.com (or localhost in development) is used, so a forged
+      // Host header cannot put another site into the emailed link.
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: passwordResetRedirectTo(origin),
+      });
+      // Status only: never the address or any token.
+      if (error) console.error("[portal] password reset request failed", error.status ?? "unknown");
+    } catch {
+      console.error("[portal] password reset request failed");
+    }
+  };
   try {
-    const { url, anonKey } = getSupabaseConfig();
-    // Implicit-flow client on purpose: the reset link is opened from an email,
-    // often in a different browser than the one that asked for it, where a
-    // PKCE code verifier cookie would not exist. The callback accepts the
-    // token hash, which requires the Supabase recovery email template to link
-    // to {{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=recovery (see
-    // supabase/templates/recovery.html and docs/portal-password-reset.md).
-    // The default template returns tokens in the URL fragment, which never
-    // reaches the server, so that template change is required before reset
-    // is enabled for clients.
-    const supabase = createBareClient(url, anonKey, {
-      auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    });
-    // Only grayyachts.com (or localhost in development) is used, so a forged
-    // Host header cannot put another site into the emailed link.
-    const origin = portalOrigin(new URL(request.url).origin);
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: passwordResetRedirectTo(origin),
-    });
-    if (error) console.error("[portal] password reset request failed", error.status ?? "unknown");
+    after(sendResetEmail);
   } catch {
-    console.error("[portal] password reset request failed");
+    // No request scope (should not happen on a route): still send, without waiting.
+    void sendResetEmail();
   }
   return json({ ok: true, message: PASSWORD_RESET_GENERIC_MESSAGE });
 }

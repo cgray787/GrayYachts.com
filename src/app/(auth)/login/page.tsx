@@ -202,12 +202,14 @@ function LoginForm() {
                 I&apos;m not a bot
               </button>
 
-              <Link
+              {/* Full page load, so the Google tag loaded on /login is not carried
+                  into the password pages, which must not load it. */}
+              <a
                 href="/forgot-password"
                 className="text-sm text-gold hover:text-gold-hover transition-colors"
               >
                 Forgot password?
-              </Link>
+              </a>
             </div>
 
             {/* Submit */}
