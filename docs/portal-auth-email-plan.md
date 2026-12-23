@@ -72,7 +72,16 @@ Prepared Dec 23, 2026, about 1:10 PM PT. Plan and draft code only. Nothing was c
 
 ## 3. Hook security (built in PR #156)
 - Standard Webhooks: checks webhook-id, webhook-timestamp and webhook-signature (HMAC SHA256 over id.timestamp.body), constant time compare, supports several signatures and several secrets for rotation (Standard Webhooks spec).
-- Timestamp tolerance 5 minutes either way, which limits replay. Replay of the same webhook-id within 10 minutes is ignored through the existing RATE_LIMITER Durable Object (limit 1). If that binding is missing, duplicates are not detected and the email is still sent.
+- Timestamp tolerance 5 minutes either way, which limits replay.
+- Duplicate key is a SHA256 of the token hash plus the email type, not webhook-id. Supabase retries a dropped connection up to 3 times inside its 5 seconds, each time with a new webhook-id (hookshttp.go), so webhook-id would miss those retries.
+- The claim lives in the existing RATE_LIMITER Durable Object, one object per key, through new /portal-email/* paths (src/lib/portal/auth-email-guard.ts). It expires 15 minutes after it is taken (true expiry, not the fixed 10 minute windows of /reserve). Existing /reserve and booking /claim behaviour is unchanged.
+- A claim is pending while the first attempt runs, then sent. A definite failure releases it. A send timeout keeps it (marked sent), because the email may have gone out.
+- Duplicate while the first attempt is still pending: the duplicate waits, checking every 150 ms, until the first attempt finishes or about 3.5 seconds of its own deadline have passed. If the first attempt finished as sent, the duplicate answers 200 and sends nothing. If it failed and released, the duplicate takes the claim and sends. If it is still running at that point, the duplicate answers 200: if the first attempt then succeeds, a 500 would make Supabase roll the token back and the emailed link would be dead. If the first attempt then fails, no email went out, and the person can ask again. That last case is the one remaining gap: the retry reports success for an email that later fails.
+- Guard unavailable: refuse with 503 and send nothing. Missing RATE_LIMITER binding: 503 not_configured.
+- Send caps, in the same Durable Object, counted after the signature, type, recipient and duplicate checks and before Gmail: 30 per hour and 100 per day overall, 5 per hour per recipient (keyed by a hash of the lowercase address), rolling windows. Over a cap: 503, nothing sent, claim released. Caps unreadable: 503, nothing sent. The per recipient cap of 5 allows a first password email and up to four resets in an hour.
+- Body size: Content-Length is checked first; the body is then read with a 64 KB cap that stops as soon as it is passed.
+- First name: one word of letters, apostrophes and hyphens only. Anything else, including spaces, periods or a web address, becomes "Hi there,".
+- Wording: a recovery email for a user with no last_sign_in_at gets the approved welcome wording, because Command Center creates clients with admin createUser and email_confirm true, so their first password email arrives as a recovery. After a sign in, recovery gets the reset wording. An optional app_metadata marker portal_first_password_pending, if ever set, decides instead. Not built in Command Center.
 - Only invite and recovery are sent. magiclink, signup, email (magic link code), email_change, reauthentication and notifications get 422 and nothing is sent. An error reply makes Supabase roll back the new token (supabase/auth internal/api/mail.go:503 restores the old recovery token on send error), so no usable code is left behind. Source read at supabase/auth 513f514.
 - Recipient only from the signed payload user.email, checked as one plain address.
 - Link built only as https://grayyachts.com/auth/callback?next=%2Freset-password&token_hash=...&type=recovery or type=invite. redirect_to and site_url from the payload are ignored. Token hash must be 16 to 256 letters, digits, _ or -.
@@ -82,12 +91,16 @@ Prepared Dec 23, 2026, about 1:10 PM PT. Plan and draft code only. Nothing was c
 
 ## 4. Send failures
 - Person: the portal reset route answers the same for every address and asks Supabase afterwards (password-reset/route.ts:35-68), so a failed send does not change what the person sees. They simply get no email and can ask again after 60 seconds (smtp_max_frequency).
-- Supabase: 5 second budget; retries only on 429 or 503 with retry-after. The hook never sends those, and answers 500 on Google failure or timeout, so Supabase does not retry and there is no retry duplicate. Google calls time out at 3.5 seconds each.
+- Supabase: 5 second budget; retries only on 429 or 503 with retry-after. It also retries a dropped connection. The hook never sends 429 or 503 with retry-after.
+- One overall deadline of 4 seconds from the start of the handler covers the Durable Object calls and both Google calls. Each Durable Object call is capped at 800 ms. No send starts unless 1.5 seconds remain.
+- Definite failure (token refresh failed or timed out, Gmail answered with an error, too little time left): 500, claim released, nothing sent, Supabase rolls the token back.
+- Timeout or dropped connection on the Gmail send call itself: 200, log "send outcome unknown", claim kept. The email may have gone out, so the token must stay valid.
 - Timeout after Gmail accepted: possible rare duplicate if Gmail is slow but succeeds after we gave up. Not retried by us.
 - Finding out without emailing connor@grayyachts.com (hard rule): the route writes "[portal-auth-email] send failed" lines to Worker logs (Cloudflare Workers Logs), and Supabase Auth logs show the hook error. A Command Center health check can read those later. No alert email.
 - Google failure cases: revoked refresh token (for example after a Google password change, per Google OAuth docs), daily limit reached, network.
 
 ## 5. Send limit
+The route enforces its own caps (30/hour, 100/day, 5/hour per recipient), see section 3.
 Suggest rate_limit_email_sent = 30 per hour (Supabase sets 30 per hour by default when custom SMTP is enabled in the dashboard). Why: there is one auth user today and a handful of clients expected; 30 covers a burst of invites and resets, while 2 per hour would block normal use. Google Workspace allows 2,000 messages per rolling 24 hours per user (Google Workspace Help, Gmail sending limits), shared with signing emails and Connor's own mail. 30 an hour caps portal mail at 720 a day in a worst case abuse run, which is a lot; abuse is limited because signups are disabled and resets only send for existing users. Keep smtp_max_frequency at 60 seconds per user.
 
 ## 6. Rollback and order
@@ -101,7 +114,10 @@ Suggest rate_limit_email_sent = 30 per hour (Supabase sets 30 per hour by defaul
 | site_url | http://localhost:3000 | set http://localhost:3000 |
 | password_min_length | 6 | set 6 |
 | mailer_otp_exp | 3600 | set 3600 |
-| mailer_otp_length | 8 | leave 8 |
+| mailer_otp_length | 8 | set 8 |
+| mailer_autoconfirm | read before go live (not read yet: UNVERIFIED) | restore recorded value |
+| smtp_max_frequency | 60 | set 60 |
+| Worker observability redact_query_string | not set in wrangler.jsonc; live script settings show observability null | remove the block |
 | external_email_magic_link_disabled | false | set false |
 | recovery and invite templates | default subjects "Reset Your Password", "You have been invited" | restore saved template text (save current content before any change) |
 | Worker PORTAL_AUTH_EMAIL_HOOK_ENABLED | not set | delete or set off; route then refuses |
@@ -109,6 +125,13 @@ Suggest rate_limit_email_sent = 30 per hour (Supabase sets 30 per hour by defaul
 
 Safe to do first (no effect on users): merge and deploy the route while it stays off; review.
 Order later, each with Connor's yes: 1 deploy route off, 2 set hook secret and switch on the Worker, 3 test with a signed test call that sends only to connorgray41@gmail.com if he approves a test email, 4 turn on the hook in Supabase, 5 raise send limit, 6 templates, site_url, password length, link lifetime and magic link setting.
+Order for the checks before turning the hook on (go live list):
+1. Record mailer_autoconfirm. It must be false; if true, Supabase skips its hourly email limit.
+2. Set external_email_magic_link_disabled to true. Refused magic link requests still use the hourly limit, so turn it off in Supabase itself.
+3. Set mailer_otp_length 8 to 10. The portal and both emails use links with token_hash only; no portal page asks for a typed code and the emails show no code.
+4. Option: smtp_max_frequency 60 to 300. Downside: a person must wait 5 minutes before asking again. If they ask too soon, Supabase refuses the second email, but the portal reset route shows the same "check your email" message either way, so they wait without knowing why. Keep 60 unless abuse shows up.
+5. Keep live link tokens out of logs. /auth/callback carries token_hash in its URL. wrangler.jsonc has no observability block, and the live Worker script settings show observability null and logpush false, so Workers Logs appear off. If logs are turned on, add "observability": { "enabled": true, "redact_query_string": true } to wrangler.jsonc; that is a config change in this repo, but it is not added here because it would also turn logging on. Confirm afterwards with a made up token.
+
 Rollback of sending: turn the hook off in Supabase; emails then go back to Supabase's default sender, which only delivers to team addresses, so portal emails to clients would stop. That is the safe failure.
 
 ## 7. Other users of this Supabase project's Auth
@@ -128,13 +151,18 @@ Rollback of sending: turn the hook off in Supabase; emails then go back to Supab
 - Forwarded or leaked link: valid for the full lifetime, so 24 hours instead of 1 hour gives a longer window. Links are one time.
 - Hook refusing unused types stops the magic link email and rolls the token back when it answers with an error, which the draft does. It does not stop a magic link requested before the hook is on.
 - Is 24 hours safe as is? Mostly, with 8 digit codes, but magic links being on adds an unused sign in path.
-- Smallest mitigation: keep mailer_otp_length at 8, and set external_email_magic_link_disabled to true (needs Connor's yes), together with the hook refusing magiclink. 
-- Recommendation: 24 hours is acceptable only with code length 8 kept and magic link sign in turned off; otherwise keep 1 hour.
+- Corrected after security review: 1 hour barely reduces guessing. The real cost of 24 hours is that a forwarded or leaked link works longer. The lifetime setting covers reset links too.
+- Smallest mitigation: set mailer_otp_length from 8 to 10, and set external_email_magic_link_disabled to true (needs Connor's yes), together with the hook refusing magiclink.
+- Recommendation: 24 hours is acceptable with 10 digit codes and magic link sign in turned off.
 
 ## Unproven
 - Whether the live portal and signing Worker Gmail secrets hold the same value.
 - Real Supabase hook timing against Gmail within 5 seconds.
 - Supabase plan.
 - Duplicate guard behaviour in production Durable Object.
-- Whether Supabase sends invite or recovery for first passwords (open point in the wording doc). The hook picks the wording from the type Supabase sends: invite type gets the invite wording, recovery type gets the reset wording.
-- Email HTML design was not separately approved; it is a plain layout of the approved text.
+- First password emails: Command Center creates clients with admin createUser and email_confirm true, so the first email is triggered by the reset request and arrives as recovery.
+- Email HTML uses the GrayYachts Sign invitation look. Rendered at 390 and 1280 px.
+- A duplicate that is still waiting when the first attempt is still running at the deadline answers 200 (see section 3).
+
+## Gmail credential
+Reusing GMAIL_REFRESH_TOKEN_GRAYYACHTS is acceptable for launch (security review). Later option: a send only token under a separate Google OAuth client, with Connor's consent. Do not revoke the current token. The site code makes no Gmail read call: the only Gmail API calls are messages/send (src/lib/gmail-send.ts:18 and the hook). scripts/ops/gmail_alert.py calls users/me/profile, an ops script, not the site.
