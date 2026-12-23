@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Geist } from "next/font/google";
 import { Cormorant_Garamond } from "next/font/google";
 import "./globals.css";
@@ -47,7 +48,9 @@ export default function RootLayout({
         className={`${geistSans.variable} ${cormorant.variable} antialiased`}
       >
         {children}
-        <GoogleAdsTag />
+        <Suspense fallback={null}>
+          <GoogleAdsTag />
+        </Suspense>
       </body>
     </html>
   );
