@@ -45,17 +45,17 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
+/** Row shape of public.yachts as selected by VESSEL_COLUMNS (live columns). */
 export interface VesselRow {
   id: string;
   user_id: string;
   name: string;
-  manufacturer: string | null;
+  builder: string | null;
   model: string | null;
   year: number | null;
   length_m: number | string | null;
   type: string | null;
   status: string | null;
-  image_url: string | null;
 }
 
 export interface MembershipRow {
@@ -93,6 +93,7 @@ export interface ClientVessel {
   lengthM: number | null;
   type: string | null;
   status: string | null;
+  /** Always null: live public.yachts has no photo column, so the page shows its no-photo state. */
   imageUrl: string | null;
   /** The signed-in person's role on this vessel. */
   role: VesselRole;
@@ -143,13 +144,14 @@ export function toClientVessel(
   return {
     id: vessel.id,
     name: vessel.name,
-    manufacturer: vessel.manufacturer ?? null,
+    // The client view keeps the name "manufacturer"; the live column is builder.
+    manufacturer: vessel.builder ?? null,
     model: vessel.model ?? null,
     year: vessel.year ?? null,
     lengthM: length !== null && Number.isFinite(length) ? length : null,
     type: vessel.type ?? null,
     status: vessel.status ?? null,
-    imageUrl: vessel.image_url ?? null,
+    imageUrl: null,
     role: grant.role,
     access: grant.access,
   };
