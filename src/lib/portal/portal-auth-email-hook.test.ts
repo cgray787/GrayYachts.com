@@ -5,6 +5,7 @@ import {
   portalLink,
 } from "./auth-email-hook";
 import { buildPortalAuthEmail } from "./auth-email-templates";
+import { memoryGuard } from "./auth-email-test-guard";
 
 // Test-only values, not real secrets.
 const SECRET_BYTES = new Uint8Array(32).map((_, i) => (i * 7 + 3) % 256);
@@ -90,6 +91,7 @@ const deps = (fetchImpl: typeof fetch, env: Record<string, unknown> = ENV, extra
   env,
   fetchImpl,
   nowMs: () => NOW,
+  guard: memoryGuard(),
   ...extra,
 });
 
@@ -161,12 +163,11 @@ describe("portal auth email hook: signature", () => {
     expect(res.status).toBe(200);
   });
 
-  it("ignores a replay of the same webhook id", async () => {
+  it("sends the same token only once, even with a new webhook id", async () => {
     const f = googleOk();
-    const seen = new Set<string>();
-    const seenBefore = async (id: string) => (seen.has(id) ? true : (seen.add(id), false));
-    const a = await handleSendEmailHook(await signedRequest(payload(), { id: "msg_replay" }), deps(f, ENV, { seenBefore }));
-    const b = await handleSendEmailHook(await signedRequest(payload(), { id: "msg_replay" }), deps(f, ENV, { seenBefore }));
+    const guard = memoryGuard();
+    const a = await handleSendEmailHook(await signedRequest(payload(), { id: "msg_replay" }), deps(f, ENV, { guard }));
+    const b = await handleSendEmailHook(await signedRequest(payload(), { id: "msg_new_id" }), deps(f, ENV, { guard }));
     expect(a.status).toBe(200);
     expect(b.status).toBe(200);
     expect(f.mock.calls.filter((c) => String(c[0]).includes("gmail.googleapis.com")).length).toBe(1);
@@ -176,7 +177,10 @@ describe("portal auth email hook: signature", () => {
 describe("portal auth email hook: content", () => {
   it("sends the approved reset email to the signed recipient with the grayyachts.com link", async () => {
     const f = googleOk();
-    const res = await handleSendEmailHook(await signedRequest(payload("recovery")), deps(f));
+    const res = await handleSendEmailHook(
+      await signedRequest(payload("recovery", { user: { last_sign_in_at: "2026-12-01T00:00:00Z" } })),
+      deps(f),
+    );
     expect(res.status).toBe(200);
     const mime = decodeMime(f);
     expect(mime).toContain("From: Gray Yachts <connor@grayyachts.com>");
@@ -338,12 +342,275 @@ describe("approved wording", () => {
       expect(bodyWithoutLink).not.toMatch(/[-\u2013\u2014]/);
       expect(e.text + e.html).not.toMatch(/jeff\s*brown|JBY/i);
       expect(e.html).toContain("#060a12");
-      expect(e.html).toContain("#C9A96E");
+      expect(e.html.toLowerCase()).toContain("#c9a96e");
     }
   });
 
   it("escapes the name in HTML", () => {
     const e = buildPortalAuthEmail("recovery", "<b>Jo</b>", link);
     expect(e.html).not.toContain("<b>Jo");
+  });
+});
+
+const SIGNED_IN = { user: { last_sign_in_at: "2026-12-01T00:00:00Z" } };
+function gmailSends(f: { mock: { calls: unknown[][] } }) {
+  return f.mock.calls.filter((c) => String(c[0]).includes("gmail.googleapis.com")).length;
+}
+
+describe("portal auth email hook: welcome or reset wording", () => {
+  it("uses the welcome wording for a recovery when the client never signed in", async () => {
+    const f = googleOk();
+    await handleSendEmailHook(await signedRequest(payload("recovery")), deps(f));
+    expect(decodeMime(f)).toContain("Subject: Set up your Gray Yachts client portal password");
+  });
+  it("uses the reset wording for a recovery after the client has signed in", async () => {
+    const f = googleOk();
+    await handleSendEmailHook(await signedRequest(payload("recovery", SIGNED_IN)), deps(f));
+    expect(decodeMime(f)).toContain("Subject: Reset your Gray Yachts client portal password");
+  });
+  it("lets an app_metadata marker decide when present", async () => {
+    const f = googleOk();
+    await handleSendEmailHook(
+      await signedRequest(payload("recovery", { user: { ...SIGNED_IN.user, app_metadata: { portal_first_password_pending: true } } })),
+      deps(f),
+    );
+    expect(decodeMime(f)).toContain("Subject: Set up your Gray Yachts client portal password");
+  });
+});
+
+describe("portal auth email hook: first name", () => {
+  for (const bad of ["www.evil.example", "Jordan Reyes", "Jo.rdan", "Click here", "<b>Jo</b>", "J0rdan"]) {
+    it(`falls back to Hi there, for ${JSON.stringify(bad)}`, async () => {
+      const f = googleOk();
+      await handleSendEmailHook(await signedRequest(payload("invite", { user: { user_metadata: { first_name: bad } } })), deps(f));
+      const mime = decodeMime(f);
+      expect(mime).toContain("Hi there,");
+      expect(mime).not.toContain(`Hi ${bad},`);
+    });
+  }
+  for (const good of ["Jordan", "O'Neil", "Anne-Marie", "José"]) {
+    it(`keeps the one word name ${good}`, async () => {
+      const f = googleOk();
+      await handleSendEmailHook(await signedRequest(payload("invite", { user: { user_metadata: { first_name: good } } })), deps(f));
+      expect(decodeMime(f)).toContain(`Hi ${good},`);
+    });
+  }
+});
+
+describe("portal auth email hook: guard, duplicates and caps", () => {
+  it("is not configured when the guard binding is missing", async () => {
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard: undefined }));
+    expect(res.status).toBe(503);
+    expect(gmailSends(f)).toBe(0);
+  });
+
+  it("sends nothing when the guard cannot be read", async () => {
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard: memoryGuard({ unavailable: true }) }));
+    expect(res.status).toBe(503);
+    expect(gmailSends(f)).toBe(0);
+  });
+
+  it("sends nothing when the caps cannot be read, and releases the claim", async () => {
+    const f = googleOk();
+    const guard = memoryGuard({ capsUnavailable: true });
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard }));
+    expect(res.status).toBe(503);
+    expect(gmailSends(f)).toBe(0);
+    expect(guard.claims.size).toBe(0);
+  });
+
+  it("treats the same token with a different type as a different email", async () => {
+    const f = googleOk();
+    const guard = memoryGuard();
+    await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard }));
+    await handleSendEmailHook(await signedRequest(payload("recovery")), deps(f, ENV, { guard }));
+    expect(gmailSends(f)).toBe(2);
+  });
+
+  it("releases the claim on a definite failure so a retry sends", async () => {
+    const guard = memoryGuard();
+    const bad = vi.fn(async (url: string | URL | Request) =>
+      String(url).includes("oauth2") ? Response.json({ access_token: "ya29.x" }) : new Response("no", { status: 500 }),
+    ) as unknown as typeof fetch;
+    const a = await handleSendEmailHook(await signedRequest(payload("invite")), deps(bad, ENV, { guard }));
+    expect(a.status).toBe(500);
+    expect(guard.claims.size).toBe(0);
+    const f = googleOk();
+    const b = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard }));
+    expect(b.status).toBe(200);
+    expect(gmailSends(f)).toBe(1);
+  });
+
+  it("keeps the claim on a send timeout, answers 200, and a retry does not send again", async () => {
+    const guard = memoryGuard();
+    const slow = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("oauth2")) return Response.json({ access_token: "ya29.x" });
+      throw new DOMException("timed out", "TimeoutError");
+    }) as unknown as typeof fetch;
+    const a = await handleSendEmailHook(await signedRequest(payload("invite")), deps(slow, ENV, { guard }));
+    expect(a.status).toBe(200);
+    expect([...guard.claims.values()]).toEqual(["sent"]);
+    const f = googleOk();
+    const b = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard }));
+    expect(b.status).toBe(200);
+    expect(gmailSends(f)).toBe(0);
+  });
+
+  it("waits for a first attempt still in progress and mirrors its success", async () => {
+    const guard = memoryGuard();
+    const key = await (await import("./auth-email-guard-client")).duplicateKey(TOKEN_HASH, "invite");
+    guard.claims.set(key, "pending");
+    let polls = 0;
+    const sleep = async () => {
+      polls++;
+      if (polls === 2) guard.claims.set(key, "sent");
+    };
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard, sleep, nowMs: () => NOW }));
+    expect(res.status).toBe(200);
+    expect(gmailSends(f)).toBe(0);
+  });
+
+  it("waits for a first attempt still in progress and sends itself when the first one failed", async () => {
+    const guard = memoryGuard();
+    const key = await (await import("./auth-email-guard-client")).duplicateKey(TOKEN_HASH, "invite");
+    guard.claims.set(key, "pending");
+    const sleep = async () => {
+      guard.claims.delete(key);
+    };
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard, sleep, nowMs: () => NOW }));
+    expect(res.status).toBe(200);
+    expect(gmailSends(f)).toBe(1);
+  });
+
+  it("answers 200 when the first attempt is still running at the deadline", async () => {
+    const guard = memoryGuard();
+    const key = await (await import("./auth-email-guard-client")).duplicateKey(TOKEN_HASH, "invite");
+    guard.claims.set(key, "pending");
+    let clock = NOW;
+    const sleep = async (ms: number) => {
+      clock += ms;
+    };
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard, sleep, nowMs: () => clock }));
+    expect(res.status).toBe(200);
+    expect(gmailSends(f)).toBe(0);
+    expect(clock - NOW).toBeLessThanOrEqual(4000);
+  });
+
+  it("enforces the hourly cap of 30", async () => {
+    const guard = memoryGuard();
+    guard.hour = 30;
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard }));
+    expect(res.status).toBe(503);
+    expect(gmailSends(f)).toBe(0);
+  });
+
+  it("enforces the daily cap of 100", async () => {
+    const guard = memoryGuard();
+    guard.day = 100;
+    const f = googleOk();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite")), deps(f, ENV, { guard }));
+    expect(res.status).toBe(503);
+    expect(gmailSends(f)).toBe(0);
+  });
+
+  it("allows a first password email and two resets for one client, and stops the sixth in an hour", async () => {
+    const guard = memoryGuard();
+    const f = googleOk();
+    for (let i = 0; i < 5; i++) {
+      const body = payload("recovery", { email_data: { token_hash: TOKEN_HASH + i }, ...(i === 0 ? {} : SIGNED_IN) });
+      const res = await handleSendEmailHook(await signedRequest(body), deps(f, ENV, { guard }));
+      expect(res.status).toBe(200);
+    }
+    expect(gmailSends(f)).toBe(5);
+    const sixth = await handleSendEmailHook(
+      await signedRequest(payload("recovery", { email_data: { token_hash: TOKEN_HASH + "9" }, ...SIGNED_IN })),
+      deps(f, ENV, { guard }),
+    );
+    expect(sixth.status).toBe(503);
+    expect(gmailSends(f)).toBe(5);
+  });
+});
+
+describe("portal auth email hook: body size", () => {
+  it("refuses a declared Content-Length over the cap without reading", async () => {
+    const f = googleOk();
+    const req = await signedRequest(payload("invite"));
+    const big = new Request(req.url, { method: "POST", headers: { ...Object.fromEntries(req.headers), "content-length": "70000" }, body: await req.text() });
+    const res = await handleSendEmailHook(big, deps(f));
+    expect(res.status).toBe(413);
+    expect(gmailSends(f)).toBe(0);
+  });
+  it("refuses a streamed body over the cap", async () => {
+    const f = googleOk();
+    const chunk = new TextEncoder().encode("x".repeat(10000));
+    let sent = 0;
+    const stream = new ReadableStream({
+      pull(c) {
+        if (sent++ < 10) c.enqueue(chunk);
+        else c.close();
+      },
+    });
+    const req = new Request("https://grayyachts.com/api/portal/auth/send-email-hook", {
+      method: "POST",
+      body: stream,
+      // @ts-expect-error duplex is needed for streaming bodies
+      duplex: "half",
+    });
+    const res = await handleSendEmailHook(req, deps(f));
+    expect(res.status).toBe(413);
+  });
+});
+
+describe("portal auth email hook: overall deadline", () => {
+  function slowGoogle(refreshMs: number, sendMs: number) {
+    return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const ms = String(url).includes("oauth2") ? refreshMs : sendMs;
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, ms);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(t);
+          reject(new DOMException("timed out", "TimeoutError"));
+        });
+      });
+      return String(url).includes("oauth2") ? Response.json({ access_token: "ya29.x" }) : Response.json({ id: "m1" });
+    }) as unknown as typeof fetch & { mock: { calls: unknown[][] } };
+  }
+
+  it("a slow token refresh returns 500 inside the deadline, releases the claim and sends nothing", async () => {
+    const guard = memoryGuard();
+    const f = slowGoogle(10_000, 0);
+    const t0 = Date.now();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite"), { ts: Math.floor(Date.now() / 1000) }), deps(f, ENV, { guard, nowMs: () => Date.now() }));
+    const took = Date.now() - t0;
+    expect(res.status).toBe(500);
+    expect(took).toBeLessThan(4500);
+    expect(guard.claims.size).toBe(0);
+  });
+
+  it("a slow Gmail send returns 200 inside the deadline and keeps the claim", async () => {
+    const guard = memoryGuard();
+    const f = slowGoogle(10, 10_000);
+    const t0 = Date.now();
+    const res = await handleSendEmailHook(await signedRequest(payload("invite"), { ts: Math.floor(Date.now() / 1000) }), deps(f, ENV, { guard, nowMs: () => Date.now() }));
+    const took = Date.now() - t0;
+    expect(res.status).toBe(200);
+    expect(took).toBeLessThan(4500);
+    expect([...guard.claims.values()]).toEqual(["sent"]);
+  });
+
+  it("does not start sending when too little time is left", async () => {
+    const guard = memoryGuard();
+    const f = googleOk();
+    let calls = 0;
+    const clock = () => (calls++ === 0 ? Date.now() : Date.now() + 3000);
+    const res = await handleSendEmailHook(await signedRequest(payload("invite"), { ts: Math.floor(Date.now() / 1000) }), deps(f, ENV, { guard, nowMs: clock }));
+    expect(res.status).toBe(500);
+    expect(gmailSends(f)).toBe(0);
   });
 });

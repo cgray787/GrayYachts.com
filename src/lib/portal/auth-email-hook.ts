@@ -21,22 +21,41 @@
 
 import { gmailCredsFromEnv, type GmailCreds, type GmailEnvLike } from "@/lib/gmail-send";
 import { buildPortalAuthEmail, type PortalEmailKind } from "@/lib/portal/auth-email-templates";
+import { duplicateKey, recipientHash, type EmailGuard } from "@/lib/portal/auth-email-guard-client";
 
 export const HOOK_PATH = "/api/portal/auth/send-email-hook";
 /** Standard Webhooks recommends a five minute tolerance. */
 export const TIMESTAMP_TOLERANCE_SEC = 5 * 60;
 /** Largest hook body accepted. Real payloads are a few KB. */
 export const MAX_BODY_BYTES = 64 * 1024;
-/** Whole hook budget stays under Supabase's 5 second HTTP hook budget. */
-export const GOOGLE_TIMEOUT_MS = 3500;
+/**
+ * One deadline for the whole handler, counted from the moment it starts.
+ * Supabase gives an HTTP hook 5 seconds in total (supabase/auth
+ * internal/hooks/hookshttp/hookshttp.go defaultHTTPHookTimeout), so 4 seconds
+ * leaves room for the network.
+ */
+export const HOOK_DEADLINE_MS = 4000;
+/** The duplicate check gets at most this long, so it cannot eat the budget. */
+export const GUARD_CALL_MAX_MS = 800;
+/** How often a duplicate checks whether the first attempt has finished. */
+export const DUPLICATE_POLL_MS = 150;
+/** Time kept back for answering when waiting on a first attempt still in progress. */
+export const ANSWER_MARGIN_MS = 300;
+/** No Gmail send is started unless at least this much time is left. */
+export const MIN_SEND_TIME_MS = 1500;
 export const PORTAL_LINK_ORIGIN = "https://grayyachts.com";
 
 export type HookDeps = {
   env: GmailEnvLike;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
-  /** Returns true when this webhook id was already handled (replay or retry). */
-  seenBefore?: (webhookId: string) => Promise<boolean>;
+  /**
+   * Duplicate claims and send caps. Required: without it the hook answers
+   * 503 not_configured and sends nothing.
+   */
+  guard?: EmailGuard;
+  /** Test hook for waiting between status checks. */
+  sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
 };
 
@@ -153,9 +172,43 @@ const ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+
 const TOKEN_HASH = /^[A-Za-z0-9_-]{16,256}$/;
 
 type Payload = {
-  user?: { email?: unknown; user_metadata?: Record<string, unknown> | null };
+  user?: {
+    email?: unknown;
+    user_metadata?: Record<string, unknown> | null;
+    last_sign_in_at?: unknown;
+    app_metadata?: Record<string, unknown> | null;
+  };
   email_data?: { email_action_type?: unknown; token_hash?: unknown };
 };
+
+/** Optional app_metadata marker for a later, more exact welcome rule (see plan). */
+export const FIRST_PASSWORD_MARKER = "portal_first_password_pending";
+
+/**
+ * Which wording a recovery email gets.
+ *
+ * Command Center creates client accounts with the admin createUser call and
+ * email_confirm true, so a first password email arrives as a recovery.
+ * The hook's user JSON never says whether a password exists: supabase/auth
+ * models.User marks the password hash json:"-" (models/user.go:33). Admin
+ * createUser without a password even stores a random one (api/admin.go:459-465),
+ * so "has a password" would be true for new clients anyway.
+ *
+ * last_sign_in_at is in the JSON (models/user.go:62) and is set whenever a
+ * session is issued (models/refresh_token.go:205), including when a link is
+ * opened. So: recovery + no last_sign_in_at means the person has never signed
+ * in, and gets the welcome wording. It is reliable for the first email. It is
+ * not exact afterwards: a new client who opened the first link but never set a
+ * password, then asks for a new link, gets the reset wording, which still works.
+ * If app_metadata carries portal_first_password_pending, that marker decides.
+ */
+export function recoveryWording(user: Payload["user"]): PortalEmailKind {
+  const marker = user?.app_metadata?.[FIRST_PASSWORD_MARKER];
+  if (typeof marker === "boolean") return marker ? "invite" : "recovery";
+  const last = user?.last_sign_in_at;
+  const neverSignedIn = last === undefined || last === null || last === "";
+  return neverSignedIn ? "invite" : "recovery";
+}
 
 /** Email types this hook sends. Everything else is refused. */
 export function kindForAction(action: string): { kind: PortalEmailKind; linkType: "invite" | "recovery" } | null {
@@ -170,8 +223,8 @@ export function firstNameOf(meta: Record<string, unknown> | null | undefined): s
   const direct = pick(meta.first_name);
   const full = pick(meta.full_name) || pick(meta.name);
   const first = direct || full.split(/\s+/)[0] || "";
-  // Letters, spaces, apostrophes and periods only; otherwise fall back to "Hi there,".
-  if (!first || first.length > 40 || !/^[\p{L}][\p{L} .'’-]*$/u.test(first)) return null;
+  // One word of letters, apostrophes and hyphens only; otherwise "Hi there,".
+  if (!first || first.length > 40 || !/^[\p{L}][\p{L}'’-]*$/u.test(first)) return null;
   return first;
 }
 
@@ -226,10 +279,33 @@ export function buildClientMime(to: string, subject: string, text: string, html:
   ].join("\r\n");
 }
 
-export type SendOutcome = { ok: true } | { ok: false; status: number | "timeout" | "network" };
+export type SendOutcome =
+  | { ok: true }
+  /** Nothing was sent: failure before the send request, or Gmail answered with an error. */
+  | { ok: false; kind: "not_sent"; status: number | "timeout" | "network" | "no_time" }
+  /** The send request was started and the outcome is unknown (timeout or dropped connection). */
+  | { ok: false; kind: "unknown"; status: "timeout" | "network" };
 
-export async function sendViaGmail(creds: GmailCreds, mime: string, fetchImpl: typeof fetch): Promise<SendOutcome> {
+function errKind(e: unknown): "timeout" | "network" {
+  const name = e instanceof Error ? e.name : "";
+  return name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
+}
+
+/**
+ * Refresh the access token, then send. Every call is limited by the time left
+ * before `deadlineMs`. The send is not started unless MIN_SEND_TIME_MS remains.
+ */
+export async function sendViaGmail(
+  creds: GmailCreds,
+  mime: string,
+  fetchImpl: typeof fetch,
+  deadlineMs: number,
+  nowMs: () => number = Date.now,
+): Promise<SendOutcome> {
+  let token: string;
   try {
+    const left = deadlineMs - nowMs();
+    if (left < MIN_SEND_TIME_MS) return { ok: false, kind: "not_sent", status: "no_time" };
     const tokenRes = await fetchImpl("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -239,24 +315,80 @@ export async function sendViaGmail(creds: GmailCreds, mime: string, fetchImpl: t
         refresh_token: creds.refreshToken,
         grant_type: "refresh_token",
       }).toString(),
-      signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(1, Math.floor(left))),
     });
-    if (!tokenRes.ok) return { ok: false, status: tokenRes.status };
+    if (!tokenRes.ok) return { ok: false, kind: "not_sent", status: tokenRes.status };
     const tok = (await tokenRes.json().catch(() => null)) as { access_token?: string } | null;
-    if (!tok?.access_token) return { ok: false, status: tokenRes.status };
-    const raw = b64utf8(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    const sendRes = await fetchImpl("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${tok.access_token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ raw }),
-      signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
-    });
-    if (!sendRes.ok) return { ok: false, status: sendRes.status };
-    return { ok: true };
+    if (!tok?.access_token) return { ok: false, kind: "not_sent", status: tokenRes.status };
+    token = tok.access_token;
   } catch (e) {
-    const name = e instanceof Error ? e.name : "";
-    return { ok: false, status: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network" };
+    return { ok: false, kind: "not_sent", status: errKind(e) };
   }
+
+  const left = deadlineMs - nowMs();
+  if (left < MIN_SEND_TIME_MS) return { ok: false, kind: "not_sent", status: "no_time" };
+  const raw = b64utf8(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let sendRes: Response;
+  try {
+    sendRes = await fetchImpl("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ raw }),
+      signal: AbortSignal.timeout(Math.max(1, Math.floor(left))),
+    });
+  } catch (e) {
+    // Started, outcome unknown: Gmail may have accepted it.
+    return { ok: false, kind: "unknown", status: errKind(e) };
+  }
+  if (!sendRes.ok) return { ok: false, kind: "not_sent", status: sendRes.status };
+  return { ok: true };
+}
+
+export type BodyRead = { ok: true; text: string } | { ok: false };
+
+/** Check Content-Length first, then stop reading as soon as the cap is passed. */
+export async function readBodyCapped(request: Request, maxBytes: number): Promise<BodyRead> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && /^[0-9]+$/.test(declared.trim()) && Number(declared) > maxBytes) return { ok: false };
+  if (!request.body) return { ok: true, text: "" };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  }
+  const all = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    all.set(c, offset);
+    offset += c.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(all) };
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve("timeout"), Math.max(0, ms));
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +398,8 @@ export async function sendViaGmail(creds: GmailCreds, mime: string, fetchImpl: t
 export async function handleSendEmailHook(request: Request, deps: HookDeps): Promise<Response> {
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.nowMs ?? Date.now;
+  const startedAt = now();
+  const deadline = startedAt + HOOK_DEADLINE_MS;
 
   if (request.method !== "POST") return fail(405, "method_not_allowed");
 
@@ -275,8 +409,9 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
     return fail(503, "not_configured");
   }
 
-  const rawBody = await request.text();
-  if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) return fail(413, "too_large");
+  const body = await readBodyCapped(request, MAX_BODY_BYTES);
+  if (!body.ok) return fail(413, "too_large");
+  const rawBody = body.text;
 
   const sig = await verifyStandardWebhook(request.headers, rawBody, config.secrets, now());
   if (!sig.ok) {
@@ -308,35 +443,90 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
   const tokenHash = typeof payload.email_data?.token_hash === "string" ? payload.email_data.token_hash : "";
   if (!TOKEN_HASH.test(tokenHash)) return fail(400, "bad_token_hash");
 
-  const webhookId = request.headers.get("webhook-id") ?? "";
-  if (deps.seenBefore) {
-    let seen = false;
-    try {
-      seen = await deps.seenBefore(webhookId);
-    } catch {
-      seen = false; // duplicate guard unavailable: still deliver, Supabase does not retry other errors
+  // Duplicate claim and caps need the guard. Missing guard means not configured.
+  const guard = deps.guard;
+  if (!guard) {
+    log("[portal-auth-email] refused: missing_guard");
+    return fail(503, "not_configured");
+  }
+
+  const key = await duplicateKey(tokenHash, mapped.linkType);
+  let claim = await guard.claim(key);
+  if (claim === "unavailable") {
+    log(`[portal-auth-email] refused: guard_unavailable ${mapped.linkType}`);
+    return fail(503, "guard_unavailable");
+  }
+  if (claim === "sent") {
+    log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
+    return reply(200, {});
+  }
+  if (claim === "pending") {
+    // The first attempt for this email is still running (for example Supabase
+    // dropped the connection and retried). Wait for its outcome, inside our deadline.
+    const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (;;) {
+      if (deadline - now() <= ANSWER_MARGIN_MS + DUPLICATE_POLL_MS) break;
+      await sleep(DUPLICATE_POLL_MS);
+      const st = await guard.status(key);
+      if (st === "sent") {
+        log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
+        return reply(200, {});
+      }
+      if (st === "none") {
+        // The first attempt failed definitely and released the claim.
+        claim = await guard.claim(key);
+        break;
+      }
+      if (st === "unavailable") {
+        log(`[portal-auth-email] refused: guard_unavailable ${mapped.linkType}`);
+        return fail(503, "guard_unavailable");
+      }
     }
-    if (seen) {
+    if (claim === "pending") {
+      // Still running when our time ran out. Answer 200: if the first attempt
+      // succeeds, a 500 here would roll the token back and kill the link in the
+      // email it sent. If it fails, no email went out and the person can ask again.
+      log(`[portal-auth-email] duplicate while first attempt still running: ${mapped.linkType}`);
+      return reply(200, {});
+    }
+    if (claim !== "claimed") {
       log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
       return reply(200, {});
     }
   }
 
+  // We hold the claim. Caps next; if they cannot be read, do not send.
+  const caps = await guard.countCaps(await recipientHash(to));
+  if (caps !== true) {
+    await guard.release(key);
+    log(`[portal-auth-email] refused: ${caps === false ? "cap_reached" : "caps_unavailable"} ${mapped.linkType}`);
+    return fail(503, caps === false ? "cap_reached" : "guard_unavailable");
+  }
+
+  const wording: PortalEmailKind = mapped.linkType === "recovery" ? recoveryWording(payload.user) : "invite";
   const link = portalLink(tokenHash, mapped.linkType);
-  const email = buildPortalAuthEmail(mapped.kind, firstNameOf(payload.user?.user_metadata), link);
+  const email = buildPortalAuthEmail(wording, firstNameOf(payload.user?.user_metadata), link);
   let mime: string;
   try {
     mime = buildClientMime(to, email.subject, email.text, email.html);
   } catch {
+    await guard.release(key);
     return fail(400, "bad_recipient");
   }
 
-  const outcome = await sendViaGmail(config.creds, mime, deps.fetchImpl ?? fetch);
-  if (!outcome.ok) {
-    // Status only. 500 is not retried by Supabase, so no duplicate from retries.
+  const outcome = await sendViaGmail(config.creds, mime, deps.fetchImpl ?? fetch, deadline, now);
+  if (!outcome.ok && outcome.kind === "not_sent") {
+    // Definite failure: release so a later retry can send. 500 makes Supabase roll the token back.
+    await guard.release(key);
     log(`[portal-auth-email] send failed: ${mapped.linkType} ${outcome.status}`);
     return fail(500, "send_failed");
   }
-  log(`[portal-auth-email] sent: ${mapped.linkType}`);
+  // Sent, or send started with unknown outcome: keep the claim so a retry does not send twice.
+  await guard.finish(key);
+  if (!outcome.ok) {
+    log(`[portal-auth-email] send outcome unknown: ${mapped.linkType} ${outcome.status}`);
+    return reply(200, {});
+  }
+  log(`[portal-auth-email] sent: ${wording === "invite" ? "welcome" : "reset"} (${mapped.linkType})`);
   return reply(200, {});
 }

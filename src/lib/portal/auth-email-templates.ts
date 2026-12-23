@@ -3,11 +3,16 @@
  * (docs/portal-password-email-wording-draft.md). Gray Yachts only, no dashes
  * outside the web address.
  *
- * The approved wording describes a button but no visual design, so the HTML
- * version is the same text in a plain layout with one navy and gold button.
+ * The approved wording describes a button but no visual design. The HTML
+ * version uses the look of the GrayYachts Sign invitation email, which Connor
+ * preferred, with the approved words unchanged.
  */
 
 export type PortalEmailKind = "invite" | "recovery";
+
+export const LOGO_URL = "https://grayyachts.com/brand/logo-nav-gold.png";
+/** Copied from the signing service into this site public/brand. */
+export const DOC_ICON_URL = "https://grayyachts.com/brand/email-doc-icon.png";
 
 export type PortalAuthEmail = { subject: string; text: string; html: string };
 
@@ -73,21 +78,37 @@ export function buildPortalAuthEmail(kind: PortalEmailKind, firstName: string | 
     "",
   ].join("\n");
 
-  const p = (s: string) =>
-    `<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1b2333;">${escapeHtml(s)}</p>`;
+  // Look copied from the GrayYachts Sign invitation email (graysign apps/api/src/mail.ts,
+  // renderEmail): navy header with the centered gold logo, white card with the gold
+  // document icon, gold button, cream "Sent by" panel. Tables and inline styles only.
+  const greetingHtml = `<p style="margin:0 0 14px;text-align:center;font-size:16px;line-height:23px;color:#0b1220;">${escapeHtml(hi)}</p>`;
+  const line = (t: string) =>
+    `<p style="margin:0 0 14px;text-align:center;font-size:14px;line-height:21px;color:#55607a;">${escapeHtml(t)}</p>`;
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(c.subject)}</title></head>
-<body style="margin:0;padding:0;background:#f4f5f7;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;"><tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;overflow:hidden;">
-<tr><td style="background:#060a12;padding:20px 28px;font-family:Georgia,'Times New Roman',serif;font-size:22px;color:#C9A96E;">Gray Yachts</td></tr>
-<tr><td style="padding:28px;font-family:Arial,Helvetica,sans-serif;">
-${p(hi)}
-${c.lines.map(p).join("\n")}
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px;"><tr><td style="background:#060a12;border:1px solid #C9A96E;border-radius:8px;"><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#C9A96E;text-decoration:none;">${escapeHtml(c.button)}</a></td></tr></table>
-${c.after.map(p).join("\n")}
-<p style="margin:24px 0 0;font-size:16px;line-height:1.5;color:#1b2333;">Connor Gray<br>Gray Yachts</p>
-</td></tr></table>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(c.subject)}</title></head>
+<body style="margin:0;padding:0;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;"><tr><td align="center" style="padding:0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;">
+<tr><td style="background:#060a12;padding:26px 12px;" align="center">
+<img src="${LOGO_URL}" width="57" height="64" alt="Gray Yachts" style="display:block;border:0;margin:0 auto;">
+</td></tr>
+<tr><td style="padding:24px 16px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" align="center" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe2e8;border-radius:6px;">
+<tr><td style="padding:30px 24px 26px;text-align:center;">
+<img src="${DOC_ICON_URL}" width="48" height="48" alt="" style="display:block;border:0;margin:0 auto 18px;">
+${greetingHtml}
+${c.lines.map(line).join("\n")}
+<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:8px auto 22px;"><tr><td style="background:#c9a96e;border-radius:4px;" align="center"><a href="${escapeHtml(link)}" style="display:inline-block;padding:13px 32px;font-size:15px;font-weight:600;color:#060a12;text-decoration:none;">${escapeHtml(c.button)}</a></td></tr></table>
+${c.after.map(line).join("\n")}
+</td></tr>
+</table>
+</td></tr>
+<tr><td style="padding:16px 16px 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" align="center" style="max-width:560px;width:100%;background:#f8f6f1;border:1px solid #e7e0d2;border-radius:6px;"><tr><td style="padding:18px 24px;">
+<p style="margin:0 0 4px;font-size:12px;line-height:18px;color:#55607a;">Sent by</p>
+<p style="margin:0;font-size:15px;line-height:21px;font-weight:600;color:#0b1220;">Connor Gray</p>
+<p style="margin:4px 0 0;font-size:13px;line-height:19px;color:#55607a;">Gray Yachts</p>
+</td></tr></table></td></tr>
+</table>
 </td></tr></table>
 </body></html>
 `;

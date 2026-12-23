@@ -1,3 +1,6 @@
+// Portal auth email guard paths (/portal-email/*) live in ./portal/auth-email-guard.ts.
+import { handlePortalEmailGuard } from "./portal/auth-email-guard";
+
 /**
  * Durable Object that reserves rate-limit quota atomically, and — through a
  * second, path-dispatched API — holds short-lived booking slot claims.
@@ -91,6 +94,7 @@ export class RateLimiterDO {
 
     if (pathname === "/claim") return this.handleClaim(request);
     if (pathname === "/release") return this.handleRelease(request);
+    if (pathname.startsWith("/portal-email/")) return handlePortalEmailGuard(this.state, pathname, request);
 
     let body: ReserveRequest;
     try {
@@ -254,3 +258,4 @@ export class RateLimiterDO {
     else await this.state.storage.deleteAll();
   }
 }
+
