@@ -51,6 +51,12 @@ describe('year_make_model stays one combined string', () => {
 });
 
 describe('engine hours', () => {
+  it('never rewrites a typed number unless it is an unambiguous whole number', () => {
+    for (const typed of ['1200.5', '1.250', '650.5', '650/700', 'about 900']) {
+      expect(ctx.normalizeHours(typed), typed).toBe(typed);
+    }
+  });
+
   it.each([
     ['', null],
     ['   ', null],
@@ -58,10 +64,19 @@ describe('engine hours', () => {
     ['1,250', '1250'],
     ['650 hrs', '650'],
     ['650 hours', '650'],
-    ['about 650', '650'],
     ['1,250 hrs', '1250'],
+    ['  650  ', '650'],
+    ['12,500 hours', '12500'],
     ['0', '0'],
-    ['650.5', '650'],
+    ['1200.5', '1200.5'],
+    ['1.250', '1.250'],
+    ['650.5', '650.5'],
+    ['650/700', '650/700'],
+    ['about 900', 'about 900'],
+    ['about 650', 'about 650'],
+    ['650-700', '650-700'],
+    ['1,25', '1,25'],
+    ['1 250', '1 250'],
   ])('%j -> %j', (input, want) => {
     expect(ctx.normalizeHours(input)).toBe(want);
   });
@@ -98,5 +113,15 @@ describe.skipIf(!hasCC)('real comps parsers read the combined boat text', () => 
     expect(split(boat('Sea Ray', 'Sundancer 350', '')).year).toBeNull();
     const doubled = split(boat('Ocean Alexander', 'Ocean Alexander 45 Divergence', '2019'));
     expect(`${doubled.make} ${doubled.model}`.toLowerCase().split('ocean alexander').length - 1).toBe(1);
+  });
+});
+
+describe('contact step view event', () => {
+  it('fires pixel ViewContent valuation_gate once when step 4 opens, as the base page did', () => {
+    expect(html).toContain("pixel('ViewContent',{content_name:'valuation_gate'})");
+    const flow = html.slice(html.indexOf('/* ---------- step flow ---------- */'), html.indexOf('/* ---------- photos ----------'));
+    expect(flow).toMatch(/id==='s-gate'[\s\S]*valuation_gate/);
+    expect(flow).toContain('gateViewReported');
+    expect(html).toContain('let gateViewReported = false;');
   });
 });

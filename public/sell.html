@@ -435,7 +435,10 @@
   body.inSteps #quizWrap{display:flex}
   body.inSteps #quizWrap{flex:1}
   #quizWrap .q{font-size:clamp(28px,5.6vw,38px);line-height:1.2;margin:18px 0 6px;outline:none}
-  #quizWrap .q:focus, #quizWrap .q:focus-visible{outline:none}
+  #quizWrap .q:focus{outline:none}
+  /* Keyboard users get a subtle gold ring on the step heading; touch and
+     mouse users never see it, even though focus moves there on each step. */
+  body.kbNav #quizWrap .q:focus{outline:2px solid rgba(201,169,110,.6);outline-offset:6px;border-radius:4px}
   .hint{color:#c3cede;font-size:16px;margin-bottom:22px}
   #quizWrap label{font-size:15px;color:#dbe4f0;margin-bottom:8px}
   #quizWrap label .optional{color:var(--muted);font-weight:400}
@@ -857,6 +860,7 @@ const $ = id => document.getElementById(id);
 const answers = {};
 let step = 0;
 let started = false;
+let gateViewReported = false;
 
 /* ---------- pixel ---------- */
 function pixel(ev,p){ if(window.fbq) fbq('track',ev,p||{}); }
@@ -1109,7 +1113,11 @@ function renderStep(focus){
   setProgress(step+1);
   $('bar').classList.add('on');
   if(id==='s-photos') renderShots();
-  if(id==='s-gate') renderSummary();
+  if(id==='s-gate'){
+    renderSummary();
+    /* Same event the old contact step fired when it opened, once per page. */
+    if(!gateViewReported && focus!==false){ gateViewReported=true; pixel('ViewContent',{content_name:'valuation_gate'}); }
+  }
   if(focus){ scrollQuiz(); focusHeading(id); }
   saveDraft();
 }
@@ -1362,15 +1370,20 @@ function syncBoat(){
 }
 
 /* ---------- engine hours ----------
-   Blank stays empty (null). "1,250", "650 hrs", "about 650" and "650.5" are
-   read as a number. Anything else is kept as typed, trimmed, so a seller is
-   never blocked over format. */
+   Blank stays empty (null). Only an unambiguous whole number, optionally with
+   proper thousands commas and an hours word, is rewritten (commas and the
+   hours word removed). Everything else, including decimals, dotted groups,
+   two numbers and words such as "about 900", stays exactly as typed, trimmed,
+   so a seller is never blocked over format. */
 function normalizeHours(raw){
   const s=squash(raw);
   if(!s) return null;
-  const m=/^(?:about|approx\.?|approximately|around|roughly|~)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:h|hr|hrs|hour|hours|engine hours|hrs\.)?\.?$/i.exec(s);
+  /* Only an unambiguous whole number is rewritten: digits, or proper thousands
+     commas, optionally followed by an hours word. Decimals, dotted groups,
+     two numbers and words such as "about 900" stay exactly as typed. */
+  const m=/^(\d{1,3}(?:,\d{3})+|\d+)(?:\s*(?:h|hr|hrs|hour|hours)\.?)?$/i.exec(s);
   if(m) return m[1].replace(/,/g,'');
-  return s.slice(0,80);
+  return s;
 }
 
 let googleLeadReported = false;
@@ -1454,6 +1467,11 @@ function done(name){
 }
 
 /* ---------- init ---------- */
+/* Track keyboard vs pointer use, so the step heading ring shows only for keyboard users. */
+document.addEventListener('keydown', e => { if(e.key==='Tab' || e.key==='Enter' || e.key===' ') document.body.classList.add('kbNav'); }, true);
+document.addEventListener('pointerdown', () => document.body.classList.remove('kbNav'), true);
+document.addEventListener('mousedown', () => document.body.classList.remove('kbNav'), true);
+document.addEventListener('touchstart', () => document.body.classList.remove('kbNav'), true);
 $('yr').textContent=new Date().getFullYear();
 (function restoreDraft(){
   const d=readDraft();
