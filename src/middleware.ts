@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isSupabaseConfigured, getSupabaseConfig } from "@/lib/supabase/config";
+import { isPasswordFlowPath } from "@/lib/portal/password-screens";
 
 function toLogin(request: NextRequest, reason?: string) {
   const url = request.nextUrl.clone();
@@ -13,6 +14,21 @@ function toLogin(request: NextRequest, reason?: string) {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Password flow pages: tell the root layout the path so it leaves out the
+  // Google tag, and keep the pages out of caches. No auth work here. The
+  // header is always reset from the path, so a client cannot forge it.
+  if (isPasswordFlowPath(pathname)) {
+    // Next.js hides headers it sets for middleware overrides unless the header
+    // was also on the incoming request, so make sure it is present first.
+    request.headers.set("x-gy-pathname", pathname);
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-gy-pathname", pathname);
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    res.headers.set("Referrer-Policy", "no-referrer");
+    res.headers.set("Cache-Control", "private, no-store");
+    return res;
+  }
 
   // The yacht catalog and comparison tools used to live behind the client
   // portal. They are public now, so keep old bookmarks and inbound links
@@ -80,5 +96,12 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/portal/:path*"],
+  matcher: [
+    "/portal/:path*",
+    "/auth/:path*",
+    "/reset-password",
+    "/reset-password/:path*",
+    "/forgot-password",
+    "/forgot-password/:path*",
+  ],
 };

@@ -64,3 +64,16 @@ https://grayyachts.com/auth/callback?next=%2Freset-password&token_hash={{ .Token
 
 ## Open point
 Portal accounts are created already confirmed and with no password. A Supabase invite is normally for a new, unconfirmed user, so the first password email will most likely be a reset (recovery) link sent by a staff action, with the invite wording above. The code accepts both invite and recovery links.
+
+---
+
+## Settings to approve before deploy (none changed)
+Each needs Connor's yes.
+1. Supabase custom SMTP or send hook, then raise the email rate limit.
+2. Recovery email wording (and link to the token hash link on grayyachts.com).
+3. Invite template, if first passwords are sent as invite links.
+4. site_url to https://grayyachts.com.
+5. Minimum password length 10.
+6. Link lifetime 24 hours: Supabase "Email OTP expiration" (Authentication > Sign In / Providers > Email), in seconds. Default 3600 (1 hour); set 86400 for 24 hours. Supabase advises not to exceed 86400 seconds, and values above that can only be set through the Management API. The same setting applies to password recovery and invitation links, as well as magic, confirmation and email change links.
+
+Wording check: both approved emails say "This link works once and expires after a short time." That does not name a lifetime, so it does not conflict with 24 hours. No wording change is needed. If Connor wants the time stated, the suggested replacement is "This link works once and expires after 24 hours."

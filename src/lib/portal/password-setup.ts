@@ -177,6 +177,13 @@ export function pendingLinkCookieOptions(secure: boolean) {
 export function isSameSitePost(request: Request): boolean {
   const here = portalOrigin(new URL(request.url).origin);
   const origin = request.headers.get("origin");
+  // A page with Referrer-Policy: no-referrer makes browsers send
+  // "Origin: null" on form POST navigations (the Continue button). The
+  // browser's own Fetch Metadata header still says whether the request came
+  // from our site, and page scripts cannot set it, so trust it in that case.
+  if (origin === "null") {
+    return request.headers.get("sec-fetch-site") === "same-origin";
+  }
   if (origin) {
     try {
       return portalOrigin(new URL(origin).origin) === here && new URL(origin).origin === new URL(here).origin;
