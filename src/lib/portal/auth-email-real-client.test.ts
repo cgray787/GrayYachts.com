@@ -16,10 +16,11 @@ const ENV = {
 };
 const TOKEN_HASH = "7d5b7b1964cf5d388340a7f04f1dbb5eeb6c7b52ef8270e1737a58d0";
 
-function fakeNamespace(opts: { statusDelayMs?: number } = {}) {
+function fakeNamespace(opts: { statusDelayMs?: number; statusDelayAfterMs?: number } = {}) {
   const objects = new Map<string, RateLimiterDO>();
   const states = new Map<string, ReturnType<typeof fakeState>>();
   const timeouts: { path: string; ms: number }[] = [];
+  const createdAt = Date.now();
   const ns = {
     idFromName: (n: string) => n,
     get: (id: unknown) => {
@@ -34,7 +35,11 @@ function fakeNamespace(opts: { statusDelayMs?: number } = {}) {
         fetch: async (u: string, i?: RequestInit) => {
           const path = new URL(u).pathname;
           timeouts.push({ path, ms: -1 });
-          if (opts.statusDelayMs && path.endsWith("/status")) {
+          const delayStatus =
+            opts.statusDelayMs &&
+            path.endsWith("/status") &&
+            (opts.statusDelayAfterMs === undefined || Date.now() - createdAt >= opts.statusDelayAfterMs);
+          if (delayStatus) {
             await new Promise<void>((resolve, reject) => {
               const t = setTimeout(resolve, opts.statusDelayMs);
               i?.signal?.addEventListener("abort", () => {
@@ -149,7 +154,7 @@ describe("portal auth email hook through the real guard client and a fake Durabl
     await dup;
     await first;
     expect(doneAt).not.toBeNull();
-    expect([200, 500, 503]).toContain((await dup).status);
+    expect((await dup).status).toBe(200);
     expect(doneAt! - start).toBeLessThan(2960); // duplicate started 1 s after the first, so before 3.95 s overall
   });
 });
@@ -176,3 +181,54 @@ async function fakeCapsCount(caps: RateLimiterDO): Promise<number> {
   }
   return 31 - n;
 }
+
+describe("waiting duplicate whose status read cannot be read, through the real guard client", () => {
+  it("first attempt sent, last status read times out: duplicate answers 200 and exactly one email is sent", async () => {
+    const ns = fakeNamespace({ statusDelayMs: 10_000 });
+    const guard = makeEmailGuard(ns, () => 800);
+    const slow = google(200, 1200);
+    const first = handleSendEmailHook(await hookRequest(), { env: ENV, guard, fetchImpl: slow });
+    await new Promise((r) => setTimeout(r, 300));
+    const f = google();
+    const logs: string[] = [];
+    const dup = handleSendEmailHook(await hookRequest(), { env: ENV, guard, fetchImpl: f, log: (l) => logs.push(l) });
+    expect((await first).status).toBe(200);
+    const d = await dup;
+    expect(d.status).toBe(200);
+expect(sends(slow) + sends(f)).toBe(1);
+    expect(logs.some((l) => l.includes("outcome unknown, status unreadable"))).toBe(true);
+    expect(logs.join(" ")).not.toContain("client@example.com");
+    expect(logs.join(" ")).not.toContain(TOKEN_HASH);
+  }, 15000);
+
+  it("first attempt failed, status unreadable: duplicate answers 200 and sends nothing (accepted trade-off: no dead link, the person asks for a new link)", async () => {
+    const ns = fakeNamespace({ statusDelayMs: 10_000 });
+    const guard = makeEmailGuard(ns, () => 800);
+    const bad = google(500, 1200);
+    const first = handleSendEmailHook(await hookRequest(), { env: ENV, guard, fetchImpl: bad });
+    await new Promise((r) => setTimeout(r, 300));
+    const f = google();
+    const dup = handleSendEmailHook(await hookRequest(), { env: ENV, guard, fetchImpl: f });
+    expect((await first).status).toBe(500);
+    expect((await dup).status).toBe(200);
+    expect(sends(f)).toBe(0);
+  }, 15000);
+
+  it("guard unavailable on the very first claim still answers 503 and sends nothing", async () => {
+    const guard = makeEmailGuard(
+      {
+        idFromName: (n: string) => n,
+        get: () => ({
+          fetch: async () => {
+            throw new Error("down");
+          },
+        }),
+      },
+      () => 800,
+    );
+    const f = google();
+    const res = await handleSendEmailHook(await hookRequest(), { env: ENV, guard, fetchImpl: f });
+    expect(res.status).toBe(503);
+    expect(sends(f)).toBe(0);
+  });
+});

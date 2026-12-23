@@ -503,8 +503,12 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
       await sleep(Math.min(DUPLICATE_POLL_MS, leftToWait));
       const st = await guard.status(key, guardTime(duplicateAnswerBy));
       if (st === "unavailable") {
-        log(`[portal-auth-email] refused: guard_unavailable ${mapped.linkType}`);
-        return fail(503, "guard_unavailable");
+        // Another attempt holds or held this claim. Its result cannot be read, so
+        // answer 200 and never send: if it sent, a 503 would roll the token back
+        // and kill the delivered link. If it failed, no email went out and the
+        // person can ask for a new link.
+        log(`[portal-auth-email] duplicate: outcome unknown, status unreadable ${mapped.linkType}`);
+        return reply(200, {});
       }
       last = st;
       if (st !== "pending") break;
@@ -521,9 +525,15 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
     if (last === "none") {
       // The claim expired. Treat this as a new attempt.
       claim = await guard.claim(key, guardTime(duplicateAnswerBy));
+      if (claim === "unavailable") {
+        // Same as an unreadable status: another attempt was seen for this email,
+        // so answer 200 and never send.
+        log(`[portal-auth-email] duplicate: outcome unknown, claim unreadable ${mapped.linkType}`);
+        return reply(200, {});
+      }
       if (claim !== "claimed") {
         log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
-        return reply(claim === "unavailable" ? 503 : 200, {});
+        return reply(200, {});
       }
     } else {
       // Still pending: the first attempt never recorded a result (for example it
