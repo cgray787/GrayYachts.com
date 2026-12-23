@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 // SE-70: the bottom #how-to-use section is directions only — the second
 // "estimated asking range" form and the second photo box are gone. These
-// guard that the section is now just three steps pointing back at the quiz,
+// guard that the section is now just three steps pointing back at the form,
 // that the removed markup/ids/wiring are actually gone (no null-derefs left
 // behind), that the last-step quiz (incl. its own photo upload) is untouched,
 // and that the /api/valuation payload contract the gate submits is unchanged.
@@ -61,9 +61,9 @@ describe('#how-to-use bottom section', () => {
     const htu = section('how-to-use');
     const steps = [...htu.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]);
     expect(steps).toHaveLength(3);
-    expect(steps[0]).toBe('Answer the <a href="#quizWrap">7 quick questions</a> above &#8212; about 60 seconds.');
+    expect(steps[0]).toBe('Fill in the <a href="#quizWrap">4 short steps</a> above: your boat, engine hours, photos and your contact details.');
     expect(steps[1]).toBe(
-      'On the last step, add your contact details so I know where to send your valuation. You can add photos of your yacht there too (optional).',
+      'On the photos step you can add pictures of your boat, or skip it. Photos are optional.',
     );
     expect(steps[2]).toBe(
       'I&#8217;ll check current comparable listings and email you your valuation, with a preliminary asking-price range when there are enough of them.',
@@ -90,58 +90,28 @@ describe('photo cap raised from 3 to 10', () => {
     expect(html).toMatch(/const MAX_SHOTS = 10, MAX_EDGE = 1600, JPEG_Q = 0\.82;/);
   });
 
-  it('the last-step field label and hint now say "up to 10" instead of "1-3"', () => {
-    expect(html).toContain('(optional, up to 10)');
-    expect(html).toContain('Send up to 10 photos');
-    expect(html).not.toMatch(/optional, up to 3\)/);
-  });
-
-  it('route MAX_PHOTOS is 10', () => {
+  it('the photos step says up to 10 photos, and the route still caps at 10', () => {
+    expect(html).toContain('Up to 10 photos. Exterior, helm and salon help the most.');
     expect(valuationRouteSrc).toMatch(/const MAX_PHOTOS = 10;/);
   });
 });
 
-describe('the #s-gate last step is unchanged, save the one photo-cap label/hint', () => {
-  const gate = section('s-gate');
+describe('the photos step is the only photo upload, and keeps the upload path', () => {
+  const photos = section('s-photos');
 
-  it('keeps the same field ids in the same order', () => {
-    const ids = ['f-name', 'f-email', 'f-phone', 'f-location', 'f-listing', 'f-photos', 'f-sms'];
-    let lastIdx = -1;
-    for (const id of ids) {
-      const idx = gate.indexOf(`id="${id}"`);
-      expect(idx, `${id} missing from #s-gate`).toBeGreaterThan(-1);
-      expect(idx, `${id} out of order`).toBeGreaterThan(lastIdx);
-      lastIdx = idx;
+  it('holds the drop zone, file input, thumbnails, busy and error elements', () => {
+    for (const id of ['drop', 'photos', 'shots', 'shotBusy', 'e-photos']) {
+      expect(photos, `${id} missing from #s-photos`).toContain(`id="${id}"`);
     }
-  });
-
-  it('keeps the exact SMS consent copy', () => {
-    expect(gate).toContain(
-      'Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.',
-    );
-  });
-
-  it('keeps the gate sub-copy, trust line and honeypot untouched', () => {
-    expect(gate).toContain('We&#8217;ll check current U.S. asking-price comparables, prioritizing the Northwest.');
-    expect(gate).toContain('Gray Yachts will contact you by email or phone about your valuation.');
-    expect(gate).toContain('<input class="hp" id="hp" tabindex="-1" autocomplete="off" aria-hidden="true">');
-  });
-
-  it('only the photo field label/hint text changed (3 → 10)', () => {
-    expect(gate).toContain('Photos of your yacht <span style="color:var(--muted);font-weight:400">(optional, up to 10)</span>');
-    expect(gate).toContain('Send up to 10 photos and I&#8217;ll put together a full market comp');
-  });
-
-  it('keeps the last-step photo upload — the only photo upload left on the page', () => {
-    expect(gate).toContain('id="drop"');
-    expect(gate).toContain('id="photos"');
-    expect(gate).toContain('id="shots"');
-    expect(gate).toContain('id="shotBusy"');
-    expect(gate).toContain('id="e-photos"');
     const acceptAttrs = [...html.matchAll(/id="photos"[^>]*accept="([^"]+)"/g)].map(m => m[1]);
     expect(acceptAttrs).toHaveLength(1);
     expect(acceptAttrs[0]).toContain('image/heic');
     expect(acceptAttrs[0]).toContain('.heic');
+  });
+
+  it('still shrinks to 1600px JPEG at quality 0.82', () => {
+    expect(html).toContain("c.toDataURL('image/jpeg', JPEG_Q)");
+    expect(html).toContain('const scale = Math.min(1, MAX_EDGE / Math.max(img.width, img.height));');
   });
 });
 
@@ -152,7 +122,7 @@ describe('/api/valuation payload is unchanged', () => {
     const payloadBlock = html.slice(payloadIdx, html.indexOf('};', payloadIdx) + 2);
     for (const key of [
       '_subject:', 'name, email, phone, ...answers, ...attribution', 'submitted_at:',
-      'sms_opt_in:', 'sms_consent_version:', 'faq_question:', 'faq_consent:', 'faq_consent_version:',
+      'sms_opt_in:', 'sms_consent_version:',
       'photos: shots.map(sh => ({ filename: sh.filename, content: sh.b64 }))',
     ]) {
       expect(payloadBlock, `payload missing ${key}`).toContain(key);

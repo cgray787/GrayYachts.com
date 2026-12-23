@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 const html = readFileSync('public/sell.html', 'utf8');
-const submitScript = html.slice(html.indexOf('/* ---------- submit ---------- */'), html.indexOf('function done(name)'));
+const helpers = html.slice(html.indexOf('/* ---------- boat text ----------'), html.indexOf('/* ---------- step flow ---------- */'));
+const submitScript = helpers + html.slice(html.indexOf('/* ---------- submit ---------- */'), html.indexOf('function done(name)'));
 
 function formHarness(ok = true, tag: unknown = vi.fn()) {
   let submit: (event: {preventDefault(): void}) => Promise<void>;
@@ -21,7 +22,9 @@ function formHarness(ok = true, tag: unknown = vi.fn()) {
   const fetch = vi.fn().mockResolvedValue({ok, status: ok ? 200 : 500});
   runInNewContext(submitScript, {
     $: get, gtag: tag, done, fetch, CONFIG: {LEAD_ENDPOINT: '/api/valuation'},
-    answers: {}, attribution: {}, shots: [], console: {error: vi.fn()},
+    answers: {}, attribution: {}, shots: [], console: {error: vi.fn()}, reduceMotion: () => true,
+    matchMedia: () => ({matches: true}), sessionStorage: {getItem: () => null, setItem: vi.fn(), removeItem: vi.fn()},
+    document: {body: {classList: {add: vi.fn(), remove: vi.fn()}}}, window: {scrollTo: vi.fn()},
   });
   return {get, done, fetch, tag: tag as ReturnType<typeof vi.fn>, submit: () => submit({preventDefault() {}})};
 }
