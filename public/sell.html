@@ -516,8 +516,25 @@ source: Client
     <div class="masthead">
       <img class="mark" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="88" height="88">
     </div>
-    <h1 class="lead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
-    <p class="hero-q">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
+    <h1 class="lead" id="heroLead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
+    <p class="hero-q" id="heroQ">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
+    <script>
+    /* A/B test sell_hero_1: a = "Sell Your Yacht" (control), b = "What's Your Yacht Worth?".
+       Sticky per browser; ?ab=a or ?ab=b forces a variant for previewing.
+       Leads carry it as attribution.ab_sell_hero; views are counted at /api/ab-view. */
+    (function(){
+      var K='gy_ab_sell_hero_1', v='';
+      try{ v=(new URLSearchParams(location.search).get('ab')||'').toLowerCase(); }catch(e){}
+      if(v!=='a'&&v!=='b'){ try{ v=localStorage.getItem(K)||''; }catch(e){} }
+      if(v!=='a'&&v!=='b') v=Math.random()<0.5?'a':'b';
+      try{ localStorage.setItem(K,v); }catch(e){}
+      window.GY_AB_SELL_HERO=v;
+      if(v==='b'){
+        document.getElementById('heroLead').innerHTML='<b>What\u2019s Your Yacht Worth?</b><span class="lead-sub">A real valuation from Connor\u00a0Gray</span>';
+        document.getElementById('heroQ').innerHTML='Thinking of selling in today\u2019s <em>Pacific Northwest</em> market?';
+      }
+    })();
+    </script>
     <p class="sub">Answer 7 quick questions and get a real market valuation, with current asking-price comparables and a working broker’s review. We work with boats from $100,000 to $100 million.</p>
     <a class="btn" href="#quizWrap" id="startTop">Find out what she's worth <span aria-hidden="true">→</span></a>
     <a class="howtoLink" href="#how-to-use" id="howToUseLink">Directions on how to use <span aria-hidden="true">↓</span></a>
@@ -860,6 +877,17 @@ try{
   if(saved && !hasNew) attribution=JSON.parse(saved);
   else { attribution=fresh; sessionStorage.setItem(ATTR_KEY,JSON.stringify(attribution)); }
 }catch(e){ attribution=readAttr(); }
+attribution.ab_sell_hero = window.GY_AB_SELL_HERO || '';
+/* Count one A/B view per visitor per day (the test's denominator). */
+try{
+  const day=new Date().toISOString().slice(0,10), VK='gy_ab_sell_hero_1_seen';
+  if(attribution.ab_sell_hero && localStorage.getItem(VK)!==day){
+    localStorage.setItem(VK,day);
+    const paid=!!(attribution.gclid||attribution.gbraid||attribution.wbraid||attribution.fbclid);
+    fetch('/api/ab-view',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
+      body:JSON.stringify({test:'sell_hero_1',variant:attribution.ab_sell_hero,paid})}).catch(()=>{});
+  }
+}catch(e){}
 
 /* ---------- render config-driven sections ---------- */
 $('trustBar').innerHTML = CONFIG.TRUST.map(t =>
