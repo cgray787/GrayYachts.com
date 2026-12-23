@@ -39,7 +39,7 @@ describe("POST /api/portal/auth/password-reset replies without waiting for Supab
   it("returns the generic answer while the Supabase request is still pending", async () => {
     const req = new Request("https://grayyachts.com/api/portal/auth/password-reset", {
       method: "POST",
-      headers: { "content-type": "application/json", origin: "https://grayyachts.com" },
+      headers: { "content-type": "application/json", origin: "https://grayyachts.com", "cf-connecting-ip": "203.0.113.9" },
       body: JSON.stringify({ email: "known@example.com" }),
     });
     const res = await Promise.race([

@@ -327,7 +327,7 @@ describe("POST /api/portal/auth/password-update", () => {
 });
 
 describe("POST /api/portal/auth/password-reset does not reveal accounts", () => {
-  function resetReq(email: unknown, headers: Record<string, string> = { origin: SITE }, url = SITE) {
+  function resetReq(email: unknown, headers: Record<string, string> = { origin: SITE, "cf-connecting-ip": "203.0.113.10" }, url = SITE) {
     return new Request(url + "/api/portal/auth/password-reset", {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
@@ -350,7 +350,7 @@ describe("POST /api/portal/auth/password-reset does not reveal accounts", () => 
   });
 
   it("uses only our own origin in the emailed link", async () => {
-    await resetPOST(resetReq("known@example.com", {}, "https://evil.example"));
+    await resetPOST(resetReq("known@example.com", { "cf-connecting-ip": "203.0.113.10" }, "https://evil.example"));
     expect(state.resetCalls[0]).toEqual({
       email: "known@example.com",
       opts: { redirectTo: "https://grayyachts.com/auth/callback?next=%2Freset-password" },

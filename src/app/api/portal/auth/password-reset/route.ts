@@ -7,9 +7,14 @@ import {
   passwordResetRedirectTo,
 } from "@/lib/portal/password-reset";
 import { json } from "@/lib/portal/http";
+import { rateLimited } from "@/lib/rate-limit";
+import { resetIpLimitKey } from "./ip-key";
 import { isSameSitePost, portalOrigin } from "@/lib/portal/password-setup";
 
 export const dynamic = "force-dynamic";
+
+/** 5 reset requests per IP per 15 minutes (fixed windows, like the other routes). */
+export const PASSWORD_RESET_IP_LIMIT = { prefix: "portal-reset", limit: 5, windowS: 15 * 60, onError: "closed" as const };
 
 // POST /api/portal/auth/password-reset  { "email": "..." }
 // Starts Supabase Auth's self-serve reset email. Always answers 200 with the
@@ -32,11 +37,26 @@ export async function POST(request: Request) {
   const email = normalizeEmail((body as { email?: unknown } | null)?.email);
   if (!email) return json({ error: "invalid_email" }, 400);
 
+  // Per IP cap, before Supabase is called, so one network cannot use up the
+  // hook's overall send caps. A limited request gets the same generic answer,
+  // so it reveals nothing. Only Cloudflare's cf-connecting-ip is used, never
+  // x-forwarded-for, which a caller can set. If that header is missing, or the
+  // limiter is unavailable (onError closed), no reset email is sent and the
+  // same generic answer is returned. The shared rate limiter is unchanged.
+  const ip = request.headers.get("cf-connecting-ip")?.trim() || null;
+  // IPv6 callers are counted per /64 network; IPv4 per address (see ip-key.ts).
+  const rl = ip ? await rateLimited(resetIpLimitKey(ip), PASSWORD_RESET_IP_LIMIT) : { limited: true, via: "no-cf-ip" };
+
+
   // Answer straight away and ask Supabase afterwards. Supabase answers faster
   // for an unknown address than for a known one (it sends an email only for a
   // known one), so waiting for it would reveal which addresses have accounts
   // through response time. after() keeps the work alive past the response,
   // including on Cloudflare through ctx.waitUntil.
+  if (rl.limited) {
+    console.error("[portal] password reset not sent: per IP limit or limiter unavailable", rl.via);
+    return json({ ok: true, message: PASSWORD_RESET_GENERIC_MESSAGE });
+  }
   const origin = portalOrigin(new URL(request.url).origin);
   const sendResetEmail = async () => {
     try {
