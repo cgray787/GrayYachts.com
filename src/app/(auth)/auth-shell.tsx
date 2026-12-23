@@ -10,10 +10,13 @@ import { Anchor } from "lucide-react";
 export function AuthShell({
   title,
   subtitle,
+  accountEmail,
   children,
 }: {
   title: string;
   subtitle: string;
+  // Optional line naming the account, shown right under the title.
+  accountEmail?: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -45,6 +48,12 @@ export function AuthShell({
             </div>
             <div className="mb-6 text-center">
               <h2 className="font-[family-name:var(--font-cormorant)] text-3xl font-light text-text-primary">{title}</h2>
+              {accountEmail ? (
+                <p className="mt-2 text-base text-text-secondary [overflow-wrap:anywhere]">
+                  For{"\u00a0"}
+                  <span className="text-text-primary">{accountEmailParts(accountEmail)}</span>
+                </p>
+              ) : null}
               <p className="mt-2 text-base text-text-secondary">{subtitle}</p>
             </div>
             {children}
@@ -59,6 +68,17 @@ export function AuthShell({
       </div>
     </div>
   );
+}
+
+// Lets a long email wrap after "@" or "." instead of in the middle of a word.
+// The <wbr> elements add no text, so screen readers read the address as is.
+function accountEmailParts(email: string) {
+  return email.split(/(?<=[@.])/).map((part, i) => (
+    <span key={i}>
+      {i > 0 ? <wbr /> : null}
+      {part}
+    </span>
+  ));
 }
 
 export const authInput =

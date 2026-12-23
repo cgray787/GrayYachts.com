@@ -167,3 +167,53 @@ describe("review fixes", () => {
     expect(shell).toContain('<a href="/login"');
   });
 });
+
+describe("Set Your Password names the account (review P2)", () => {
+  const shell = () => read("src/app/(auth)/auth-shell.tsx");
+
+  it("shows the server-verified session email on the set password screen", () => {
+    const page = read("src/app/(auth)/reset-password/page.tsx");
+    expect(page).toContain("email = user.email ?? null;");
+    expect(page).toContain("<SetPasswordForm email={email} />");
+    expect(read("src/app/(auth)/reset-password/set-password-form.tsx")).toContain("accountEmail={email}");
+  });
+
+  it("renders one plain line right under the title, in the existing subtitle style", () => {
+    const s = shell();
+    const h2 = s.indexOf("{title}</h2>");
+    const line = s.indexOf('<span className="text-text-primary">{accountEmailParts(accountEmail)}</span>');
+    expect(s).toContain('For{"\\u00a0"}');
+    const subtitle = s.indexOf("{subtitle}</p>");
+    expect(h2).toBeGreaterThan(-1);
+    expect(line).toBeGreaterThan(h2);
+    expect(subtitle).toBeGreaterThan(line);
+    expect(s).toContain('<p className="mt-2 text-base text-text-secondary [overflow-wrap:anywhere]">');
+    expect(s).toContain("{accountEmail ? (");
+  });
+
+  it("the account line has no dashes in its words and is plain text for screen readers", () => {
+    const s = shell();
+    const start = s.indexOf("{accountEmail ? (");
+    const block = s.slice(start, s.indexOf(") : null}", start));
+    expect(s).toContain("email.split(/(?<=[@.])/)");
+    expect(s).toContain("{i > 0 ? <wbr /> : null}");
+    expect(block).not.toMatch(/aria-hidden|sr-only|hidden/);
+    expect(block.replace(/className="[^"]*"/g, "")).not.toMatch(/[-\u2013\u2014]/);
+  });
+
+  it("no other screen passes an account email, and the Continue screen stays as approved", () => {
+    for (const f of [
+      "src/app/auth/confirm/page.tsx",
+      "src/app/(auth)/reset-password/expired-link.tsx",
+      "src/app/(auth)/reset-password/wrong-account.tsx",
+      "src/app/(auth)/reset-password/link-sent.tsx",
+      "src/app/(auth)/reset-password/request-link-form.tsx",
+      "src/app/(auth)/forgot-password/page.tsx",
+    ]) {
+      expect(read(f)).not.toContain("accountEmail");
+    }
+    const cont = read("src/app/auth/confirm/page.tsx");
+    expect(cont).not.toContain("verifyOtp");
+    expect(cont).not.toContain("getUser");
+  });
+});

@@ -72,7 +72,7 @@ export function SetPasswordForm({ email }: { email: string | null }) {
   }
 
   return (
-    <AuthShell title="Set Your Password" subtitle="Choose a password for your Gray Yachts client portal">
+    <AuthShell title="Set Your Password" accountEmail={email} subtitle="Choose a password for your Gray Yachts client portal">
       {done ? (
         <p role="status" className="rounded-md border border-gold/30 bg-gold/10 px-4 py-3 text-center text-base text-text-primary">
           Your password has been saved. Taking you to your portal…
