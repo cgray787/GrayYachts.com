@@ -9,8 +9,9 @@
  *  - /portal-email/status  read the claim: pending, sent or none
  *  - /portal-email/finish  mark the claim sent (kept until it expires)
  *  - /portal-email/release drop the claim after a definite failure
- *  - /portal-email/caps    count one send against 30/hour, 100/day and 5/hour per recipient;
- *                          recovery also against 20/hour and 70/day
+ *  - /portal-email/caps    count one send against 30/hour, 100/day and 5/hour per recipient,
+ *                          and against 20/hour and 70/day for its class (welcome or reset),
+ *                          so neither class can use up the other's share
  *  - /portal-email/refund  give a counted slot back after a definite send failure
  */
 
@@ -20,12 +21,29 @@ export const CLAIM_TTL_MS = 15 * 60 * 1000;
 export const CAP_HOUR_TOTAL = 30;
 export const CAP_DAY_TOTAL = 100;
 export const CAP_HOUR_RECIPIENT = 5;
-/** Recovery (reset) emails may use at most this much of the overall caps, so invites keep a reserve. */
-export const CAP_HOUR_RECOVERY = 20;
-export const CAP_DAY_RECOVERY = 70;
+/**
+ * Each class of email, welcome or reset, may use at most this much of the
+ * overall caps, so each class always keeps at least 10/hour and 30/day.
+ */
+export const CAP_HOUR_CLASS = 20;
+export const CAP_DAY_CLASS = 70;
+/** Old names, kept for anything that imported them. */
+export const CAP_HOUR_RECOVERY = CAP_HOUR_CLASS;
+export const CAP_DAY_RECOVERY = CAP_DAY_CLASS;
 
+export type EmailClass = "welcome" | "reset";
 type ClaimRecord = { state: "pending" | "sent" | "failed"; expiresAtMs: number };
-type Stamp = { t: number; kind: "invite" | "recovery"; recipient: string; id: string };
+/** Old stamps stored kind invite or recovery; new ones store welcome or reset. */
+type Stamp = { t: number; kind: string; recipient: string; id: string };
+
+/**
+ * Class of a stamp or a request. welcome: a Supabase invite, or a recovery that
+ * carries the welcome wording. reset: an ordinary reset. Old stored values:
+ * invite counts as welcome, recovery as reset. Anything unknown counts as reset.
+ */
+export function emailClassOf(kind: unknown): EmailClass {
+  return kind === "welcome" || kind === "invite" ? "welcome" : "reset";
+}
 
 const CLAIM_KEY = "pe:claim";
 const HOUR_MS = 60 * 60 * 1000;
@@ -52,8 +70,8 @@ export async function handlePortalEmailGuard(state: RateLimiterState, pathname: 
       if (!id) return json({ error: "bad_request" }, 400);
       return json(await state.blockConcurrencyWhile(() => refundCaps(state, recipient, id)));
     }
-    const kind = body?.kind === "invite" ? "invite" : "recovery";
-    return json(await state.blockConcurrencyWhile(() => countCaps(state, recipient, kind)));
+    const cls = emailClassOf(body?.kind);
+    return json(await state.blockConcurrencyWhile(() => countCaps(state, recipient, cls)));
   }
 
   return json(
@@ -93,7 +111,7 @@ async function loadStamps(state: RateLimiterState, now: number): Promise<Stamp[]
 async function countCaps(
   state: RateLimiterState,
   recipient: string,
-  kind: "invite" | "recovery",
+  cls: EmailClass,
 ): Promise<{ allowed: boolean; reason?: string; id?: string }> {
   const now = Date.now();
   const all = await loadStamps(state, now);
@@ -102,12 +120,10 @@ async function countCaps(
   if (hour.length >= CAP_HOUR_TOTAL) return { allowed: false, reason: "hour" };
   if (all.length >= CAP_DAY_TOTAL) return { allowed: false, reason: "day" };
   if (rcpt.length >= CAP_HOUR_RECIPIENT) return { allowed: false, reason: "recipient" };
-  if (kind === "recovery") {
-    if (hour.filter((x) => x.kind === "recovery").length >= CAP_HOUR_RECOVERY) return { allowed: false, reason: "recovery_hour" };
-    if (all.filter((x) => x.kind === "recovery").length >= CAP_DAY_RECOVERY) return { allowed: false, reason: "recovery_day" };
-  }
+  if (hour.filter((x) => emailClassOf(x.kind) === cls).length >= CAP_HOUR_CLASS) return { allowed: false, reason: `${cls}_hour` };
+  if (all.filter((x) => emailClassOf(x.kind) === cls).length >= CAP_DAY_CLASS) return { allowed: false, reason: `${cls}_day` };
   const id = crypto.randomUUID();
-  all.push({ t: now, kind, recipient, id });
+  all.push({ t: now, kind: cls, recipient, id });
   await state.storage.put<Stamp[]>("pe:stamps", all);
   await state.storage.setAlarm(now + DAY_MS + 1000);
   return { allowed: true, id };

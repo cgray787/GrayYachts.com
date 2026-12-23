@@ -45,9 +45,10 @@ export function memoryGuard(opts: { unavailable?: boolean; capsUnavailable?: boo
       if (opts.capsUnavailable) return "unavailable";
       const hour = stamps;
       const rc = stamps.filter((s) => s.recipient === r).length;
-      const rec = stamps.filter((s) => s.kind === "recovery").length;
+      const clsOf = (k: EmailKind) => (k === "welcome" || k === "invite" ? "welcome" : "reset");
+      const same = stamps.filter((s) => clsOf(s.kind) === clsOf(kind)).length;
       if (hour.length >= 30 || rc >= 5) return { allowed: false, id: null };
-      if (kind === "recovery" && rec >= 20) return { allowed: false, id: null };
+      if (same >= 20) return { allowed: false, id: null };
       const id = `slot-${++n}`;
       stamps.push({ kind, recipient: r, id });
       return { allowed: true, id };

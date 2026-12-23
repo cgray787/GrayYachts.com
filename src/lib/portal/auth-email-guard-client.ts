@@ -6,7 +6,12 @@
 
 export type ClaimState = "claimed" | "pending" | "sent" | "failed" | "none";
 
-export type EmailKind = "invite" | "recovery";
+/**
+ * What the email is: welcome (a Supabase invite, or a recovery with the welcome
+ * wording) or reset. The old names invite and recovery are still accepted and
+ * count as welcome and reset.
+ */
+export type EmailKind = "welcome" | "reset" | "invite" | "recovery";
 /** Slot id to give back later, or null when the guard gave none. */
 export type CapResult = { allowed: boolean; id: string | null } | "unavailable";
 

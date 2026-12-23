@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RateLimiterDO } from "@/lib/rate-limiter-do";
 import { fakeState } from "@/test/limiter-namespace";
 import { handleSendEmailHook } from "./auth-email-hook";
-import { duplicateKey, makeEmailGuard, recipientHash } from "./auth-email-guard-client";
+import { duplicateKey, makeEmailGuard } from "./auth-email-guard-client";
 
 // Test-only values, not real secrets.
 const SECRET_BYTES = new Uint8Array(32).map((_, i) => (i * 7 + 3) % 256);
@@ -163,23 +163,6 @@ function capsStamps(ns: ReturnType<typeof fakeNamespace>): number {
   const st = ns.states.get("portal-email:caps");
   const v = st?.data.get("pe:stamps") as unknown[] | undefined;
   return v ? v.length : 0;
-}
-
-async function fakeCapsCount(caps: RateLimiterDO): Promise<number> {
-  // Count stamps by filling the recipient cap is not possible after refund; read via repeated allowed calls is destructive,
-  // so count through a fresh caps call result instead: one stamp remains only if the failed send was not refunded.
-  let n = 1;
-  for (;;) {
-    const r = await caps.fetch(
-      new Request("https://rate-limiter/portal-email/caps", {
-        method: "POST",
-        body: JSON.stringify({ recipient: "0".repeat(31) + "1", kind: "invite" }),
-      }),
-    );
-    if (!((await r.json()) as { allowed: boolean }).allowed) break;
-    n++;
-  }
-  return 31 - n;
 }
 
 describe("waiting duplicate whose status read cannot be read, through the real guard client", () => {

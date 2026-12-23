@@ -8,6 +8,7 @@ import {
 } from "@/lib/portal/password-reset";
 import { json } from "@/lib/portal/http";
 import { rateLimited } from "@/lib/rate-limit";
+import { resetIpLimitKey } from "./ip-key";
 import { isSameSitePost, portalOrigin } from "@/lib/portal/password-setup";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +44,8 @@ export async function POST(request: Request) {
   // limiter is unavailable (onError closed), no reset email is sent and the
   // same generic answer is returned. The shared rate limiter is unchanged.
   const ip = request.headers.get("cf-connecting-ip")?.trim() || null;
-  const rl = ip ? await rateLimited(ip, PASSWORD_RESET_IP_LIMIT) : { limited: true, via: "no-cf-ip" };
+  // IPv6 callers are counted per /64 network; IPv4 per address (see ip-key.ts).
+  const rl = ip ? await rateLimited(resetIpLimitKey(ip), PASSWORD_RESET_IP_LIMIT) : { limited: true, via: "no-cf-ip" };
 
 
   // Answer straight away and ask Supabase afterwards. Supabase answers faster

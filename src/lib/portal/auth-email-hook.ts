@@ -507,7 +507,7 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
         // answer 200 and never send: if it sent, a 503 would roll the token back
         // and kill the delivered link. If it failed, no email went out and the
         // person can ask for a new link.
-        log(`[portal-auth-email] duplicate: outcome unknown, status unreadable ${mapped.linkType}`);
+        log(`[portal-auth-email][ALERT] duplicate: outcome unknown, status unreadable ${mapped.linkType}`);
         return reply(200, {});
       }
       last = st;
@@ -528,7 +528,7 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
       if (claim === "unavailable") {
         // Same as an unreadable status: another attempt was seen for this email,
         // so answer 200 and never send.
-        log(`[portal-auth-email] duplicate: outcome unknown, claim unreadable ${mapped.linkType}`);
+        log(`[portal-auth-email][ALERT] duplicate: outcome unknown, claim unreadable ${mapped.linkType}`);
         return reply(200, {});
       }
       if (claim !== "claimed") {
@@ -538,23 +538,27 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
     } else {
       // Still pending: the first attempt never recorded a result (for example it
       // crashed). Unknown, so answer 200 and keep the token valid.
-      log(`[portal-auth-email] duplicate: first attempt left no result ${mapped.linkType}`);
+      log(`[portal-auth-email][ALERT] duplicate: first attempt left no result ${mapped.linkType}`);
       return reply(200, {});
     }
   }
 
   // We hold the claim. Caps next; if they cannot be read, do not send.
   const rcpt = await recipientHash(to);
-  const caps = await guard.countCaps(rcpt, mapped.linkType, guardTime(workCutoff));
+  // Count by what the email is, from the signed payload: welcome (an invite, or
+  // a recovery with the welcome wording because the client never signed in) or
+  // reset. Each class has its own share of the caps.
+  const wording: PortalEmailKind = mapped.linkType === "recovery" ? recoveryWording(payload.user) : "invite";
+  const emailClass = wording === "invite" ? "welcome" : "reset";
+  const caps = await guard.countCaps(rcpt, emailClass, guardTime(workCutoff));
   if (caps === "unavailable" || !caps.allowed) {
     await guard.release(key, guardTime(recordDeadline));
     const why = caps === "unavailable" ? "caps_unavailable" : "cap_reached";
-    log(`[portal-auth-email] refused: ${why} ${mapped.linkType}`);
+    log(`[portal-auth-email] refused: ${why} ${emailClass} (${mapped.linkType})`);
     return fail(503, caps === "unavailable" ? "guard_unavailable" : "cap_reached");
   }
   const slotId = caps.id;
 
-  const wording: PortalEmailKind = mapped.linkType === "recovery" ? recoveryWording(payload.user) : "invite";
   const link = portalLink(tokenHash, mapped.linkType);
   const email = buildPortalAuthEmail(wording, firstNameOf(payload.user?.user_metadata), link);
   let mime: string;

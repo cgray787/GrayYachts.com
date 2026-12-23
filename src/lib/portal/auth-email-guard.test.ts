@@ -52,7 +52,8 @@ describe("portal auth email guard in the Durable Object", () => {
 
   it("caps at 30 per hour overall", async () => {
     const o = new RateLimiterDO(fakeState());
-    for (let i = 0; i < 30; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "invite" })).allowed).toBe(true);
+    // 20 of each class, so neither class cap is reached before the overall 30.
+    for (let i = 0; i < 30; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: i < 20 ? "invite" : "recovery" })).allowed).toBe(true);
     expect(await call(o, "caps", { recipient: rcpt(99), kind: "invite" })).toEqual({ allowed: false, reason: "hour" });
     vi.advanceTimersByTime(61 * 60_000);
     expect((await call(o, "caps", { recipient: rcpt(99), kind: "invite" })).allowed).toBe(true);
@@ -60,9 +61,10 @@ describe("portal auth email guard in the Durable Object", () => {
 
   it("caps at 100 per day overall", async () => {
     const o = new RateLimiterDO(fakeState());
+    // 20 per hour, alternating classes each hour, so neither class passes its 20/hour or 70/day share.
     for (let i = 0; i < 100; i++) {
-      if (i % 25 === 0 && i > 0) vi.advanceTimersByTime(61 * 60_000);
-      expect((await call(o, "caps", { recipient: rcpt(i), kind: "invite" })).allowed).toBe(true);
+      if (i % 20 === 0 && i > 0) vi.advanceTimersByTime(61 * 60_000);
+      expect((await call(o, "caps", { recipient: rcpt(i), kind: Math.floor(i / 20) % 2 === 0 ? "invite" : "recovery" })).allowed).toBe(true);
     }
     vi.advanceTimersByTime(61 * 60_000);
     expect(await call(o, "caps", { recipient: rcpt(500), kind: "invite" })).toEqual({ allowed: false, reason: "day" });
@@ -121,20 +123,25 @@ describe("portal auth email guard: new checks", () => {
   it("limits recovery to 20 per hour but lets invites use the full 30", async () => {
     const o = new RateLimiterDO(fakeState());
     for (let i = 0; i < 20; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "recovery" })).allowed).toBe(true);
-    expect(await call(o, "caps", { recipient: rcpt(50), kind: "recovery" })).toEqual({ allowed: false, reason: "recovery_hour" });
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "recovery" })).toEqual({ allowed: false, reason: "reset_hour" });
     for (let i = 20; i < 30; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "invite" })).allowed).toBe(true);
     expect((await call(o, "caps", { recipient: rcpt(60), kind: "invite" })).allowed).toBe(false);
   });
 
-  it("limits recovery to 70 per day but lets invites use the full 100", async () => {
+  it("limits recovery to 70 per day but lets invites and resets together use the full 100", async () => {
     const o = new RateLimiterDO(fakeState());
     for (let i = 0; i < 70; i++) {
       if (i > 0 && i % 20 === 0) vi.advanceTimersByTime(61 * 60_000);
       expect((await call(o, "caps", { recipient: rcpt(i), kind: "recovery" })).allowed).toBe(true);
     }
     vi.advanceTimersByTime(61 * 60_000);
-    expect(await call(o, "caps", { recipient: rcpt(90), kind: "recovery" })).toEqual({ allowed: false, reason: "recovery_day" });
-    for (let i = 70; i < 100; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "invite" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(90), kind: "recovery" })).toEqual({ allowed: false, reason: "reset_day" });
+    // Welcome (invite) now has its own 20 per hour and 70 per day caps too.
+    for (let i = 70; i < 90; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "invite" })).allowed).toBe(true);
+    vi.advanceTimersByTime(61 * 60_000);
+    for (let i = 90; i < 100; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "invite" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(501), kind: "invite" })).toEqual({ allowed: false, reason: "day" });
+    expect(await call(o, "caps", { recipient: rcpt(502), kind: "recovery" })).toEqual({ allowed: false, reason: "day" });
   });
 
   it("gives a slot back on refund", async () => {
@@ -165,5 +172,106 @@ describe("portal auth email guard: new checks", () => {
     const g = makeEmailGuard(spy, () => 800);
     expect(await g.claim("k", 250)).toBe("claimed");
     expect(seen).toEqual([1]);
+  });
+});
+
+// Security follow-up: caps are counted by what the email is (welcome or reset),
+// not by the Supabase type, because a new client's first password email
+// arrives as a recovery.
+describe("portal auth email guard: welcome and reset counted separately", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-23T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("reset at its 20 per hour cap does not block a welcome, and welcome keeps only its share of the 30", async () => {
+    const o = new RateLimiterDO(fakeState());
+    for (let i = 0; i < 20; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "reset" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "reset" })).toEqual({ allowed: false, reason: "reset_hour" });
+    for (let i = 20; i < 30; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "welcome" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(60), kind: "welcome" })).toEqual({ allowed: false, reason: "hour" });
+  });
+
+  it("welcome at its 20 per hour cap does not block a reset, and welcome cannot pass 20", async () => {
+    const o = new RateLimiterDO(fakeState());
+    for (let i = 0; i < 20; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "welcome" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "welcome" })).toEqual({ allowed: false, reason: "welcome_hour" });
+    expect(await call(o, "caps", { recipient: rcpt(51), kind: "invite" })).toEqual({ allowed: false, reason: "welcome_hour" });
+    for (let i = 20; i < 30; i++) expect((await call(o, "caps", { recipient: rcpt(i), kind: "reset" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(60), kind: "reset" })).toEqual({ allowed: false, reason: "hour" });
+  });
+
+  it("caps each class at 70 per day and keeps the overall 100 per day", async () => {
+    const o = new RateLimiterDO(fakeState());
+    for (let i = 0; i < 70; i++) {
+      if (i > 0 && i % 20 === 0) vi.advanceTimersByTime(61 * 60_000);
+      expect((await call(o, "caps", { recipient: rcpt(i), kind: "welcome" })).allowed).toBe(true);
+    }
+    vi.advanceTimersByTime(61 * 60_000);
+    expect(await call(o, "caps", { recipient: rcpt(90), kind: "welcome" })).toEqual({ allowed: false, reason: "welcome_day" });
+    for (let i = 70; i < 100; i++) {
+      if (i > 70 && (i - 70) % 20 === 0) vi.advanceTimersByTime(61 * 60_000);
+      expect((await call(o, "caps", { recipient: rcpt(i), kind: "reset" })).allowed).toBe(true);
+    }
+    vi.advanceTimersByTime(61 * 60_000);
+    expect(await call(o, "caps", { recipient: rcpt(500), kind: "reset" })).toEqual({ allowed: false, reason: "day" });
+    expect(await call(o, "caps", { recipient: rcpt(501), kind: "welcome" })).toEqual({ allowed: false, reason: "day" });
+  });
+
+  it("loads old stored stamps safely: invite counts as welcome, recovery counts as reset", async () => {
+    const st = fakeState();
+    const o = new RateLimiterDO(st);
+    const now = Date.now();
+    const old = [
+      ...Array.from({ length: 20 }, (_, i) => ({ t: now - 1000, kind: "recovery", recipient: rcpt(i), id: `old-r-${i}` })),
+      ...Array.from({ length: 5 }, (_, i) => ({ t: now - 1000, kind: "invite", recipient: rcpt(100 + i), id: `old-i-${i}` })),
+    ];
+    st.data.set("pe:stamps", old);
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "reset" })).toEqual({ allowed: false, reason: "reset_hour" });
+    expect(await call(o, "caps", { recipient: rcpt(51), kind: "recovery" })).toEqual({ allowed: false, reason: "reset_hour" });
+    expect((await call(o, "caps", { recipient: rcpt(52), kind: "welcome" })).allowed).toBe(true);
+  });
+
+  it("old invite stamps fill the welcome share", async () => {
+    const st = fakeState();
+    const o = new RateLimiterDO(st);
+    const now = Date.now();
+    st.data.set(
+      "pe:stamps",
+      Array.from({ length: 20 }, (_, i) => ({ t: now - 1000, kind: "invite", recipient: rcpt(i), id: `old-i-${i}` })),
+    );
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "welcome" })).toEqual({ allowed: false, reason: "welcome_hour" });
+    expect((await call(o, "caps", { recipient: rcpt(51), kind: "reset" })).allowed).toBe(true);
+  });
+
+  it("refund gives back the right class's slot", async () => {
+    const o = new RateLimiterDO(fakeState());
+    const welcomeIds: string[] = [];
+    for (let i = 0; i < 20; i++) welcomeIds.push(String((await call(o, "caps", { recipient: rcpt(i), kind: "welcome" })).id));
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "welcome" })).toEqual({ allowed: false, reason: "welcome_hour" });
+    // Refunding a slot with the wrong recipient changes nothing.
+    expect(await call(o, "refund", { recipient: rcpt(99), id: welcomeIds[0] })).toEqual({ refunded: false });
+    expect(await call(o, "caps", { recipient: rcpt(50), kind: "welcome" })).toEqual({ allowed: false, reason: "welcome_hour" });
+    expect(await call(o, "refund", { recipient: rcpt(0), id: welcomeIds[0] })).toEqual({ refunded: true });
+    // The freed slot belongs to welcome, not reset.
+    for (let i = 0; i < 9; i++) expect((await call(o, "caps", { recipient: rcpt(200 + i), kind: "reset" })).allowed).toBe(true);
+    expect((await call(o, "caps", { recipient: rcpt(50), kind: "welcome" })).allowed).toBe(true);
+
+    const o2 = new RateLimiterDO(fakeState());
+    const resetIds: string[] = [];
+    for (let i = 0; i < 20; i++) resetIds.push(String((await call(o2, "caps", { recipient: rcpt(i), kind: "reset" })).id));
+    expect(await call(o2, "caps", { recipient: rcpt(50), kind: "reset" })).toEqual({ allowed: false, reason: "reset_hour" });
+    expect(await call(o2, "refund", { recipient: rcpt(3), id: resetIds[3] })).toEqual({ refunded: true });
+    expect((await call(o2, "caps", { recipient: rcpt(50), kind: "reset" })).allowed).toBe(true);
+    expect(await call(o2, "caps", { recipient: rcpt(51), kind: "reset" })).toEqual({ allowed: false, reason: "reset_hour" });
+  });
+
+  it("keeps 5 per hour per recipient across both classes", async () => {
+    const o = new RateLimiterDO(fakeState());
+    for (let i = 0; i < 3; i++) expect((await call(o, "caps", { recipient: rcpt(1), kind: "welcome" })).allowed).toBe(true);
+    for (let i = 0; i < 2; i++) expect((await call(o, "caps", { recipient: rcpt(1), kind: "reset" })).allowed).toBe(true);
+    expect(await call(o, "caps", { recipient: rcpt(1), kind: "reset" })).toEqual({ allowed: false, reason: "recipient" });
+    expect(await call(o, "caps", { recipient: rcpt(1), kind: "welcome" })).toEqual({ allowed: false, reason: "recipient" });
   });
 });
