@@ -75,11 +75,13 @@ Prepared Dec 23, 2026, about 1:10 PM PT. Plan and draft code only. Nothing was c
 - Timestamp tolerance 5 minutes either way, which limits replay.
 - Duplicate key is a SHA256 of the token hash plus the email type, not webhook-id. Supabase retries a dropped connection up to 3 times inside its 5 seconds, each time with a new webhook-id (hookshttp.go), so webhook-id would miss those retries.
 - The claim lives in the existing RATE_LIMITER Durable Object, one object per key, through new /portal-email/* paths (src/lib/portal/auth-email-guard.ts). It expires 15 minutes after it is taken (true expiry, not the fixed 10 minute windows of /reserve). Existing /reserve and booking /claim behaviour is unchanged.
-- A claim is pending while the first attempt runs, then sent. A definite failure releases it. A send timeout keeps it (marked sent), because the email may have gone out.
-- Duplicate while the first attempt is still pending: the duplicate waits, checking every 150 ms, until the first attempt finishes or about 3.5 seconds of its own deadline have passed. If the first attempt finished as sent, the duplicate answers 200 and sends nothing. If it failed and released, the duplicate takes the claim and sends. If it is still running at that point, the duplicate answers 200: if the first attempt then succeeds, a 500 would make Supabase roll the token back and the emailed link would be dead. If the first attempt then fails, no email went out, and the person can ask again. That last case is the one remaining gap: the retry reports success for an email that later fails.
+- A claim is pending while the first attempt runs, then sent, or failed after a definite failure. A later attempt may claim again over a failed claim. A send timeout keeps it marked sent, because the email may have gone out.
+- Duplicate while the first attempt is still pending: the duplicate keeps checking every 150 ms until 3.9 s from its own start. The first attempt's Google work ends by 3.2 s from its start and its result is recorded by 3.7 s, so by 3.9 s the result is recorded unless the first attempt died. The duplicate then answers with that result: sent or send timeout gives 200, definite failure gives 500. If the claim is gone, it starts a new attempt. Remaining case: if the first attempt never recorded anything (crash or the Worker was stopped), the claim is still pending at 3.9 s and the duplicate answers 200. If that attempt never sent, no email goes out and the person can ask again.
 - Guard unavailable: refuse with 503 and send nothing. Missing RATE_LIMITER binding: 503 not_configured.
-- Send caps, in the same Durable Object, counted after the signature, type, recipient and duplicate checks and before Gmail: 30 per hour and 100 per day overall, 5 per hour per recipient (keyed by a hash of the lowercase address), rolling windows. Over a cap: 503, nothing sent, claim released. Caps unreadable: 503, nothing sent. The per recipient cap of 5 allows a first password email and up to four resets in an hour.
-- Body size: Content-Length is checked first; the body is then read with a 64 KB cap that stops as soon as it is passed.
+- Send caps, in the same Durable Object, counted after the signature, type, recipient and duplicate checks and before Gmail: 30 per hour and 100 per day overall, 5 per hour per recipient (keyed by a hash of the lowercase address), rolling windows. Recovery emails may use at most 20 per hour and 70 per day of those, so at least 10 per hour and 30 per day stay for invites (welcome emails). Over a cap: 503, nothing sent, claim marked failed. Caps unreadable: 503, nothing sent. A definite send failure gives its cap slot back; sent or unknown keeps it. The per recipient cap of 5 allows a first password email and up to four resets in an hour.
+- Public reset form: /api/portal/auth/password-reset now allows 5 requests per IP per 15 minutes (existing RATE_LIMITER pattern, fixed windows), checked after the email format check and before Supabase is called. A limited request gets the same 200 generic answer as any other, with no Retry-After, so it reveals nothing. If RATE_LIMITER is unavailable there, the route follows the fail open convention used by the inquiry and valuation routes, so resets still go through.
+- Remaining lockout risk: one IP can cause at most 5 resets per 15 minutes, 20 per hour. Reaching the 20 per hour recovery share takes at least 1 IP for a full hour or several IPs; reaching the overall 30 per hour takes recovery plus invites. Invites always keep their reserve of 10 per hour and 30 per day. If the limiter is unavailable, the per IP cap does nothing and a flood of resets from many addresses can still use the 20 per hour and 70 per day recovery share, but not the invite reserve. Distributed floods from many IPs and many client addresses can still fill the recovery share.
+- Body size: Content-Length is checked first; the body is then read with a 64 KB cap that stops as soon as it is passed. The body read is limited to 1 s and to the work cutoff; a slow body gets 408.
 - First name: one word of letters, apostrophes and hyphens only. Anything else, including spaces, periods or a web address, becomes "Hi there,".
 - Wording: a recovery email for a user with no last_sign_in_at gets the approved welcome wording, because Command Center creates clients with admin createUser and email_confirm true, so their first password email arrives as a recovery. After a sign in, recovery gets the reset wording. An optional app_metadata marker portal_first_password_pending, if ever set, decides instead. Not built in Command Center.
 - Only invite and recovery are sent. magiclink, signup, email (magic link code), email_change, reauthentication and notifications get 422 and nothing is sent. An error reply makes Supabase roll back the new token (supabase/auth internal/api/mail.go:503 restores the old recovery token on send error), so no usable code is left behind. Source read at supabase/auth 513f514.
@@ -92,7 +94,8 @@ Prepared Dec 23, 2026, about 1:10 PM PT. Plan and draft code only. Nothing was c
 ## 4. Send failures
 - Person: the portal reset route answers the same for every address and asks Supabase afterwards (password-reset/route.ts:35-68), so a failed send does not change what the person sees. They simply get no email and can ask again after 60 seconds (smtp_max_frequency).
 - Supabase: 5 second budget; retries only on 429 or 503 with retry-after. It also retries a dropped connection. The hook never sends 429 or 503 with retry-after.
-- One overall deadline of 4 seconds from the start of the handler covers the Durable Object calls and both Google calls. Each Durable Object call is capped at 800 ms. No send starts unless 1.5 seconds remain.
+- Timing from the start of the handler: body read, Durable Object calls and both Google calls end by 3.2 s; recording the result (finish or release, and a cap refund) ends by 3.7 s; a waiting duplicate stops waiting at 3.9 s. Each Durable Object call gets the time left before its cutoff, at most 800 ms. No send starts unless 1.5 seconds remain before 3.2 s. Every answer leaves before 4 s, under Supabase's 5 s.
+- Definite failure records the claim as failed, so a waiting duplicate answers 500.
 - Definite failure (token refresh failed or timed out, Gmail answered with an error, too little time left): 500, claim released, nothing sent, Supabase rolls the token back.
 - Timeout or dropped connection on the Gmail send call itself: 200, log "send outcome unknown", claim kept. The email may have gone out, so the token must stay valid.
 - Timeout after Gmail accepted: possible rare duplicate if Gmail is slow but succeeds after we gave up. Not retried by us.
@@ -115,7 +118,7 @@ Suggest rate_limit_email_sent = 30 per hour (Supabase sets 30 per hour by defaul
 | password_min_length | 6 | set 6 |
 | mailer_otp_exp | 3600 | set 3600 |
 | mailer_otp_length | 8 | set 8 |
-| mailer_autoconfirm | read before go live (not read yet: UNVERIFIED) | restore recorded value |
+| mailer_autoconfirm | false (read live) | leave false |
 | smtp_max_frequency | 60 | set 60 |
 | Worker observability redact_query_string | not set in wrangler.jsonc; live script settings show observability null | remove the block |
 | external_email_magic_link_disabled | false | set false |
@@ -126,7 +129,9 @@ Suggest rate_limit_email_sent = 30 per hour (Supabase sets 30 per hour by defaul
 Safe to do first (no effect on users): merge and deploy the route while it stays off; review.
 Order later, each with Connor's yes: 1 deploy route off, 2 set hook secret and switch on the Worker, 3 test with a signed test call that sends only to connorgray41@gmail.com if he approves a test email, 4 turn on the hook in Supabase, 5 raise send limit, 6 templates, site_url, password length, link lifetime and magic link setting.
 Order for the checks before turning the hook on (go live list):
-1. Record mailer_autoconfirm. It must be false; if true, Supabase skips its hourly email limit.
+1. mailer_autoconfirm was read live and is false. Keep it false; if true, Supabase skips its hourly email limit.
+6. UNVERIFIED until go live: confirm the live project really sends Standard Webhooks signatures. A public supabase/auth issue reports missing signatures; without a valid signature the hook answers 401 and nothing is sent.
+7. UNVERIFIED until go live: check what a real payload's last_sign_in_at looks like (missing, null or a date) for a new client, because it picks the welcome or reset wording.
 2. Set external_email_magic_link_disabled to true. Refused magic link requests still use the hourly limit, so turn it off in Supabase itself.
 3. Set mailer_otp_length 8 to 10. The portal and both emails use links with token_hash only; no portal page asks for a typed code and the emails show no code.
 4. Option: smtp_max_frequency 60 to 300. Downside: a person must wait 5 minutes before asking again. If they ask too soon, Supabase refuses the second email, but the portal reset route shows the same "check your email" message either way, so they wait without knowing why. Keep 60 unless abuse shows up.
@@ -162,7 +167,7 @@ Rollback of sending: turn the hook off in Supabase; emails then go back to Supab
 - Duplicate guard behaviour in production Durable Object.
 - First password emails: Command Center creates clients with admin createUser and email_confirm true, so the first email is triggered by the reset request and arrives as recovery.
 - Email HTML uses the GrayYachts Sign invitation look. Rendered at 390 and 1280 px.
-- A duplicate that is still waiting when the first attempt is still running at the deadline answers 200 (see section 3).
+- Whether the live project sends Standard Webhooks signatures, and the real shape of last_sign_in_at.
 
 ## Gmail credential
 Reusing GMAIL_REFRESH_TOKEN_GRAYYACHTS is acceptable for launch (security review). Later option: a send only token under a separate Google OAuth client, with Connor's consent. Do not revoke the current token. The site code makes no Gmail read call: the only Gmail API calls are messages/send (src/lib/gmail-send.ts:18 and the hook). scripts/ops/gmail_alert.py calls users/me/profile, an ops script, not the site.

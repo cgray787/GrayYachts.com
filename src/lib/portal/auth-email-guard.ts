@@ -9,7 +9,9 @@
  *  - /portal-email/status  read the claim: pending, sent or none
  *  - /portal-email/finish  mark the claim sent (kept until it expires)
  *  - /portal-email/release drop the claim after a definite failure
- *  - /portal-email/caps    count one send against 30/hour, 100/day and 5/hour per recipient
+ *  - /portal-email/caps    count one send against 30/hour, 100/day and 5/hour per recipient;
+ *                          recovery also against 20/hour and 70/day
+ *  - /portal-email/refund  give a counted slot back after a definite send failure
  */
 
 import type { RateLimiterState } from "../rate-limiter-do";
@@ -18,9 +20,12 @@ export const CLAIM_TTL_MS = 15 * 60 * 1000;
 export const CAP_HOUR_TOTAL = 30;
 export const CAP_DAY_TOTAL = 100;
 export const CAP_HOUR_RECIPIENT = 5;
+/** Recovery (reset) emails may use at most this much of the overall caps, so invites keep a reserve. */
+export const CAP_HOUR_RECOVERY = 20;
+export const CAP_DAY_RECOVERY = 70;
 
-type ClaimRecord = { state: "pending" | "sent"; expiresAtMs: number };
-type Stamps = number[];
+type ClaimRecord = { state: "pending" | "sent" | "failed"; expiresAtMs: number };
+type Stamp = { t: number; kind: "invite" | "recovery"; recipient: string; id: string };
 
 const CLAIM_KEY = "pe:claim";
 const HOUR_MS = 60 * 60 * 1000;
@@ -33,16 +38,22 @@ function json(body: unknown, status = 200): Response {
 export async function handlePortalEmailGuard(state: RateLimiterState, pathname: string, request: Request): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  if (pathname === "/portal-email/caps") {
-    let body: { recipient?: unknown };
+  if (pathname === "/portal-email/caps" || pathname === "/portal-email/refund") {
+    let body: { recipient?: unknown; kind?: unknown; id?: unknown };
     try {
-      body = (await request.json()) as { recipient?: unknown };
+      body = (await request.json()) as typeof body;
     } catch {
       return json({ error: "bad_request" }, 400);
     }
     const recipient = typeof body?.recipient === "string" && /^[0-9a-f]{16,64}$/.test(body.recipient) ? body.recipient : null;
     if (!recipient) return json({ error: "bad_request" }, 400);
-    return json(await state.blockConcurrencyWhile(() => countCaps(state, recipient)));
+    if (pathname === "/portal-email/refund") {
+      const id = typeof body?.id === "string" && /^[0-9a-f-]{8,64}$/.test(body.id) ? body.id : null;
+      if (!id) return json({ error: "bad_request" }, 400);
+      return json(await state.blockConcurrencyWhile(() => refundCaps(state, recipient, id)));
+    }
+    const kind = body?.kind === "invite" ? "invite" : "recovery";
+    return json(await state.blockConcurrencyWhile(() => countCaps(state, recipient, kind)));
   }
 
   return json(
@@ -52,7 +63,7 @@ export async function handlePortalEmailGuard(state: RateLimiterState, pathname: 
       const live = stored && stored.expiresAtMs > now ? stored : undefined;
       switch (pathname) {
         case "/portal-email/claim":
-          if (live) return { result: live.state };
+          if (live && live.state !== "failed") return { result: live.state };
           await state.storage.put<ClaimRecord>(CLAIM_KEY, { state: "pending", expiresAtMs: now + CLAIM_TTL_MS });
           await state.storage.setAlarm(now + CLAIM_TTL_MS + 1000);
           return { result: "claimed" };
@@ -62,7 +73,11 @@ export async function handlePortalEmailGuard(state: RateLimiterState, pathname: 
           if (live) await state.storage.put<ClaimRecord>(CLAIM_KEY, { state: "sent", expiresAtMs: live.expiresAtMs });
           return { result: "sent" };
         case "/portal-email/release":
-          if (state.storage.delete) await state.storage.delete(CLAIM_KEY);
+          // Record the definite failure, so a duplicate waiting on this attempt
+          // learns it failed and can answer 500. A later attempt may claim again.
+          if (live && live.state === "pending") {
+            await state.storage.put<ClaimRecord>(CLAIM_KEY, { state: "failed", expiresAtMs: live.expiresAtMs });
+          }
           return { result: "released" };
         default:
           return { error: "not_found" };
@@ -71,21 +86,37 @@ export async function handlePortalEmailGuard(state: RateLimiterState, pathname: 
   );
 }
 
-async function countCaps(state: RateLimiterState, recipient: string): Promise<{ allowed: boolean; reason?: string }> {
+async function loadStamps(state: RateLimiterState, now: number): Promise<Stamp[]> {
+  return ((await state.storage.get<Stamp[]>("pe:stamps")) ?? []).filter((x) => x && x.t > now - DAY_MS);
+}
+
+async function countCaps(
+  state: RateLimiterState,
+  recipient: string,
+  kind: "invite" | "recovery",
+): Promise<{ allowed: boolean; reason?: string; id?: string }> {
   const now = Date.now();
-  const hour = ((await state.storage.get<Stamps>("pe:hour")) ?? []).filter((t) => t > now - HOUR_MS);
-  const day = ((await state.storage.get<Stamps>("pe:day")) ?? []).filter((t) => t > now - DAY_MS);
-  const rcptKey = `pe:rcpt:${recipient}`;
-  const rcpt = ((await state.storage.get<Stamps>(rcptKey)) ?? []).filter((t) => t > now - HOUR_MS);
+  const all = await loadStamps(state, now);
+  const hour = all.filter((x) => x.t > now - HOUR_MS);
+  const rcpt = hour.filter((x) => x.recipient === recipient);
   if (hour.length >= CAP_HOUR_TOTAL) return { allowed: false, reason: "hour" };
-  if (day.length >= CAP_DAY_TOTAL) return { allowed: false, reason: "day" };
+  if (all.length >= CAP_DAY_TOTAL) return { allowed: false, reason: "day" };
   if (rcpt.length >= CAP_HOUR_RECIPIENT) return { allowed: false, reason: "recipient" };
-  hour.push(now);
-  day.push(now);
-  rcpt.push(now);
-  await state.storage.put<Stamps>("pe:hour", hour);
-  await state.storage.put<Stamps>("pe:day", day);
-  await state.storage.put<Stamps>(rcptKey, rcpt);
+  if (kind === "recovery") {
+    if (hour.filter((x) => x.kind === "recovery").length >= CAP_HOUR_RECOVERY) return { allowed: false, reason: "recovery_hour" };
+    if (all.filter((x) => x.kind === "recovery").length >= CAP_DAY_RECOVERY) return { allowed: false, reason: "recovery_day" };
+  }
+  const id = crypto.randomUUID();
+  all.push({ t: now, kind, recipient, id });
+  await state.storage.put<Stamp[]>("pe:stamps", all);
   await state.storage.setAlarm(now + DAY_MS + 1000);
-  return { allowed: true };
+  return { allowed: true, id };
+}
+
+async function refundCaps(state: RateLimiterState, recipient: string, id: string): Promise<{ refunded: boolean }> {
+  const now = Date.now();
+  const all = await loadStamps(state, now);
+  const left = all.filter((x) => !(x.id === id && x.recipient === recipient));
+  await state.storage.put<Stamp[]>("pe:stamps", left);
+  return { refunded: left.length < all.length };
 }

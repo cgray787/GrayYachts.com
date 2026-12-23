@@ -21,7 +21,9 @@
 
 import { gmailCredsFromEnv, type GmailCreds, type GmailEnvLike } from "@/lib/gmail-send";
 import { buildPortalAuthEmail, type PortalEmailKind } from "@/lib/portal/auth-email-templates";
-import { duplicateKey, recipientHash, type EmailGuard } from "@/lib/portal/auth-email-guard-client";
+import { duplicateKey, recipientHash, type ClaimState, type EmailGuard } from "@/lib/portal/auth-email-guard-client";
+
+type ClaimStateLike = ClaimState;
 
 export const HOOK_PATH = "/api/portal/auth/send-email-hook";
 /** Standard Webhooks recommends a five minute tolerance. */
@@ -29,18 +31,27 @@ export const TIMESTAMP_TOLERANCE_SEC = 5 * 60;
 /** Largest hook body accepted. Real payloads are a few KB. */
 export const MAX_BODY_BYTES = 64 * 1024;
 /**
- * One deadline for the whole handler, counted from the moment it starts.
- * Supabase gives an HTTP hook 5 seconds in total (supabase/auth
- * internal/hooks/hookshttp/hookshttp.go defaultHTTPHookTimeout), so 4 seconds
- * leaves room for the network.
+ * Timing, counted from the moment the handler starts. Supabase gives an HTTP
+ * hook 5 seconds in total (supabase/auth internal/hooks/hookshttp/hookshttp.go
+ * defaultHTTPHookTimeout).
+ *
+ *  - WORK_CUTOFF_MS 3.2 s: body read, guard calls and both Google calls end by here.
+ *  - RECORD_DEADLINE_MS 3.7 s: finish or release (and a cap refund) end by here.
+ *  - DUPLICATE_WAIT_UNTIL_MS 3.9 s: a waiting duplicate keeps polling until here,
+ *    after the first attempt has recorded its result, then reads the result.
+ * So every answer leaves before 4 s, under Supabase's 5 s.
  */
-export const HOOK_DEADLINE_MS = 4000;
+export const WORK_CUTOFF_MS = 3200;
+export const RECORD_DEADLINE_MS = 3700;
+export const DUPLICATE_WAIT_UNTIL_MS = 3900;
+/** Kept back from the work cutoff for answering a duplicate's last status read. */
+export const HOOK_DEADLINE_MS = RECORD_DEADLINE_MS;
 /** The duplicate check gets at most this long, so it cannot eat the budget. */
 export const GUARD_CALL_MAX_MS = 800;
+/** Body read may use at most this long, and never past the work cutoff. */
+export const BODY_READ_MAX_MS = 1000;
 /** How often a duplicate checks whether the first attempt has finished. */
 export const DUPLICATE_POLL_MS = 150;
-/** Time kept back for answering when waiting on a first attempt still in progress. */
-export const ANSWER_MARGIN_MS = 300;
 /** No Gmail send is started unless at least this much time is left. */
 export const MIN_SEND_TIME_MS = 1500;
 export const PORTAL_LINK_ORIGIN = "https://grayyachts.com";
@@ -344,18 +355,29 @@ export async function sendViaGmail(
   return { ok: true };
 }
 
-export type BodyRead = { ok: true; text: string } | { ok: false };
+export type BodyRead = { ok: true; text: string } | { ok: false; timedOut?: boolean };
 
 /** Check Content-Length first, then stop reading as soon as the cap is passed. */
-export async function readBodyCapped(request: Request, maxBytes: number): Promise<BodyRead> {
+export async function readBodyCapped(request: Request, maxBytes: number, timeoutMs?: number): Promise<BodyRead> {
   const declared = request.headers.get("content-length");
   if (declared !== null && /^[0-9]+$/.test(declared.trim()) && Number(declared) > maxBytes) return { ok: false };
   if (!request.body) return { ok: true, text: "" };
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  const until = timeoutMs === undefined ? null : Date.now() + Math.max(0, timeoutMs);
   for (;;) {
-    const { done, value } = await reader.read();
+    let step: ReadableStreamReadResult<Uint8Array>;
+    if (until === null) step = await reader.read();
+    else {
+      const r = await withTimeout(reader.read(), until - Date.now());
+      if (r === "timeout") {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, timedOut: true } as BodyRead;
+      }
+      step = r;
+    }
+    const { done, value } = step;
     if (done) break;
     if (value) {
       total += value.byteLength;
@@ -399,7 +421,11 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.nowMs ?? Date.now;
   const startedAt = now();
-  const deadline = startedAt + HOOK_DEADLINE_MS;
+  const workCutoff = startedAt + WORK_CUTOFF_MS;
+  const recordDeadline = startedAt + RECORD_DEADLINE_MS;
+  const waitUntil = startedAt + DUPLICATE_WAIT_UNTIL_MS;
+  /** Time a guard call may take: what is left before `until`, at most 800 ms. */
+  const guardTime = (until: number) => Math.max(1, Math.min(GUARD_CALL_MAX_MS, until - now()));
 
   if (request.method !== "POST") return fail(405, "method_not_allowed");
 
@@ -409,8 +435,8 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
     return fail(503, "not_configured");
   }
 
-  const body = await readBodyCapped(request, MAX_BODY_BYTES);
-  if (!body.ok) return fail(413, "too_large");
+  const body = await readBodyCapped(request, MAX_BODY_BYTES, Math.min(BODY_READ_MAX_MS, workCutoff - now()));
+  if (!body.ok) return body.timedOut ? fail(408, "body_timeout") : fail(413, "too_large");
   const rawBody = body.text;
 
   const sig = await verifyStandardWebhook(request.headers, rawBody, config.secrets, now());
@@ -451,7 +477,7 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
   }
 
   const key = await duplicateKey(tokenHash, mapped.linkType);
-  let claim = await guard.claim(key);
+  let claim = await guard.claim(key, guardTime(workCutoff));
   if (claim === "unavailable") {
     log(`[portal-auth-email] refused: guard_unavailable ${mapped.linkType}`);
     return fail(503, "guard_unavailable");
@@ -462,46 +488,58 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
   }
   if (claim === "pending") {
     // The first attempt for this email is still running (for example Supabase
-    // dropped the connection and retried). Wait for its outcome, inside our deadline.
+    // dropped the connection and retried). Its Google work ends by its own
+    // 3.2 s cutoff and its result is recorded by 3.7 s. Keep waiting until
+    // 3.9 s from our start, then answer with that recorded result:
+    // sent or send timeout gives 200, definite failure gives 500.
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    let last: ClaimStateLike = "pending";
     for (;;) {
-      if (deadline - now() <= ANSWER_MARGIN_MS + DUPLICATE_POLL_MS) break;
-      await sleep(DUPLICATE_POLL_MS);
-      const st = await guard.status(key);
-      if (st === "sent") {
-        log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
-        return reply(200, {});
-      }
-      if (st === "none") {
-        // The first attempt failed definitely and released the claim.
-        claim = await guard.claim(key);
-        break;
-      }
+      const leftToWait = waitUntil - now();
+      if (leftToWait <= 0) break;
+      await sleep(Math.min(DUPLICATE_POLL_MS, leftToWait));
+      const st = await guard.status(key, guardTime(waitUntil + GUARD_CALL_MAX_MS));
       if (st === "unavailable") {
         log(`[portal-auth-email] refused: guard_unavailable ${mapped.linkType}`);
         return fail(503, "guard_unavailable");
       }
+      last = st;
+      if (st !== "pending") break;
     }
-    if (claim === "pending") {
-      // Still running when our time ran out. Answer 200: if the first attempt
-      // succeeds, a 500 here would roll the token back and kill the link in the
-      // email it sent. If it fails, no email went out and the person can ask again.
-      log(`[portal-auth-email] duplicate while first attempt still running: ${mapped.linkType}`);
+    if (last === "sent") {
+      log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
       return reply(200, {});
     }
-    if (claim !== "claimed") {
-      log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
+    if (last === "failed") {
+      // The first attempt failed for certain. Report that, so Supabase rolls the token back.
+      log(`[portal-auth-email] duplicate: first attempt failed ${mapped.linkType}`);
+      return fail(500, "send_failed");
+    }
+    if (last === "none") {
+      // The claim expired. Treat this as a new attempt.
+      claim = await guard.claim(key, guardTime(workCutoff + GUARD_CALL_MAX_MS));
+      if (claim !== "claimed") {
+        log(`[portal-auth-email] duplicate ignored: ${mapped.linkType}`);
+        return reply(claim === "unavailable" ? 503 : 200, {});
+      }
+    } else {
+      // Still pending: the first attempt never recorded a result (for example it
+      // crashed). Unknown, so answer 200 and keep the token valid.
+      log(`[portal-auth-email] duplicate: first attempt left no result ${mapped.linkType}`);
       return reply(200, {});
     }
   }
 
   // We hold the claim. Caps next; if they cannot be read, do not send.
-  const caps = await guard.countCaps(await recipientHash(to));
-  if (caps !== true) {
-    await guard.release(key);
-    log(`[portal-auth-email] refused: ${caps === false ? "cap_reached" : "caps_unavailable"} ${mapped.linkType}`);
-    return fail(503, caps === false ? "cap_reached" : "guard_unavailable");
+  const rcpt = await recipientHash(to);
+  const caps = await guard.countCaps(rcpt, mapped.linkType, guardTime(workCutoff));
+  if (caps === "unavailable" || !caps.allowed) {
+    await guard.release(key, guardTime(recordDeadline));
+    const why = caps === "unavailable" ? "caps_unavailable" : "cap_reached";
+    log(`[portal-auth-email] refused: ${why} ${mapped.linkType}`);
+    return fail(503, caps === "unavailable" ? "guard_unavailable" : "cap_reached");
   }
+  const slotId = caps.id;
 
   const wording: PortalEmailKind = mapped.linkType === "recovery" ? recoveryWording(payload.user) : "invite";
   const link = portalLink(tokenHash, mapped.linkType);
@@ -510,19 +548,22 @@ export async function handleSendEmailHook(request: Request, deps: HookDeps): Pro
   try {
     mime = buildClientMime(to, email.subject, email.text, email.html);
   } catch {
-    await guard.release(key);
+    if (slotId) await guard.refund(rcpt, slotId, guardTime(recordDeadline));
+    await guard.release(key, guardTime(recordDeadline));
     return fail(400, "bad_recipient");
   }
 
-  const outcome = await sendViaGmail(config.creds, mime, deps.fetchImpl ?? fetch, deadline, now);
+  const outcome = await sendViaGmail(config.creds, mime, deps.fetchImpl ?? fetch, workCutoff, now);
   if (!outcome.ok && outcome.kind === "not_sent") {
-    // Definite failure: release so a later retry can send. 500 makes Supabase roll the token back.
-    await guard.release(key);
+    // Definite failure: record it so a waiting duplicate answers 500, give the cap
+    // slot back, and let a later retry send. 500 makes Supabase roll the token back.
+    if (slotId) await guard.refund(rcpt, slotId, guardTime(recordDeadline));
+    await guard.release(key, guardTime(recordDeadline));
     log(`[portal-auth-email] send failed: ${mapped.linkType} ${outcome.status}`);
     return fail(500, "send_failed");
   }
-  // Sent, or send started with unknown outcome: keep the claim so a retry does not send twice.
-  await guard.finish(key);
+  // Sent, or send started with unknown outcome: keep the claim and the cap slot.
+  await guard.finish(key, guardTime(recordDeadline));
   if (!outcome.ok) {
     log(`[portal-auth-email] send outcome unknown: ${mapped.linkType} ${outcome.status}`);
     return reply(200, {});
