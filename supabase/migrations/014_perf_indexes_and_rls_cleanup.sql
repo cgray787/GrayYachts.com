@@ -295,4 +295,4 @@ create policy "Admins can update vessel members" on public.portal_vessel_members
 drop policy if exists "Admins can delete vessel members" on public.portal_vessel_members;
 create policy "Admins can delete vessel members" on public.portal_vessel_members
   for delete to authenticated
-  with check (public.portal_is_admin());
+  using (public.portal_is_admin());
