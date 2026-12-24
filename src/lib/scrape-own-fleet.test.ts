@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vessels } from "./fleet";
+import { isHiddenSlug, vessels } from "./fleet";
 import {
   fleetListingFacts,
   ownFleetListing,
@@ -146,7 +146,7 @@ describe("ownFleetListing", () => {
     };
 
     const slugs = vessels.filter((v) => v.slug).map((v) => v.slug as string);
-    expect(Object.keys(expected).sort()).toEqual([...slugs].sort());
+    expect(Object.keys(expected).filter((s) => !isHiddenSlug(s)).sort()).toEqual([...slugs].sort());
 
     for (const slug of slugs) {
       const result = ownFleetListing(`https://grayyachts.com/fleet/${slug}`);

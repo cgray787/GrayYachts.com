@@ -11,6 +11,9 @@ describe('main sitemap',()=>{
  it('lists the core public pages, including the seller valuation page',()=>{
   for(const p of ['','/sell','/fleet','/catalog','/compare','/marine-tech','/newsletter'])expect(urls).toContain(`https://grayyachts.com${p}`);
  });
+ it('leaves out hidden boats',()=>{
+  expect(urls).not.toContain('https://grayyachts.com/fleet/dub-sea');
+ });
  it('leaves out private pages',()=>{
   for(const bad of ['/portal','/api','/listings','/newsletter/review','/login'])expect(urls.some(u=>u.replace('https://grayyachts.com','').startsWith(bad))).toBe(false);
  });

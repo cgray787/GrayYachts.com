@@ -1,5 +1,6 @@
-import catalog from './image-catalog.json';
+import allPhotos from './image-catalog.json';
 import articleImages from '../../../content/seo/article-images.json';
+import {isHiddenSlug} from '@/lib/fleet';
 import type {NewsletterEnv} from './core';
 import {mediaById,mediaUrl,type Media,type MediaEnv} from './media';
 import {checkImages,type Judge} from './relevance';
@@ -30,6 +31,8 @@ const insightPhotosOf=(entry:unknown):InsightPhoto[] => entry&&typeof entry==='o
 const INSIGHTS=Object.values(articleImages as Record<string,unknown>).flatMap(insightPhotosOf);
 const INSIGHT_URLS=new Set(INSIGHTS.map(p=>p.url));
 const INSIGHT_BOATS=new Set(INSIGHTS.map(p=>boatOf(p.url)).filter((b):b is string=>!!b));
+// Boats hidden from the site (src/lib/fleet.ts) are neither offered to nor accepted from new editions.
+const catalog=allPhotos.filter(p=>!isHiddenSlug(boatOf(p.url)));
 const catalogById=new Map(catalog.map(p=>[p.id,p]));
 // Library pages of every photo reserved by another edition, plus the insights photos.
 async function usedPictureKeys(env:NewsletterEnv,edition:{slot?:string;id?:string}={}) {
