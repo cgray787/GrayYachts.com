@@ -13,6 +13,7 @@ import {
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, OWNER_ADDRESS } from "@/lib/gmail-send";
+import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
 
 export const dynamic = "force-dynamic";
 
@@ -44,25 +45,6 @@ const ORDER = [
   ["engine_hours", "Engine hours"],
   ["condition", "Condition"],
   ["price_goal", "Price goal"],
-] as const;
-
-const ATTRIBUTION = [
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-  "utm_id",
-  "fbclid",
-  "gclid",
-  "gbraid",
-  "wbraid",
-  "ad_id",
-  "adset_id",
-  "campaign_id",
-  "placement",
-  "landing_page",
-  "referrer",
 ] as const;
 
 function esc(v: unknown) {
@@ -107,7 +89,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "invalid_contact" }, { status: 400 });
   }
   for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) body[k] = String(body[k]).slice(0, 1500);
-  for (const k of ATTRIBUTION) if (body[k]) body[k] = String(body[k]).slice(0, 2000);
+  const attributionMap = attributionFromBody(body);
+  for (const k of ATTRIBUTION) body[k] = attributionMap[k] ?? "";
 
   try { body.existing_listing_url=listingUrl(body.existing_listing_url)??''; } catch { return NextResponse.json({ok:false,error:'invalid_listing_url'},{status:400}); }
   body.location=String(body.location??'').trim().slice(0,200);
@@ -174,8 +157,6 @@ export async function POST(req: Request) {
     try {
       const answerMap: Record<string, string> = {};
       for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) answerMap[k] = String(body[k]);
-      const attributionMap: Record<string, string> = {};
-      for (const k of ATTRIBUTION) if (body[k]) attributionMap[k] = String(body[k]);
       Object.assign(attributionMap, contactConsent(body));
       const parsed = buildPriceGoal(body);
       leadId = await insertLead({ name, email, phone, answers: answerMap, attribution: attributionMap, parsed });

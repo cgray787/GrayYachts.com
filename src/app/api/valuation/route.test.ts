@@ -392,6 +392,89 @@ it("drops the price goal (parsed: null) when price_goal_kind is typed but the am
   expect(arg.parsed).toBeNull();
 });
 
+it("stores video01 ad tags and landing_url on the lead attribution", async () => {
+  configureGmail();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-video01");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  stubGmail();
+
+  const landing =
+    "https://grayyachts.com/sell?utm_source=meta&utm_medium=paid_social&utm_campaign=seller_valuation_winter2026&utm_content=video01";
+  const res = await post(
+    {
+      ...lead,
+      utm_source: "meta",
+      utm_medium: "paid_social",
+      utm_campaign: "seller_valuation_winter2026",
+      utm_content: "video01",
+      landing_url: landing,
+    },
+    { "cf-connecting-ip": "203.0.113.80" },
+  );
+
+  expect(res.status).toBe(200);
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { attribution: Record<string, string> };
+  expect(arg.attribution).toMatchObject({
+    utm_source: "meta",
+    utm_medium: "paid_social",
+    utm_campaign: "seller_valuation_winter2026",
+    utm_content: "video01",
+    landing_url: landing,
+    landing_page: landing,
+  });
+});
+
+it("stores video03 utm_content on the lead attribution", async () => {
+  configureGmail();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-video03");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  stubGmail();
+
+  await post(
+    { ...lead, utm_source: "meta", utm_content: "video03" },
+    { "cf-connecting-ip": "203.0.113.81" },
+  );
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { attribution: Record<string, string> };
+  expect(arg.attribution.utm_content).toBe("video03");
+});
+
+it("still inserts a lead when ad tags are missing or invalid", async () => {
+  configureGmail();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-notags");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  stubGmail();
+
+  const res = await post(
+    { ...lead, utm_source: "", landing_url: "javascript:alert(1)", gclid: "Cj0KEEP" },
+    { "cf-connecting-ip": "203.0.113.82" },
+  );
+
+  expect(res.status).toBe(200);
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { attribution: Record<string, string> };
+  expect(arg.attribution.utm_source).toBeUndefined();
+  expect(arg.attribution.landing_url).toBeUndefined();
+  expect(arg.attribution.gclid).toBe("Cj0KEEP");
+});
+
+it("copies a legacy landing_page onto landing_url", async () => {
+  configureGmail();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-legacy");
+  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  stubGmail();
+
+  const landing = "https://grayyachts.com/sell?utm_content=video01";
+  await post({ ...lead, landing_page: landing }, { "cf-connecting-ip": "203.0.113.83" });
+
+  const arg = vi.mocked(insertLead).mock.calls[0][0] as { attribution: Record<string, string> };
+  expect(arg.attribution.landing_url).toBe(landing);
+  expect(arg.attribution.landing_page).toBe(landing);
+});
+
 it("passes parsed: null when no price_goal answer was submitted at all", async () => {
   configureGmail();
   vi.mocked(storageConfigured).mockReturnValue(true);
