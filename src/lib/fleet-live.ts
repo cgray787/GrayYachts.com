@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { vessels as staticVessels, type GalleryPhoto, type Vessel } from "@/lib/fleet";
+import { isHiddenSlug, vessels as staticVessels, type GalleryPhoto, type Vessel } from "@/lib/fleet";
 
 export type GyInventoryStatus = "active" | "pending" | "sold" | "draft";
 
@@ -192,6 +192,7 @@ export function mergeFleet(
   const published = liveRows.filter(
     (r) =>
       Boolean(r.slug?.trim()) &&
+      !isHiddenSlug(r.slug) &&
       r.auto_publish_web === true &&
       (r.status === "active" || r.status === "pending")
   );

@@ -9,7 +9,10 @@ import {
   type GyInventoryRow,
   type GyInventoryPhotoRow,
 } from "@/lib/fleet-live";
-import { vessels as staticVessels, type Vessel } from "@/lib/fleet";
+import { allVessels, heroSlides, vessels as staticVessels, type Vessel } from "@/lib/fleet";
+import ListingPage from "@/app/(marketing)/fleet/[slug]/page";
+import BrochurePage from "@/app/listings/[slug]/brochure/page";
+import { GET as brochureManifest } from "@/app/listings/brochure-manifest/route";
 
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: vi.fn(async () => ({ env: {} })),
@@ -235,5 +238,36 @@ describe("getLiveFleet fail-soft behavior", () => {
     const fleet = await getLiveFleet();
     expect(fleet.length).toBe(staticVessels.length);
     expect(fleet[0].slug).toBe(staticVessels[0].slug);
+  });
+});
+
+describe("hidden boats", () => {
+  const liveRow = (slug: string): GyInventoryRow => ({
+    id: `inv-${slug}`,
+    slug,
+    status: "active",
+    auto_publish_web: true,
+  });
+
+  it("keeps Dub Sea in the data, hides it, and leaves every other boat as it was", () => {
+    expect(allVessels.some((v) => v.slug === "dub-sea")).toBe(true);
+    expect(staticVessels).toEqual(allVessels.filter((v) => v.slug !== "dub-sea"));
+    expect(heroSlides.map((s) => s.vessel.slug)).toEqual(staticVessels.map((v) => v.slug));
+  });
+
+  it("drops a live row for a hidden boat in any letter case", () => {
+    const merged = mergeFleet(staticVessels, [liveRow("dub-sea"), liveRow(" Dub-Sea "), liveRow("new-boat")], []);
+    expect(merged.map((v) => v.slug)).toEqual(["new-boat", ...staticVessels.map((v) => v.slug)]);
+  });
+
+  it("answers 404 on the listing and brochure pages and leaves it out of the brochure manifest", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    const params = Promise.resolve({ slug: "dub-sea" });
+    await expect(ListingPage({ params })).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+    await expect(BrochurePage({ params })).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+    vi.unstubAllEnvs();
+    const { slugs } = await brochureManifest().json();
+    expect(slugs).toContain("poulsbo");
+    expect(slugs).not.toContain("dub-sea");
   });
 });

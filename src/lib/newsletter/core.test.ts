@@ -13,6 +13,7 @@ import {imageSize} from './resize';
 import {storeOwnerPhoto,ownerPhotosById,availableOwnerPhotos,ownerPhotosUnusedCount,ownerHealth,ownerLibraryEmpty,ownerHashes,hamming,OWNER_CREDIT,OWNER_LOW_WATER} from './owner-photos';
 import {reserveInsightsImages,ConflictError} from './insights-ledger';
 import {resetGmailTokenCache} from '../gmail-send';
+import {isHiddenSlug} from '../fleet';
 
 // The newsletter mailer reads these three Worker secrets (src/lib/gmail-send.ts).
 // GY_OWNER_EMAIL opts back into real sending: Connor's one-email rule (2026-12-12)
@@ -28,7 +29,7 @@ beforeEach(()=>resetGmailTokenCache());
 const insightUrls=new Set(Object.values(articleImages).map(p=>p.url));
 const insightKeys=new Set(Object.values(articleImages).map(p=>pictureKey((p as {source?:string}).source)).filter(Boolean));
 const insightBoats=new Set(Object.values(articleImages).map(p=>boatOf(p.url)).filter(Boolean));
-const oneEach=catalog.filter((p,i,all)=>!insightUrls.has(p.url)&&!insightBoats.has(boatOf(p.url))&&!(pictureKey(p.source)&&insightKeys.has(pictureKey(p.source)!))&&all.findIndex(q=>(boatOf(q.url)??q.url)===(boatOf(p.url)??p.url))===i);
+const oneEach=catalog.filter((p,i,all)=>!isHiddenSlug(boatOf(p.url))&&!insightUrls.has(p.url)&&!insightBoats.has(boatOf(p.url))&&!(pictureKey(p.source)&&insightKeys.has(pictureKey(p.source)!))&&all.findIndex(q=>(boatOf(q.url)??q.url)===(boatOf(p.url)??p.url))===i);
 function database() {
  const db=new DatabaseSync(':memory:');
  db.exec(readFileSync('migrations/newsletter/0001_newsletter.sql','utf8'));
@@ -162,6 +163,17 @@ describe('newsletter image policy',()=>{
   expect(()=>validateImages(catalog.slice(0,10))).toThrow();
   expect(()=>validateImages([photos()[0],photos()[0]])).toThrow();
   expect(()=>validateImages([{...photos()[0],id:'unknown'},photos()[1]])).toThrow();
+ });
+ it('never offers or accepts photos of a boat hidden from the site',async()=>{
+  const {db,env}=database();
+  const hidden=catalog.filter(p=>['dub-sea','cobalt-293'].includes(boatOf(p.url)??''));
+  expect(hidden).toHaveLength(6);
+  const offered=new Set((await availableImages(env)).map(i=>i.id));
+  for(const p of hidden){
+   expect(offered.has(p.id),p.url).toBe(false);
+   expect(()=>validateImages([{...photos()[0],id:p.id},photos()[1]])).toThrow('Unknown');
+  }
+  db.close();
  });
  it('reserves images atomically across all editions, including rejected ones',async()=>{
   const {db,env}=database();

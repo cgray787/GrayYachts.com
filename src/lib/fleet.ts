@@ -46,7 +46,18 @@ export type Vessel = {
   status?: "active" | "pending" | "sold" | "draft";
 };
 
-export const vessels: Vessel[] = [
+// Boats kept in the data but hidden from the public site and newsletter picks.
+// Delete a boat's line, and its brochure line in public/.assetsignore, to show it again.
+export const HIDDEN_SLUGS: string[] = [
+  "dub-sea", "cobalt-293", // one boat: its listing, and its public/newsletter/brokerage photo folder
+];
+
+export function isHiddenSlug(slug?: string | null): boolean {
+  return HIDDEN_SLUGS.includes(slug?.trim().toLowerCase() ?? "");
+}
+
+// Every boat, hidden ones included. Public code reads `vessels` below.
+export const allVessels: Vessel[] = [
   {
     // Gray Yachts brokerage listing, entered Aug 21 2026.
     // Current brokerage record is authoritative for public advertising: 2023
@@ -543,6 +554,8 @@ export const vessels: Vessel[] = [
     badge: "NEW LISTING",
   },
 ];
+
+export const vessels: Vessel[] = allVessels.filter((v) => !isHiddenSlug(v.slug));
 
 export type GallerySlide = {
   src: string;
