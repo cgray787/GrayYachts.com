@@ -24,6 +24,9 @@ export function normalizeEmail(value: unknown): string | null {
 export function safeNextPath(next: string | null | undefined, fallback = "/portal/dashboard"): string {
   if (!next) return fallback;
   if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return fallback;
+  // Backslashes anywhere, encoded slashes or backslashes, and whitespace can be
+  // normalised by browsers into a protocol-relative URL to another host.
+  if (next.includes("\\") || /%(?:2f|5c)/i.test(next) || /\s/.test(next)) return fallback;
   if (/[\u0000-\u001f\u007f]/.test(next)) return fallback;
   return next;
 }

@@ -163,16 +163,25 @@ describe("reset and documents pages", () => {
     expect(login).not.toContain("contact your Gray Yachts advisor to reset");
   });
   it("forgot-password posts to the reset API and shows the generic message", () => {
+    // The approved screens moved the form into a shared component and the
+    // confirmation into the "Check Your Email" screen.
     const page = src("app/(auth)/forgot-password/page.tsx");
-    expect(page).toContain('"/api/portal/auth/password-reset"');
-    expect(page).toContain("If an account exists for that email, a password reset link is on its way.");
+    const form = src("app/(auth)/reset-password/request-link-form.tsx");
+    const sent = src("app/(auth)/reset-password/link-sent.tsx");
+    expect(page).toContain("RequestLinkForm");
+    expect(page).toContain("<LinkSent />");
+    expect(form).toContain('"/api/portal/auth/password-reset"');
+    expect(sent).toContain("If an account exists for that email, a link to set your password is on its way.");
   });
   it("reset-password posts to the update API, validates confirmation, and redirects", () => {
     const page = src("app/(auth)/reset-password/page.tsx");
-    expect(page).toContain('"/api/portal/auth/password-update"');
-    expect(page).toContain("validateNewPassword(password, confirm)");
-    expect(page).toContain('router.push("/portal/dashboard")');
-    expect(page).toContain('href="/forgot-password"');
+    const form = src("app/(auth)/reset-password/set-password-form.tsx");
+    const expired = src("app/(auth)/reset-password/expired-link.tsx");
+    expect(page).toContain("<SetPasswordForm");
+    expect(form).toContain('"/api/portal/auth/password-update"');
+    expect(form).toContain("password !== confirm");
+    expect(form).toContain('router.push("/portal/dashboard")');
+    expect(expired).toContain('"Email Me a New Link"');
   });
   it("documents page uses the Phase 1 APIs and has no sample documents", () => {
     const page = src("app/(portal)/portal/documents/seller-documents-client.tsx");

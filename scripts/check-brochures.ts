@@ -3,7 +3,7 @@
 // generated PDF (once produced). Run: npm run check:brochures
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { vessels } from "../src/lib/fleet.ts";
+import { allVessels as vessels } from "../src/lib/fleet.ts";
 import { brochures } from "../src/lib/brochures.ts";
 
 const root = process.cwd();
