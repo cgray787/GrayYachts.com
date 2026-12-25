@@ -6,10 +6,12 @@ import {
   mapInventoryRowToVessel,
   mergeFleet,
   getLiveFleet,
+  LIVE_FLEET_TIMEOUT_MS,
   type GyInventoryRow,
   type GyInventoryPhotoRow,
 } from "@/lib/fleet-live";
 import { allVessels, heroSlides, vessels as staticVessels, type Vessel } from "@/lib/fleet";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import ListingPage from "@/app/(marketing)/fleet/[slug]/page";
 import BrochurePage from "@/app/listings/[slug]/brochure/page";
 import { GET as brochureManifest } from "@/app/listings/brochure-manifest/route";
@@ -238,6 +240,132 @@ describe("getLiveFleet fail-soft behavior", () => {
     const fleet = await getLiveFleet();
     expect(fleet.length).toBe(staticVessels.length);
     expect(fleet[0].slug).toBe(staticVessels[0].slug);
+  });
+});
+
+describe("getLiveFleet time limit", () => {
+  const table = (input: Parameters<typeof fetch>[0]) =>
+    new URL(input instanceof Request ? input.url : String(input)).pathname.split("/").pop();
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const untilAborted = (signal?: AbortSignal | null) =>
+    new Promise<Response>((_, reject) => {
+      signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    });
+
+  const target = staticVessels[0];
+  const rows: GyInventoryRow[] = [
+    { id: "inv-1", slug: target.slug!, price_usd: 123456, status: "pending", auto_publish_web: true },
+    { id: "inv-2", slug: "brand-new", title: "Brand New", status: "active", auto_publish_web: true },
+    { id: "inv-3", slug: "dub-sea", status: "active", auto_publish_web: true },
+    { id: "inv-4", slug: "cobalt-293", status: "active", auto_publish_web: true },
+  ];
+  const photos: GyInventoryPhotoRow[] = [
+    { id: "p2", inventory_id: "inv-1", url: "https://cdn.example.com/2.jpg", sort_order: 2 },
+    { id: "p1", inventory_id: "inv-1", url: "https://cdn.example.com/1.jpg", sort_order: 1, is_hero: true },
+    { id: "p3", inventory_id: "inv-2", r2_key: "brand-new/1.jpg", sort_order: 1 },
+  ];
+
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://db.invalid");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "test-key");
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.mocked(console.warn).mockRestore();
+  });
+
+  /** Checks the load is still waiting just before the limit and settled at it. */
+  async function fleetAtDeadline(): Promise<Vessel[]> {
+    let settled: Vessel[] | undefined;
+    void getLiveFleet().then((fleet) => {
+      settled = fleet;
+    });
+    await vi.advanceTimersByTimeAsync(LIVE_FLEET_TIMEOUT_MS - 1);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBeDefined();
+    return settled!;
+  }
+
+  function expectBuiltInList(fleet: Vessel[]) {
+    expect(fleet).toEqual(staticVessels);
+    const slugs = fleet.map((v) => v.slug);
+    expect(slugs).not.toContain("dub-sea");
+    expect(slugs).not.toContain("cobalt-293");
+  }
+
+  it("keeps the limit between 2 and 3 seconds", () => {
+    expect(LIVE_FLEET_TIMEOUT_MS).toBeGreaterThanOrEqual(2000);
+    expect(LIVE_FLEET_TIMEOUT_MS).toBeLessThanOrEqual(3000);
+  });
+
+  it("returns the built-in list when the database never answers, even to an abort", async () => {
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+    expectBuiltInList(await fleetAtDeadline());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts the hung request at the limit and starts no further query", async () => {
+    fetchMock.mockImplementation((_input, init) => untilAborted(init?.signal));
+    expectBuiltInList(await fleetAtDeadline());
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares one limit across both queries", async () => {
+    fetchMock.mockImplementation((input, init) =>
+      table(input) === "gy_inventory"
+        ? new Promise((resolve) => setTimeout(() => resolve(json(rows)), LIVE_FLEET_TIMEOUT_MS - 500))
+        : untilAborted(init?.signal)
+    );
+    expectBuiltInList(await fleetAtDeadline());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts a hanging config lookup against the same limit", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    vi.mocked(getCloudflareContext).mockImplementationOnce((() => new Promise(() => {})) as never);
+    expectBuiltInList(await fleetAtDeadline());
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("falls back at once on a database error", async () => {
+    fetchMock.mockImplementation(async () => json({ message: "boom" }, 500));
+    expectBuiltInList(await getLiveFleet());
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("returns the same merged result as before when the database is healthy", async () => {
+    fetchMock.mockImplementation(async (input) => json(table(input) === "gy_inventory" ? rows : photos));
+    const fleet = await getLiveFleet();
+
+    expect(fleet).toEqual(mergeFleet(staticVessels, rows, photos));
+    expect(fleet.map((v) => v.slug)).toEqual(["brand-new", ...staticVessels.map((v) => v.slug)]);
+    expect(fleet[0].image).toBe("/api/listings/photos/brand-new/1.jpg");
+    expect(fleet[1]).toMatchObject({ price: "$123,456", badge: "SALE PENDING", image: "https://cdn.example.com/1.jpg" });
+    expect(fleet[1].gallery.map((p) => p.src)).toEqual(["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"]);
+    expect(fetchMock.mock.calls.map(([input]) => table(input))).toEqual(["gy_inventory", "gy_inventory_photos"]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the live rows when only the photo query errors", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      table(input) === "gy_inventory" ? json(rows) : json({ message: "boom" }, 500)
+    );
+    expect(await getLiveFleet()).toEqual(mergeFleet(staticVessels, rows, []));
   });
 });
 

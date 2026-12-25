@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { isHiddenSlug, vessels as staticVessels, type GalleryPhoto, type Vessel } from "@/lib/fleet";
@@ -37,6 +38,9 @@ export interface GyInventoryPhotoRow {
 }
 
 const FALLBACK_HERO_IMAGE = "/icon.png";
+
+/** Total budget for one live fleet load: config lookup plus both queries. */
+export const LIVE_FLEET_TIMEOUT_MS = 2500;
 
 export function formatPriceUsd(priceUsd: number | null | undefined): string {
   if (typeof priceUsd !== "number" || !Number.isFinite(priceUsd) || priceUsd <= 0) {
@@ -265,15 +269,10 @@ async function resolveSupabaseAdminConfig(): Promise<{ url: string; key: string 
   return { url, key };
 }
 
-/**
- * Loads the live fleet from Supabase gy_inventory + gy_inventory_photos and
- * merges with the static FLEET array. Always fail-soft: if Supabase env vars
- * are absent or the query fails, returns the static FLEET cleanly.
- */
-export async function getLiveFleet(): Promise<Vessel[]> {
+async function loadLiveFleet(signal: AbortSignal): Promise<Vessel[]> {
   try {
     const cfg = await resolveSupabaseAdminConfig();
-    if (!cfg) return [...staticVessels];
+    if (!cfg || signal.aborted) return [...staticVessels];
 
     const supabase = createClient(cfg.url, cfg.key, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -286,7 +285,11 @@ export async function getLiveFleet(): Promise<Vessel[]> {
       )
       .eq("auto_publish_web", true)
       .in("status", ["active", "pending"])
-      .order("web_published_at", { ascending: false, nullsFirst: false });
+      .order("web_published_at", { ascending: false, nullsFirst: false })
+      .abortSignal(signal);
+
+    // Past the deadline the caller already has the static fleet and the reason is logged.
+    if (signal.aborted) return [...staticVessels];
 
     if (rowsError || !rows) {
       if (rowsError) {
@@ -304,7 +307,10 @@ export async function getLiveFleet(): Promise<Vessel[]> {
       .select("id, inventory_id, r2_key, url, sort_order, is_hero, created_at")
       .in("inventory_id", ids)
       .order("is_hero", { ascending: false })
-      .order("sort_order", { ascending: true });
+      .order("sort_order", { ascending: true })
+      .abortSignal(signal);
+
+    if (signal.aborted) return [...staticVessels];
 
     if (photosError) {
       console.warn("[fleet-live] gy_inventory_photos query failed; continuing without live photos:", photosError.message);
@@ -319,6 +325,35 @@ export async function getLiveFleet(): Promise<Vessel[]> {
     return [...staticVessels];
   }
 }
+
+/**
+ * Loads the live fleet from Supabase gy_inventory + gy_inventory_photos and
+ * merges with the static FLEET array. Always fail-soft: if Supabase env vars
+ * are absent, the query fails, or the whole load takes longer than
+ * LIVE_FLEET_TIMEOUT_MS, returns the static FLEET cleanly.
+ *
+ * The race guarantees the deadline (it also covers the config lookup, which
+ * cannot be aborted); the signal closes the abandoned request. Next.js does not
+ * dedupe a fetch that carries a signal, so cache() keeps a listing page's
+ * metadata and body on one load per request.
+ */
+export const getLiveFleet = cache(async (): Promise<Vessel[]> => {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<Vessel[]>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn(`[fleet-live] no answer within ${LIVE_FLEET_TIMEOUT_MS}ms; using static fleet`);
+      resolve([...staticVessels]);
+      controller.abort();
+    }, LIVE_FLEET_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([loadLiveFleet(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+});
 
 export async function getLiveVessel(slug: string): Promise<Vessel | null> {
   const fleet = await getLiveFleet();
