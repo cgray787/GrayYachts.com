@@ -290,15 +290,15 @@ export const allVessels: Vessel[] = [
     // Commercial aluminum shellfish workboat, NOT a pleasure yacht.
     // ⚠️ Outboard make/hp, capacity and tonnage are NOT in the listing
     // agreement and are deliberately not claimed — confirm with Connor.
-    // 2026-11-12: Connor approved matching the public price to the live
-    // YachtWorld ask (10265476), $900,000 — was $1,100,000.
+    // 2026-12-24: price reduced from $900,000 to $775,000. The $900,000 had
+    // matched the YachtWorld ask (10265476) since 2026-11-12.
     name: "M/V Jimmie",
     slug: "jimmie",
     year: 1997,
     make: "Rozema 50' Aluminum",
     length: "50'0\"",
     location: "Seabeck, WA",
-    price: "$900,000",
+    price: "$775,000",
     image: "/listings/jimmie/hero.jpg",
     href: "/listings/jimmie.pdf",
     gallery: [
@@ -321,8 +321,8 @@ export const allVessels: Vessel[] = [
     // Gray Yachts listing, signed Jun 30 2026.
     // Price reduced to $380,000 on Oct 17 2026 (Connor). It was $400,000 per the
     // listing agreement; the older Hampton Yacht Group sheet said $409,995.
-    // 2026-11-12: Connor approved matching the public price to the live
-    // YachtWorld ask (10246337), $379,999.
+    // 2026-12-24: price reduced from $379,999 to $310,000. The $379,999 had
+    // matched the YachtWorld ask (10246337) since 2026-11-12.
     // Equipment detail comes from the seller's own walkthrough write-up.
     name: "M/Y Sau Ping",
     slug: "sau-ping",
@@ -330,7 +330,7 @@ export const allVessels: Vessel[] = [
     make: "Sea Ray Sundancer 350",
     length: "35'0\"",
     location: "Des Moines, WA",
-    price: "$379,999",
+    price: "$310,000",
     image: "/listings/sau-ping/hero.jpg",
     href: "/listings/sau-ping.pdf",
     gallery: [
