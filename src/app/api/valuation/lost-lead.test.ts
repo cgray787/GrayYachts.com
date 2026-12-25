@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({ context: vi.fn() }));
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: mocks.context }));
 
 const DB = "https://db.example.test";
+const LEAD_ID = "3f2b8c1e-9a4d-4e7b-8c2a-5d6f7a8b9c0d";
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString("base64");
 const lead = {
   name: "Test Owner",
@@ -62,7 +63,7 @@ beforeEach(() => {
   for (const level of ["log", "error", "warn"] as const) {
     vi.spyOn(console, level).mockImplementation((...args) => { logs.push(args.map(String).join(" ")); });
   }
-  insert = async () => Response.json([{ id: "lead-1" }]);
+  insert = async () => Response.json([{ id: LEAD_ID }]);
   gmail = async () => Response.json({ id: "gmail-1" });
   fetchSpy = vi.spyOn(global, "fetch").mockImplementation((async (input: string, init: RequestInit) => {
     const url = String(input);
@@ -195,6 +196,8 @@ describe("save failures", () => {
     expect(html).not.toContain("Open Seller Inquries");
     expect(mime().match(/Content-Disposition: attachment/g)).toHaveLength(2);
     expect(mime()).toContain("Reply-To: owner@example.com");
+    expect(html).toContain("Reply to this email to answer Test directly.");
+    expect(html).not.toContain("will not reach the seller");
   });
 
   it("sends one alert, not two, when owner email is switched on", async () => {
@@ -217,7 +220,7 @@ describe("unchanged paths", () => {
   it("a normal save: no copy, owner email still suppressed", async () => {
     const res = await post();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, lead_id: "lead-1" });
+    expect(await res.json()).toEqual({ ok: true, lead_id: LEAD_ID });
     expect(put).not.toHaveBeenCalled();
     expect(googleCalls()).toHaveLength(0);
   });
@@ -294,6 +297,10 @@ describe("when a fallback fails too", () => {
     ["an empty id", () => Response.json({ id: "" })],
     ["no id", () => Response.json({})],
     ["an unreadable reply", () => new Response("ok")],
+    ["an object id", () => Response.json({ id: {} })],
+    ["a blank id", () => Response.json({ id: "   " })],
+    ["a numeric id", () => Response.json({ id: 7 })],
+    ["an array id", () => Response.json({ id: [] })],
   ])("does not count an alert answered with %s as sent", async (_label, reply) => {
     gmail = async () => reply();
     put.mockRejectedValue(new Error("R2 down"));
@@ -312,7 +319,7 @@ describe("when Gmail is not configured", () => {
   beforeEach(() => { vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", ""); });
 
   it.each([
-    ["saved", () => Response.json([{ id: "lead-1" }])],
+    ["saved", () => Response.json([{ id: LEAD_ID }])],
     ["a duplicate", () => Response.json([])],
   ])("still reports the error, with no copy, when the lead was %s", async (_label, reply) => {
     insert = async () => reply();
@@ -351,6 +358,7 @@ describe("insert replies", () => {
     ["an empty id", [{ id: "" }]],
     ["an object id", [{ id: {} }]],
     ["a null row", [null]],
+    ["a non-uuid id", [{ id: "bad-id" }]],
   ])("treats %s as a failed save", async (_label, rows) => {
     insert = async () => Response.json(rows);
     await expectSavedAndAlerted(await post());
@@ -395,7 +403,7 @@ describe("what the copy and alert carry", () => {
     expect(record().photos_omitted).toBe(1);
   });
 
-  it.each(["one,two@example.org", "a;b@example.org", "owner(x)@example.org"])(
+  it.each(["one,two@example.org", "a;b@example.org", "owner(x)@example.org", "seller@b\u00fccher.test", "s\u00e9ller@example.org"])(
     "still alerts, without Reply-To, for %j",
     async (email) => {
       const res = await post({ ...lead, email });
@@ -403,6 +411,8 @@ describe("what the copy and alert carry", () => {
       expect(gmailCalls()).toHaveLength(1);
       expect(mime()).not.toContain("Reply-To:");
       expect(alertHtml()).toContain(email);
+      expect(alertHtml()).toContain("Replying to this email will not reach the seller. Use the contact details above.");
+      expect(alertHtml()).not.toContain("Reply to this email to answer");
       expect(record().email).toBe(email);
     },
   );
@@ -440,11 +450,37 @@ describe("route logs carry names and status only", () => {
     }
   });
 
+  it("never logs a custom error name", async () => {
+    const named = () => Object.assign(new Error("boom"), { name: `${lead.name} ${lead.email}`, status: 418 });
+    insert = async () => { throw named(); };
+    put.mockRejectedValue(named());
+    expect((await post()).status).toBe(200);
+    expect(logs.join("\n")).toContain("lead insert failed unknown error 418");
+    expect(logs.join("\n")).toContain("private lead copy incomplete 3 unknown error");
+    expectNothingPrivateLogged();
+  });
+
+  it("never logs a custom name when the whole copy throws", async () => {
+    const { saveLostLead } = await import("@/lib/lost-lead-store");
+    mocks.context.mockRejectedValue(Object.assign(new Error("boom"), { name: lead.email }));
+    expect(await saveLostLead({}, [], new Date())).toBe("failed");
+    expect(logs.join("\n")).toContain("private lead copy failed unknown error");
+    expectNothingPrivateLogged();
+  });
+
+  it.each(["Error", "TypeError", "RangeError", "SyntaxError", "AbortError", "TimeoutError", "DOMException"])(
+    "keeps the standard name %s",
+    async (name) => {
+      const { safeErrorName } = await import("@/lib/lost-lead-store");
+      expect(safeErrorName(Object.assign(new Error("boom"), { name }))).toBe(name);
+    },
+  );
+
   it("a failed normal owner email", async () => {
     vi.stubEnv("GY_OWNER_EMAIL", "on");
     gmail = async () => { throw leaky(); };
     expect((await post()).status).toBe(200);
-    expect(logs.join("\n")).toContain("gmail send failed GmailSendError");
+    expect(logs.join("\n")).toContain("gmail send failed unknown error");
     expectNothingPrivateLogged();
   });
 });

@@ -20,7 +20,7 @@ import {
   OWNER_ADDRESS,
 } from "@/lib/gmail-send";
 import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
-import { saveLostLead, withTimeout } from "@/lib/lost-lead-store";
+import { safeErrorName, saveLostLead, withTimeout } from "@/lib/lost-lead-store";
 
 export const dynamic = "force-dynamic";
 
@@ -70,10 +70,10 @@ function esc(v: unknown) {
     .replace(/'/g, "&#39;");
 }
 
-/** Error name and status only: messages can quote what the seller typed. */
+/** Standard error name and status only: anything else can quote what the seller typed. */
 function errorLabel(err: unknown) {
   const status = (err as { status?: unknown } | null)?.status;
-  const name = err instanceof Error ? err.name : "unknown error";
+  const name = safeErrorName(err);
   return typeof status === "number" ? `${name} ${status}` : name;
 }
 
@@ -283,6 +283,9 @@ export async function POST(req: Request) {
     .map((k) => `<tr><td style="padding:2px 14px 2px 0;color:#8892A5">${k}</td><td style="padding:2px 0;color:#475569">${esc(body[k])}</td></tr>`)
     .join("");
 
+  // The alert drops a Reply-To that could stop it: non-ASCII fails MIME encoding.
+  const alertReplyTo = /^[\x21-\x7E]+$/.test(email) && isSingleAddress(email) ? email : undefined;
+
   const html = `
   <div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px">
     <p style="font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#C9A96E;margin:0 0 6px">
@@ -340,7 +343,11 @@ export async function POST(req: Request) {
         : `<p style="margin:24px 0"><a href="https://command.graycapital.org/valuation-leads" style="display:inline-block;background:#203342;color:white;padding:14px 20px;border-radius:4px;text-decoration:none">Open Seller Inquries</a></p>`
     }
     <p style="margin-top:24px;font-size:12px;color:#8892A5">
-      Reply to this email to answer ${esc(name.split(" ")[0] || "them")} directly.
+      ${
+        copy && !alertReplyTo
+          ? "Replying to this email will not reach the seller. Use the contact details above."
+          : `Reply to this email to answer ${esc(name.split(" ")[0] || "them")} directly.`
+      }
     </p>
   </div>`;
 
@@ -371,8 +378,8 @@ export async function POST(req: Request) {
           {
             ...mail,
             to: OWNER_ADDRESS,
-            // An address Gmail rejects would stop the alert; it is still in the body.
-            replyTo: isSingleAddress(email) ? email : undefined,
+            // The address is still in the body and the private copy.
+            replyTo: alertReplyTo,
             subject: `NOT SAVED to Command Center: ${mail.subject}`,
           },
           undefined,
@@ -382,7 +389,10 @@ export async function POST(req: Request) {
         ALERT_TIMEOUT_MS,
       );
       // Gmail can answer 2xx without a message id: not proof it was sent.
-      if (!sent.id || sent.id === "suppressed") throw new Error("alert not confirmed");
+      const id: unknown = sent.id;
+      if (typeof id !== "string" || !id.trim() || id === "suppressed") {
+        throw new Error("alert not confirmed");
+      }
     } catch (err) {
       console.error("[valuation] lost-lead alert failed", errorLabel(err));
       if (copy !== "complete") {

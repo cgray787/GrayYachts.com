@@ -34,7 +34,16 @@ export async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-/** Never throws, and logs error names only: the lead must not reach the logs. */
+const STANDARD_ERROR_NAMES = new Set([
+  "Error", "TypeError", "RangeError", "SyntaxError", "AbortError", "TimeoutError", "DOMException",
+]);
+
+/** An error's name is an arbitrary string, so only known ones may reach the logs. */
+export function safeErrorName(err: unknown): string {
+  return err instanceof Error && STANDARD_ERROR_NAMES.has(err.name) ? err.name : "unknown error";
+}
+
+/** Never throws, and logs standard error names only: the lead must not reach the logs. */
 export async function saveLostLead(
   lead: Record<string, unknown>,
   photos: { filename: string; content: string }[],
@@ -70,11 +79,11 @@ export async function saveLostLead(
     console.error(
       "[valuation] private lead copy incomplete",
       failures.length,
-      failures[0].reason instanceof Error ? failures[0].reason.name : "unknown error",
+      safeErrorName(failures[0].reason),
     );
     return failures.length === results.length ? "failed" : "partial";
   } catch (err) {
-    console.error("[valuation] private lead copy failed", err instanceof Error ? err.name : "unknown error");
+    console.error("[valuation] private lead copy failed", safeErrorName(err));
     return "failed";
   }
 }

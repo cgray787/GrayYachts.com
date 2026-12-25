@@ -16,6 +16,8 @@
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const BUCKET = "valuation-photos";
+/** `valuation_leads.id` is a uuid; anything else is not a saved row. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type StoredPhoto = { url: string; path: string; bytes: number };
 
@@ -84,7 +86,7 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
   if (!Array.isArray(rows)) throw new Error("lead insert returned an unexpected reply");
   if (!rows.length) return null;
   const id = (rows[0] as { id?: unknown } | null)?.id;
-  if (typeof id !== "string" || !id.trim()) {
+  if (typeof id !== "string" || !UUID.test(id)) {
     throw new Error("lead insert returned an unexpected reply");
   }
   return id;
