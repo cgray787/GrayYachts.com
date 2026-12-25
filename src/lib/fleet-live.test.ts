@@ -367,6 +367,94 @@ describe("getLiveFleet time limit", () => {
     );
     expect(await getLiveFleet()).toEqual(mergeFleet(staticVessels, rows, []));
   });
+
+  describe("through the Website DB binding", () => {
+    const vpcFetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+    const healthy = async (url: string) => json(table(url) === "gy_inventory" ? rows : photos);
+
+    beforeEach(() => {
+      vpcFetch.mockReset();
+      vi.mocked(getCloudflareContext).mockResolvedValue({
+        env: { WEBSITE_DB_VPC: { fetch: vpcFetch }, WEBSITE_DB_JWT: "website-jwt" },
+      } as never);
+    });
+
+    afterEach(() => {
+      vi.mocked(getCloudflareContext).mockResolvedValue({ env: {} } as never);
+    });
+
+    it("merges its rows, keeps hidden boats hidden and never calls Supabase", async () => {
+      vpcFetch.mockImplementation(healthy);
+      const fleet = await getLiveFleet();
+
+      expect(fleet).toEqual(mergeFleet(staticVessels, rows, photos));
+      expect(fleet.map((v) => v.slug)).toEqual(["brand-new", ...staticVessels.map((v) => v.slug)]);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it("sends the same filters, columns and order as the Supabase queries", async () => {
+      const queries = (calls: unknown[][]) =>
+        calls.map(([url]) => {
+          const { pathname, searchParams } = new URL(String(url));
+          return { pathname, params: Object.fromEntries(searchParams) };
+        });
+      vpcFetch.mockImplementation(healthy);
+      await getLiveFleet();
+
+      vi.mocked(getCloudflareContext).mockResolvedValue({ env: {} } as never);
+      fetchMock.mockImplementation(async (input) => healthy(String(input)));
+      await getLiveFleet();
+
+      const website = queries(vpcFetch.mock.calls);
+      const supabase = queries(fetchMock.mock.calls);
+      expect(website.map((q) => q.pathname)).toEqual(["/gy_inventory", "/gy_inventory_photos"]);
+      expect(website.map((q) => q.params)).toEqual(supabase.map((q) => q.params));
+      expect(website[0].params).toMatchObject({ auto_publish_web: "eq.true", status: "in.(active,pending)" });
+      expect(website[1].params.inventory_id).toBe("in.(inv-1,inv-2,inv-3,inv-4)");
+    });
+
+    it("aborts a hung request at the limit and starts no further query", async () => {
+      vpcFetch.mockImplementation((_url, init) => untilAborted(init?.signal));
+      expectBuiltInList(await fleetAtDeadline());
+      expect(vpcFetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(vpcFetch).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(console.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("shares one limit across both queries", async () => {
+      vpcFetch.mockImplementation((url, init) =>
+        table(url) === "gy_inventory"
+          ? new Promise((resolve) => setTimeout(() => resolve(json(rows)), LIVE_FLEET_TIMEOUT_MS - 500))
+          : untilAborted(init?.signal)
+      );
+      expectBuiltInList(await fleetAtDeadline());
+      expect(vpcFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["an error status", async () => json({ message: "denied" }, 403)],
+      ["a network failure", async () => { throw new Error("connection refused"); }],
+      ["a body that is not a list", async () => json({ message: "odd" })],
+      ["an empty table", async () => json([])],
+    ])("uses the built-in list on %s, without trying Supabase", async (_name, answer: () => Promise<Response>) => {
+      vpcFetch.mockImplementation(answer);
+      expectBuiltInList(await getLiveFleet());
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("website-jwt");
+    });
+
+    it("keeps the live rows when only the photo query fails", async () => {
+      vpcFetch.mockImplementation(async (url) => {
+        if (table(url) === "gy_inventory") return json(rows);
+        throw new Error("connection reset");
+      });
+      expect(await getLiveFleet()).toEqual(mergeFleet(staticVessels, rows, []));
+    });
+  });
 });
 
 describe("hidden boats", () => {

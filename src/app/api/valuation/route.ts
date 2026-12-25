@@ -151,9 +151,9 @@ export async function POST(req: Request) {
   /* Durable copy for the auto-reply pipeline (n8n GY-010 polls
      valuation_leads for status='new'). Runs before the email so a mail
      outage still leaves the lead on file, and never blocks the email if
-     Supabase is the one that is down. */
+     the database is the one that is down. */
   let leadId: string | null = null;
-  if (storageConfigured()) {
+  if (await storageConfigured()) {
     try {
       const answerMap: Record<string, string> = {};
       for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) answerMap[k] = String(body[k]);
