@@ -44,8 +44,8 @@ export function storageConfigured(): boolean {
  * Insert the lead row first so a photo-upload failure still leaves a lead.
  *
  * Returns null only when the database accepted the request and returned no row
- * (its identity trigger dropped a duplicate). Throws when the lead was not
- * saved: timeout, network error, non-2xx or an unreadable reply.
+ * or an empty body (its identity trigger dropped a duplicate). Throws when the
+ * lead was not saved: timeout, network error, non-2xx or an unreadable reply.
  */
 export async function insertLead(input: ValuationLeadInput): Promise<string | null> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/valuation_leads`, {
@@ -78,11 +78,16 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
     console.error("[valuation] lead insert failed", res.status);
     throw new Error("lead insert failed");
   }
-  const rows = (await res.json()) as { id?: string }[];
-  if (!Array.isArray(rows) || (rows.length > 0 && !rows[0]?.id)) {
+  const text = await res.text();
+  if (!text) return null;
+  const rows: unknown = JSON.parse(text);
+  if (!Array.isArray(rows)) throw new Error("lead insert returned an unexpected reply");
+  if (!rows.length) return null;
+  const id = (rows[0] as { id?: unknown } | null)?.id;
+  if (typeof id !== "string" || !id.trim()) {
     throw new Error("lead insert returned an unexpected reply");
   }
-  return rows[0]?.id ?? null;
+  return id;
 }
 
 /** Upload one base64 JPEG to `valuation-photos/<leadId>/<n>.jpg`; returns its public URL. */

@@ -38,10 +38,11 @@ export async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 export async function saveLostLead(
   lead: Record<string, unknown>,
   photos: { filename: string; content: string }[],
+  received: Date,
 ): Promise<LostLeadCopy> {
   try {
     const bucket = await withTimeout(photoBucket(), BUCKET_TIMEOUT_MS);
-    const receivedAt = new Date().toISOString();
+    const receivedAt = received.toISOString();
     const id = crypto.randomUUID();
     const folder = `${LOST_LEAD_PREFIX}valuation/${receivedAt}-${id}`;
     // Named by position: seller-supplied filenames may repeat.

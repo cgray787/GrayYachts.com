@@ -147,10 +147,16 @@ function encodeHeaderText(value: string): string {
 
 const ADDRESS = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/;
 
+/** Whether `value` can be used as an address header, e.g. Reply-To. */
+export function isSingleAddress(value: string): boolean {
+  const clean = sanitizeHeader(value);
+  return clean.length <= 254 && ADDRESS.test(clean);
+}
+
 /** A single, syntactically plain address — no groups, no display name, no list. */
 function singleAddress(value: string, label: string): string {
   const clean = sanitizeHeader(value);
-  if (clean.length > 254 || !ADDRESS.test(clean)) {
+  if (!isSingleAddress(clean)) {
     throw new GmailSendError(`Gmail ${label} is not a single valid address`);
   }
   return clean;

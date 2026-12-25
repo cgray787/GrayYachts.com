@@ -290,12 +290,162 @@ describe("when a fallback fails too", () => {
     expect((await pending).status).toBe(503);
   });
 
-  it("keeps a private copy when Gmail is not configured, and still reports the error", async () => {
-    vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "");
+  it.each([
+    ["an empty id", () => Response.json({ id: "" })],
+    ["no id", () => Response.json({})],
+    ["an unreadable reply", () => new Response("ok")],
+  ])("does not count an alert answered with %s as sent", async (_label, reply) => {
+    gmail = async () => reply();
+    put.mockRejectedValue(new Error("R2 down"));
+    const res = await post();
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false, error: "lead_not_saved" });
+  });
+
+  it("succeeds on a complete copy when the alert is unconfirmed", async () => {
+    gmail = async () => Response.json({});
+    expect((await post()).status).toBe(200);
+  });
+});
+
+describe("when Gmail is not configured", () => {
+  beforeEach(() => { vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", ""); });
+
+  it.each([
+    ["saved", () => Response.json([{ id: "lead-1" }])],
+    ["a duplicate", () => Response.json([])],
+  ])("still reports the error, with no copy, when the lead was %s", async (_label, reply) => {
+    insert = async () => reply();
     const res = await post();
     expect(res.status).toBe(500);
-    expect(await res.json()).toMatchObject({ ok: false, error: "mailer_unconfigured" });
+    expect(await res.json()).toEqual({ ok: false, error: "mailer_unconfigured" });
+    expect(fetchSpy.mock.calls.some((c: unknown[]) => String(c[0]) === `${DB}/rest/v1/valuation_leads`)).toBe(true);
+    expect(put).not.toHaveBeenCalled();
+    expect(googleCalls()).toHaveLength(0);
+  });
+
+  it("succeeds when an unsaved lead has a complete private copy", async () => {
+    insert = async () => new Response("down", { status: 500 });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, lead_id: null });
     expect(puts).toHaveLength(3);
+    expect(googleCalls()).toHaveLength(0);
+  });
+
+  it.each(["/lead.json", "/photo-2.jpg", ""])("fails when an unsaved lead's copy loses %j", async (suffix) => {
+    insert = async () => new Response("down", { status: 500 });
+    put.mockImplementation(async (key: string) => {
+      if (key.endsWith(suffix)) throw new Error("R2 down");
+    });
+    const res = await post();
+    expect(res.status).toBe(500);
+    expect((await res.json()).ok).toBe(false);
+  });
+});
+
+describe("insert replies", () => {
+  it.each([
+    ["a numeric id", [{ id: 7 }]],
+    ["a blank id", [{ id: "  " }]],
+    ["an empty id", [{ id: "" }]],
+    ["an object id", [{ id: {} }]],
+    ["a null row", [null]],
+  ])("treats %s as a failed save", async (_label, rows) => {
+    insert = async () => Response.json(rows);
+    await expectSavedAndAlerted(await post());
+  });
+
+  it.each([204, 201, 200])("treats an empty %i as a duplicate", async (status) => {
+    insert = async () => new Response(null, { status });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, lead_id: null });
+    expect(put).not.toHaveBeenCalled();
+    expect(googleCalls()).toHaveLength(0);
+  });
+});
+
+describe("what the copy and alert carry", () => {
+  beforeEach(() => { insert = async () => new Response("down", { status: 500 }); });
+
+  const photoPuts = () => puts.filter((p) => p.key.endsWith(".jpg"));
+
+  it("copies photos the email size cap dropped", async () => {
+    const big = `/9j/${"A".repeat(8 * 1024 * 1024)}`;
+    const photos = [big, big, big, jpeg].map((content) => ({ filename: "a.jpg", content }));
+    expect((await post({ ...lead, photos })).status).toBe(200);
+    expect(mime().match(/Content-Disposition: attachment/g)).toHaveLength(2);
+    expect(photoPuts()).toHaveLength(4);
+    expect(record().photos).toHaveLength(4);
+  });
+
+  it("copies photos past the tenth, skipping invalid ones", async () => {
+    const photos = [{ filename: "x.png", content: "not-a-jpeg" }, ...Array(12).fill({ content: jpeg })];
+    await post({ ...lead, photos });
+    expect(photoPuts()).toHaveLength(12);
+    expect(alertHtml()).toContain("A private copy was saved");
+  });
+
+  it("does not call the copy complete past its own photo bound", async () => {
+    gmail = async () => new Response("no", { status: 500 });
+    const res = await post({ ...lead, photos: Array(51).fill({ content: jpeg }) });
+    expect(res.status).toBe(503);
+    expect(photoPuts()).toHaveLength(50);
+    expect(record().photos_omitted).toBe(1);
+  });
+
+  it.each(["one,two@example.org", "a;b@example.org", "owner(x)@example.org"])(
+    "still alerts, without Reply-To, for %j",
+    async (email) => {
+      const res = await post({ ...lead, email });
+      expect(res.status).toBe(200);
+      expect(gmailCalls()).toHaveLength(1);
+      expect(mime()).not.toContain("Reply-To:");
+      expect(alertHtml()).toContain(email);
+      expect(record().email).toBe(email);
+    },
+  );
+
+  it("stamps the copy with when the request arrived, not when the insert gave up", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"));
+    insert = async () => {
+      vi.setSystemTime(new Date("2026-12-25T10:00:08.000Z"));
+      return new Response("down", { status: 500 });
+    };
+    await post();
+    expect(record()).toMatchObject({
+      received_at: "2026-12-25T10:00:00.000Z",
+      consent: { sms_consent_at: "2026-12-25T10:00:00.000Z", faq_consent_at: "2026-12-25T10:00:00.000Z" },
+    });
+    expect(puts[0].key).toContain("/2026-12-25T10:00:00.000Z-");
+  });
+});
+
+describe("route logs carry names and status only", () => {
+  const leaky = () => Object.assign(new TypeError(`boom for ${lead.name} ${lead.email} ${lead.faq_question}`), { status: 502 });
+
+  it("sell-engine forward and website question failures", async () => {
+    vi.doMock("@/lib/sell-engine-forward", () => ({ forwardToSellEngine: async () => { throw leaky(); } }));
+    vi.doMock("@/lib/website-questions-store", () => ({ insertWebsiteQuestion: async () => { throw leaky(); } }));
+    try {
+      expect((await post()).status).toBe(200);
+      await vi.waitFor(() => expect(logs.join("\n")).toContain("sell-engine forward failed unexpectedly TypeError 502"));
+      expect(logs.join("\n")).toContain("website question insert failed unexpectedly TypeError 502");
+      expectNothingPrivateLogged();
+    } finally {
+      vi.doUnmock("@/lib/sell-engine-forward");
+      vi.doUnmock("@/lib/website-questions-store");
+    }
+  });
+
+  it("a failed normal owner email", async () => {
+    vi.stubEnv("GY_OWNER_EMAIL", "on");
+    gmail = async () => { throw leaky(); };
+    expect((await post()).status).toBe(200);
+    expect(logs.join("\n")).toContain("gmail send failed GmailSendError");
+    expectNothingPrivateLogged();
   });
 });
 

@@ -12,7 +12,13 @@ import {
 } from "@/lib/valuation-store";
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
-import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, OWNER_ADDRESS } from "@/lib/gmail-send";
+import {
+  fromNameOf,
+  gmailCredsFromEnv,
+  isSingleAddress,
+  sendOwnerMail,
+  OWNER_ADDRESS,
+} from "@/lib/gmail-send";
 import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
 import { saveLostLead, withTimeout } from "@/lib/lost-lead-store";
 
@@ -31,13 +37,15 @@ export const dynamic = "force-dynamic";
  * display name; the address itself is no longer configurable.
  *
  * If the lead database fails to save a lead, a private copy goes to R2 and one
- * alert is sent even though owner email is otherwise off. The seller only sees
- * an error when neither worked.
+ * alert is sent even though owner email is otherwise off. The seller is told it
+ * worked only if the alert was confirmed sent or the copy is complete.
  */
 
 const LEAD_TO = process.env.LEAD_TO || OWNER_ADDRESS;
 const LEAD_FROM_NAME = fromNameOf(process.env.LEAD_FROM);
 const ALERT_TIMEOUT_MS = 20_000;
+/** Far above what the form sends; bounds the R2 writes one request can cause. */
+const MAX_COPY_PHOTOS = 50;
 
 /** Fields the quiz collects, in the order they are worth reading. */
 const ORDER = [
@@ -62,7 +70,29 @@ function esc(v: unknown) {
     .replace(/'/g, "&#39;");
 }
 
+/** Error name and status only: messages can quote what the seller typed. */
+function errorLabel(err: unknown) {
+  const status = (err as { status?: unknown } | null)?.status;
+  const name = err instanceof Error ? err.name : "unknown error";
+  return typeof status === "number" ? `${name} ${status}` : name;
+}
+
+/** A base64 JPEG as sent by the form, or null. */
+function validPhoto(p: unknown, position: number) {
+  if (!p || typeof p !== "object") return null;
+  const { filename, content } = p as { filename?: unknown; content?: unknown };
+  if (typeof content !== "string" || !content || !/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(content)) return null;
+  return {
+    filename:
+      typeof filename === "string" && /^[\w.-]{1,64}$/.test(filename)
+        ? filename
+        : `yacht-${position}.jpg`,
+    content,
+  };
+}
+
 export async function POST(req: Request) {
+  const receivedAt = new Date();
   let body: Record<string, unknown>;
   try {
     body = await req.json();
@@ -126,29 +156,29 @@ export async function POST(req: Request) {
   let photoBytes = 0;
 
   for (const p of rawPhotos.slice(0, MAX_PHOTOS)) {
-    if (!p || typeof p !== "object") continue;
-    const { filename, content } = p as { filename?: unknown; content?: unknown };
-    if (typeof content !== "string" || !content || !/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(content)) continue;
+    const photo = validPhoto(p, attachments.length + 1);
+    if (!photo) continue;
     // base64 decodes to roughly 3/4 of its own length.
-    photoBytes += Math.floor(content.length * 0.75);
+    photoBytes += Math.floor(photo.content.length * 0.75);
     if (photoBytes > MAX_PHOTO_BYTES) {
       console.error("[valuation] photos exceeded size cap — dropping the rest");
       break;
     }
-    attachments.push({
-      filename:
-        typeof filename === "string" && /^[\w.-]{1,64}$/.test(filename)
-          ? filename
-          : `yacht-${attachments.length + 1}.jpg`,
-      content,
-    });
+    attachments.push(photo);
   }
 
   /** Everything the seller sent, for when the database cannot take it. */
-  const copyLead = () => {
+  const copyLead = async () => {
+    // Every valid photo, not just the ones that fit in the email.
+    const photos: { filename: string; content: string }[] = [];
+    for (const p of rawPhotos) {
+      const photo = validPhoto(p, photos.length + 1);
+      if (photo) photos.push(photo);
+    }
+    const omitted = Math.max(0, photos.length - MAX_COPY_PHOTOS);
     const submitted = { ...body };
     delete submitted.photos; // saved as separate objects
-    return saveLostLead(
+    const saved = await saveLostLead(
       {
         name,
         email,
@@ -158,23 +188,18 @@ export async function POST(req: Request) {
         existing_listing_url: body.existing_listing_url,
         faq_question: faqQuestion,
         attribution: attributionMap,
-        consent: { ...contactConsent(body), ...faqConsent(body, "sell_quiz") },
+        consent: {
+          ...contactConsent(body, receivedAt),
+          ...faqConsent(body, "sell_quiz", receivedAt),
+        },
         submitted,
+        ...(omitted ? { photos_omitted: omitted } : {}),
       },
-      attachments,
+      photos.slice(0, MAX_COPY_PHOTOS),
+      receivedAt,
     );
+    return omitted && saved === "complete" ? "partial" : saved;
   };
-
-  const creds = gmailCredsFromEnv(process.env);
-  if (!creds) {
-    // Fail loudly rather than swallowing a lead we cannot deliver, but keep it.
-    console.error("[valuation] Gmail credentials are not set — lead not delivered");
-    await copyLead();
-    return NextResponse.json(
-      { ok: false, error: "mailer_unconfigured" },
-      { status: 500 },
-    );
-  }
 
   /* Durable copy for the auto-reply pipeline (n8n GY-010 polls
      valuation_leads for status='new'). Runs before the email so a mail
@@ -196,7 +221,7 @@ export async function POST(req: Request) {
       });
     } catch (err) {
       notSaved = true;
-      console.error("[valuation] lead insert failed", err instanceof Error ? err.name : "unknown error");
+      console.error("[valuation] lead insert failed", errorLabel(err));
     }
   } else {
     notSaved = true;
@@ -218,7 +243,7 @@ export async function POST(req: Request) {
       // Fire-and-forget: bound at 3s inside the helper, but do not delay
       // the seller response or Connor's email notification.
       void Promise.resolve(forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel })).catch((err) => {
-        console.error("[valuation] sell-engine forward failed unexpectedly", err);
+        console.error("[valuation] sell-engine forward failed unexpectedly", errorLabel(err));
       });
       if (faqQuestion) {
         try {
@@ -229,15 +254,26 @@ export async function POST(req: Request) {
             consent: faqConsent(body, "sell_quiz"),
           });
         } catch (err) {
-          console.error("[valuation] website question insert failed unexpectedly", err);
+          console.error("[valuation] website question insert failed unexpectedly", errorLabel(err));
         }
       }
     } catch (err) {
-      console.error("[valuation] storage failed (email still goes out)", err instanceof Error ? err.name : "unknown error");
+      console.error("[valuation] storage failed (email still goes out)", errorLabel(err));
     }
   }
 
   const copy = notSaved ? await copyLead() : null;
+
+  const creds = gmailCredsFromEnv(process.env);
+  if (!creds) {
+    console.error("[valuation] Gmail credentials are not set — lead not delivered");
+    // No alert can be sent, so only a complete copy can keep an unsaved lead.
+    if (copy === "complete") return NextResponse.json({ ok: true, lead_id: null });
+    return NextResponse.json(
+      { ok: false, error: "mailer_unconfigured" },
+      { status: 500 },
+    );
+  }
 
   const answers = ORDER.filter(([k]) => body[k])
     .map(([k, label]) => `<tr><td style="padding:4px 14px 4px 0;color:#8892A5">${label}</td><td style="padding:4px 0;color:#0f172a"><strong>${esc(body[k])}</strong></td></tr>`)
@@ -329,19 +365,26 @@ export async function POST(req: Request) {
     // The one send allowed past the owner-email switch. It is also the only
     // send for this lead when GY_OWNER_EMAIL=on, so there is never a second.
     try {
-      await withTimeout(
+      const sent = await withTimeout(
         sendOwnerMail(
           creds,
-          { ...mail, to: OWNER_ADDRESS, subject: `NOT SAVED to Command Center: ${mail.subject}` },
+          {
+            ...mail,
+            to: OWNER_ADDRESS,
+            // An address Gmail rejects would stop the alert; it is still in the body.
+            replyTo: isSingleAddress(email) ? email : undefined,
+            subject: `NOT SAVED to Command Center: ${mail.subject}`,
+          },
           undefined,
           undefined,
           { lostLeadAlert: true },
         ),
         ALERT_TIMEOUT_MS,
       );
+      // Gmail can answer 2xx without a message id: not proof it was sent.
+      if (!sent.id || sent.id === "suppressed") throw new Error("alert not confirmed");
     } catch (err) {
-      const status = (err as { status?: number }).status;
-      console.error("[valuation] lost-lead alert failed", err instanceof Error ? err.name : "unknown error", status ?? "");
+      console.error("[valuation] lost-lead alert failed", errorLabel(err));
       if (copy !== "complete") {
         return NextResponse.json({ ok: false, error: "lead_not_saved" }, { status: 503 });
       }
@@ -356,8 +399,7 @@ export async function POST(req: Request) {
   try {
     await sendOwnerMail(creds, mail);
   } catch (err) {
-    // The message is already redacted by sendOwnerMail and carries the status.
-    console.error("[valuation] gmail send failed", err instanceof Error ? err.message : "");
+    console.error("[valuation] gmail send failed", errorLabel(err));
     return NextResponse.json(
       leadId ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" },
       { status: leadId ? 200 : 502 },
