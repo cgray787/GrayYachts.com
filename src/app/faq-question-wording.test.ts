@@ -24,24 +24,15 @@ function inputTagAround(src: string, marker: string): string {
   return src.slice(tagStart, tagEnd + 2);
 }
 
-describe("sell.html FAQ question + consent (SE-82)", () => {
-  it("has the exact textarea label with the optional suffix, maxlength and live counter", () => {
-    expect(sellHtml).toContain(QUIZ_QUESTION_LABEL);
-    expect(sellHtml).toMatch(/Anything you'd like to ask us\?\s*<span[^>]*>\(optional\)<\/span>/);
-    expect(sellHtml).toContain('id="faq_question"');
-    expect(sellHtml).toContain('maxlength="1000"');
-    expect(sellHtml).toContain('id="faqCount"');
+describe("sell.html no longer asks the FAQ question (SE-199 4 step form)", () => {
+  it("drops the question box and its own FAQ reuse consent from the contact step", () => {
+    expect(sellHtml).not.toContain('id="faq_question"');
+    expect(sellHtml).not.toContain('id="faq-consent"');
+    expect(sellHtml).not.toContain(QUIZ_QUESTION_LABEL);
   });
 
-  it("has the exact consent checkbox label and small print, unticked by default", () => {
-    expect(sellHtml).toContain(CONSENT_LABEL);
-    expect(sellHtml).toContain(CONSENT_SMALL_PRINT);
-    // The checkbox markup carries no `checked` attribute.
-    expect(sellHtml).toMatch(/<input id="faq-consent" type="checkbox">/);
-  });
-
-  it("still submits with the question and consent both empty", () => {
-    expect(sellHtml).toMatch(/faq_question:\s*faqQuestion,\s*faq_consent:\s*faqConsent/);
+  it("keeps the API accepting faq_question from older pages", () => {
+    expect(readFileSync("src/app/api/valuation/route.ts", "utf8")).toContain("body.faq_question");
   });
 });
 

@@ -13,10 +13,10 @@
   gtag('config', 'AW-18507545875');
 </script>
 <title>What Is My Boat Worth? Pacific Northwest Valuation | Gray Yachts</title>
-<meta name="description" content="Answer 7 quick questions and get a real Pacific Northwest market valuation for your yacht — with current asking-price comparables — from a working broker.">
+<meta name="description" content="Tell me about your boat in 4 short steps and get a real Pacific Northwest market valuation for your yacht — with current asking-price comparables — from a working broker.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="What Is Your Yacht Worth in Today's PNW Market?">
-<meta property="og:description" content="7 quick questions. Current asking-price comparables and personal guidance from a working broker.">
+<meta property="og:description" content="4 short steps. Current asking-price comparables and personal guidance from a working broker.">
 <meta property="og:image" content="https://grayyachts.com/sell/img/hero.jpg">
 <meta property="og:url" content="https://grayyachts.com/sell">
 <link rel="canonical" href="https://grayyachts.com/sell">
@@ -377,6 +377,7 @@
   .back.on{display:inline-flex} .back:hover{color:var(--gold)}
   .trust{font-size:13px;color:var(--muted);text-align:center;margin-top:16px}
   .trust b{color:var(--gold-soft);font-weight:500}
+  .trust a{color:#b4c1d4;display:inline-block;padding:12px 2px;margin:-12px 0}
 
   .recap{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:15px 17px;margin-bottom:22px}
   .recap dt{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
@@ -395,31 +396,8 @@
   @media(max-width:640px){
     #quizWrap{min-height:50vh;padding:24px 0 36px;justify-content:flex-start}
 
-    /* Last-step gate: Name/Email/Phone + the submit button need to be visible
-       without scrolling, so they render before the recap and optional fields.
-       The DOM keeps its natural desktop order (recap, fields, optional
-       fields, photos, SMS, submit) — only the mobile flex `order` changes
-       what paints first. */
-    #s-gate.on{display:flex;flex-direction:column}
-    #s-gate>.tick{display:none}
-    #s-gate>h2{margin-top:0;margin-bottom:8px;order:1}
-    #s-gate>#form{order:2;display:flex;flex-direction:column}
-    #s-gate>.sub{order:12;font-size:14px;margin-bottom:14px}
-    #s-gate>#recap{order:13}
-    #s-gate>.trust{order:14}
-    #s-gate>#back2{order:15}
-
-    #form>#f-name{order:1}
-    #form>#f-email{order:2}
-    #form>#f-phone{order:3}
-    #form>#f-sms{order:4}
-    #form>#submit{order:5}
-    #form>#e-form{order:6}
-    #form>#f-location{order:7;margin-top:22px}
-    #form>#f-listing{order:8}
-    #form>#f-photos{order:9}
-    #form>#f-faq-question{order:10}
-    #form>#f-faq-consent{order:11}
+    /* SE-199: the contact step keeps the approved order on phones too:
+       summary, name, email, phone, optional location, consent, send. */
   }
 
   /* ---------- HOW TO USE / instant range + bottom photo upload ---------- */
@@ -435,6 +413,87 @@
     width:24px;height:24px;border-radius:50%;border:1.5px solid var(--gold);color:var(--gold);
     font-size:12.5px;font-weight:600;display:grid;place-items:center}
   .htuSteps a{color:var(--gold-soft)}
+  /* ---------- 4 STEP FORM (SE-199) ----------
+     Step screens follow the approved mockups: a logo band on top, progress
+     and "Step n of 4", then the step card, with the page footer below. */
+  .steptop{display:none}
+  #quizWrap [hidden]{display:none!important}
+  body.inSteps > header.hero, body.inSteps > section.blk, body.inSteps > #how-to-use{display:none}
+  body.inSteps .steptop .logo{position:absolute;top:14px;left:22px;width:66px;height:66px;
+    filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.35))}
+  body.inSteps .home-link{display:none}
+  body.inSteps .steptop{display:block;position:relative;height:96px;border-bottom:1px solid rgba(255,255,255,.06);
+    background:linear-gradient(180deg,rgba(17,27,43,.55),rgba(6,10,18,0))}
+  body.inSteps #quizWrap{min-height:0;padding:26px 0 40px;border-top:0;justify-content:flex-start}
+  body.inSteps .progress{height:4px;border-radius:4px;opacity:1}
+  body.inSteps .progress i{border-radius:4px}
+  body.inSteps .step{font-size:12.5px;height:auto}
+  body.inSteps footer{margin-top:auto;font-size:12px;color:#6b7b93;padding:22px 20px 26px;border-top:1px solid rgba(255,255,255,.06)}
+  body.inSteps .footmark, body.inSteps .footextra{display:none}
+  body.inSteps{display:flex;flex-direction:column;min-height:100vh}
+  #quizWrap{display:none}
+  body.inSteps #quizWrap{display:flex}
+  body.inSteps #quizWrap{flex:1}
+  #quizWrap .q{font-size:clamp(28px,5.6vw,38px);line-height:1.2;margin:18px 0 6px;outline:none}
+  #quizWrap .q:focus{outline:none}
+  /* Keyboard users get a subtle gold ring on the step heading; touch and
+     mouse users never see it, even though focus moves there on each step. */
+  body.kbNav #quizWrap .q:focus{outline:2px solid rgba(201,169,110,.6);outline-offset:6px;border-radius:4px}
+  .hint{color:#c3cede;font-size:16px;margin-bottom:22px}
+  #quizWrap label{font-size:15px;color:#dbe4f0;margin-bottom:8px}
+  #quizWrap label .optional{color:var(--muted);font-weight:400}
+  #quizWrap .field{margin-bottom:18px}
+  #quizWrap input[type=text],#quizWrap input[type=email],#quizWrap input[type=tel]{border-radius:12px;padding:16px;
+    min-height:58px;font-size:18px;border-color:rgba(255,255,255,.14)}
+  #quizWrap input::placeholder{color:#6b7b93}
+  #quizWrap input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(201,169,110,.18)}
+  #quizWrap input[aria-invalid="true"]{border-color:var(--err);box-shadow:0 0 0 3px rgba(248,113,113,.15)}
+  #quizWrap .err{color:#fca5a5;font-size:14.5px;margin-top:8px}
+  #quizWrap .err.on::before{content:"! ";font-weight:700}
+  #quizWrap .btn{min-height:58px;font-size:17.5px;padding:17px 22px;margin-top:8px}
+  #quizWrap .btn.ghost{font-size:16px;padding:16px 22px}
+  .btnrow{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+  .btnrow .btn{margin-top:0}
+  #quizWrap .back{color:#b4c1d4;font-size:15px;padding:12px 4px;margin-top:10px;min-height:44px;min-width:44px}
+  #quizWrap .back:focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:4px}
+  #boatYear{max-width:200px}
+  .rec{display:flex;gap:12px;align-items:flex-start;background:rgba(201,169,110,.09);border:1px solid rgba(201,169,110,.45);
+    border-radius:12px;padding:14px 16px;margin:14px 0 18px;font-size:16.5px;color:#f1e6cf;font-weight:500}
+  .rec span{text-wrap:balance}
+  .rec .cam{flex:none;width:26px;height:26px;color:var(--gold)}
+  #s-photos .drop{border:1.5px dashed rgba(201,169,110,.5);border-radius:14px;padding:30px 16px}
+  #s-photos .drop .plus{width:52px;height:52px;border-radius:50%;border:1.5px solid var(--gold);color:var(--gold);
+    display:grid;place-items:center;margin:0 auto 12px;font-size:28px;line-height:1}
+  #s-photos .drop .dropTitle{font-size:18px;font-weight:600}
+  #s-photos .drop .dropHint{font-size:14px;margin-top:6px}
+  #s-photos .shots{gap:10px;margin-top:14px}
+  #s-photos .shot button{top:0;right:0;isolation:isolate;width:44px;height:44px;background:transparent;font-size:18px}
+  #s-photos .shot button::before{content:"";position:absolute;inset:6px;border-radius:50%;background:rgba(6,10,18,.85);z-index:-1}
+  #s-photos .shot button:hover::before{background:var(--err)}
+  #s-photos .shot button:focus-visible{outline:2px solid var(--gold);outline-offset:-2px;border-radius:50%}
+  .shot.add{display:grid;place-items:center;border:1.5px dashed rgba(201,169,110,.5);color:var(--gold);font-size:15px;
+    background:var(--card);cursor:pointer;font-family:inherit;padding:0}
+  .shot.add:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  #s-photos .count{font-size:14px;text-align:left;margin-top:10px}
+  .summary{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:14px 0 20px;
+    display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px}
+  .summary span{color:var(--muted)} .summary b{font-weight:500}
+  #s-gate .sms{display:flex;gap:12px;align-items:flex-start;text-align:left;margin:18px 0;font-size:13.5px;
+    color:#b4c1d4;line-height:1.5;font-weight:400;cursor:pointer}
+  #s-gate .sms input{width:22px;height:22px;min-height:0;flex:none;margin-top:2px;padding:0;accent-color:var(--gold)}
+  #s-done .tick{width:64px;height:64px;margin:10px 0 20px;font-size:28px}
+  #s-done .q{margin-top:0}
+  #s-done .hint{margin-top:12px}
+  #s-done .btn.ghost{margin-top:6px}
+  @media(min-width:900px){
+    body.inSteps .steptop{height:104px}
+    body.inSteps .steptop .logo{width:72px;height:72px;left:26px;top:16px}
+    body.inSteps #quizWrap{padding:48px 0 60px}
+    body.inSteps #quizWrap > .wrap{max-width:620px;background:linear-gradient(180deg,rgba(17,27,43,.92),rgba(13,20,34,.92));
+      border:1px solid var(--line);border-radius:20px;padding:34px 40px 34px;box-shadow:0 30px 70px -30px rgba(0,0,0,.9)}
+    #s-photos .shots{grid-template-columns:repeat(4,1fr)}
+  }
+  @media(max-width:640px){ body.inSteps .steptop{height:78px} body.inSteps .steptop .logo{width:54px;height:54px;left:14px;top:12px} }
 </style>
 </head>
 <body>
@@ -518,11 +577,11 @@ source: Client
     </div>
     <h1 class="lead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
     <p class="hero-q">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
-    <p class="sub">Answer 7 quick questions and get a real market valuation, with current asking-price comparables and a working broker’s review. We work with boats from $100,000 to $100 million.</p>
+    <p class="sub">Tell me about your boat in 4 short steps and get a real market valuation, with current asking-price comparables and a working broker’s review. We work with boats from $100,000 to $100 million.</p>
     <a class="btn" href="#quizWrap" id="startTop">Find out what she's worth <span aria-hidden="true">→</span></a>
     <a class="howtoLink" href="#how-to-use" id="howToUseLink">Directions on how to use <span aria-hidden="true">↓</span></a>
     <div class="meta">
-      <span><i>✓</i>About 60 seconds</span>
+      <span><i>✓</i>4 short steps</span>
       <span><i>✓</i>No obligation</span>
       <span><i>✓</i>Comparable listings + broker review</span>
     </div>
@@ -627,126 +686,116 @@ source: Client
   </div>
 </section>
 
-<!-- ══════════ QUIZ ══════════ -->
+<!-- ══════════ STEP TOP (4 step form) ══════════ -->
+<div class="steptop"><img class="logo" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="66" height="66"></div>
+
+<!-- ══════════ 4 STEP FORM ══════════ -->
 <div id="quizWrap">
   <div class="wrap">
-    <div class="progress" id="bar"><i id="fill"></i></div>
-    <div class="step" id="stepTxt"></div>
+    <div class="progress on" id="bar"><i id="fill"></i></div>
+    <div class="step" id="stepTxt" aria-live="off"></div>
 
-    <!-- intro -->
-    <section class="screen on" id="s-intro">
-      <h2 style="margin-top:22px">Let's find out what she's worth.</h2>
-      <p class="sub">7 quick questions — about 60 seconds.</p>
-      <button class="btn" id="start">Start <span aria-hidden="true">→</span></button>
-      <p class="trust">No obligation. No spam. <b>Your info stays with Gray Yachts.</b></p>
-    </section>
-
-    <!-- questions -->
-    <section class="screen" id="s-quiz">
-      <h2 class="q" id="qText"></h2>
-      <div class="opts" id="qOpts"></div>
-      <div class="chips" id="qChips" style="display:none"></div>
-      <div class="err" id="qChipsErr">Please choose a brand, or Other.</div>
-      <div class="field" id="comboOtherWrap" style="display:none">
-        <label for="comboOther">Which brand? <span class="req">*</span></label>
-        <input id="comboOther" type="text" maxlength="200" autocomplete="off" aria-describedby="comboOtherErr">
-        <div class="err" id="comboOtherErr">Please enter the brand.</div>
-      </div>
-      <div id="qInputWrap" style="display:none">
+    <!-- step 1: your boat -->
+    <section class="screen on" id="s-boat" aria-labelledby="boatTitle">
+      <h2 class="q" id="boatTitle" tabindex="-1">Your boat</h2>
+      <p class="hint">Type it the way you know it.</p>
+      <form id="boatForm" novalidate>
         <div class="field">
-          <input id="qInput" type="text" autocomplete="off" aria-labelledby="qText" aria-describedby="qErr">
-          <div class="err" id="qErr">Please fill this in.</div>
+          <label for="boatBrand">Brand</label>
+          <input id="boatBrand" type="text" maxlength="80" autocomplete="off" autocapitalize="words" placeholder="For example, Sea Ray" aria-describedby="e-brand">
+          <div class="err" role="alert" id="e-brand">Please enter the brand.</div>
         </div>
-        <button class="btn" id="qNext">Continue <span aria-hidden="true">→</span></button>
-      </div>
-      <div id="priceTyped" style="display:none;margin-top:18px">
-        <div class="orline"><span>or</span></div>
-        <div class="field" style="margin-top:14px">
-          <label for="priceInput">Enter a specific price <span style="font-weight:400">(optional)</span></label>
-          <input id="priceInput" type="text" inputmode="numeric" autocomplete="off" placeholder="$ e.g. 285,000" aria-describedby="priceErr">
-          <div class="err" id="priceErr">Enter a price, or choose a range above.</div>
+        <div class="field">
+          <label for="boatModel">Model</label>
+          <input id="boatModel" type="text" maxlength="120" autocomplete="off" placeholder="For example, Sundancer 350" aria-describedby="e-brand">
+
         </div>
-        <button class="btn" id="priceNext">Continue <span aria-hidden="true">→</span></button>
-      </div>
-      <button class="back" id="back"><span aria-hidden="true">←</span> Back</button>
+        <div class="field">
+          <label for="boatYear">Year <span class="optional">(optional)</span></label>
+          <input id="boatYear" type="text" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="For example, 2021">
+        </div>
+        <button class="btn" type="submit">Continue <span aria-hidden="true">→</span></button>
+      </form>
     </section>
 
-    <!-- gate -->
-    <section class="screen" id="s-gate">
-      <div class="tick" aria-hidden="true">✓</div>
-      <h2>Last step &#8212; where should I send it?</h2>
-      <p class="sub">We&#8217;ll check current U.S. asking-price comparables, prioritizing the Northwest. If there are enough relevant listings, your reply will include a preliminary range and report. I&#8217;ll review the details with you.</p>
-      <dl class="recap" id="recap"></dl>
+    <!-- step 2: engine hours -->
+    <section class="screen" id="s-hours" aria-labelledby="hoursTitle">
+      <h2 class="q" id="hoursTitle" tabindex="-1">Engine hours</h2>
+      <p class="hint">About how many hours are on the engine?</p>
+      <form id="hoursForm" novalidate>
+        <div class="field">
+          <label for="hoursInput">Engine hours</label>
+          <input id="hoursInput" type="text" inputmode="numeric" maxlength="40" autocomplete="off" placeholder="For example, 650">
+        </div>
+        <button class="btn" type="submit" style="margin-top:22px">Continue <span aria-hidden="true">→</span></button>
+      </form>
+      <button class="back on" type="button" id="backHours"><span aria-hidden="true">←</span> Back</button>
+    </section>
+
+    <!-- step 3: photos -->
+    <section class="screen" id="s-photos" aria-labelledby="photosTitle">
+      <h2 class="q" id="photosTitle" tabindex="-1">Photos of your boat</h2>
+      <div class="rec"><svg class="cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg><span>Highly recommend uploading pictures to get accurate quotes and comps</span></div>
+      <div class="drop" id="drop" role="button" tabindex="0" aria-describedby="dropHint" aria-controls="shots">
+        <div class="plus" aria-hidden="true">+</div>
+        <div class="dropTitle">Add photos</div>
+        <div class="dropHint" id="dropHint">Up to 10 photos. Exterior, helm and salon help the most.</div>
+      </div>
+      <input id="photos" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple class="hp" tabindex="-1" aria-hidden="true">
+      <div class="shots" id="shots"></div>
+      <div class="shotBusy" id="shotBusy" role="status" hidden>Preparing photos&#8230;</div>
+      <div class="err" role="alert" id="e-photos"></div>
+      <div class="count" id="shotCount" role="status" hidden></div>
+      <div class="btnrow" style="margin-top:18px">
+        <button class="btn" type="button" id="photosNext">Continue <span aria-hidden="true">→</span></button>
+        <button class="btn ghost" type="button" id="photosSkip">Skip for now</button>
+      </div>
+      <button class="back on" type="button" id="backPhotos"><span aria-hidden="true">←</span> Back</button>
+    </section>
+
+    <!-- step 4: contact -->
+    <section class="screen" id="s-gate" aria-labelledby="gateTitle">
+      <h2 class="q" id="gateTitle" tabindex="-1">Where should I send it?</h2>
+      <div class="summary" id="summary"></div>
       <form id="form" novalidate>
         <div class="field" id="f-name">
           <label for="fname">Name <span class="req">*</span></label>
-          <input id="fname" type="text" autocomplete="name" placeholder="Connor Gray" required>
-          <div class="err" id="e-fname">Please enter your name.</div>
+          <input id="fname" type="text" autocomplete="name" placeholder="Full name" required aria-describedby="e-fname">
+          <div class="err" role="alert" id="e-fname">Please enter your name.</div>
         </div>
         <div class="field" id="f-email">
           <label for="email">Email <span class="req">*</span></label>
-          <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+          <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required aria-describedby="e-email">
           <div class="err" role="alert" id="e-email">Please enter a valid email address.</div>
         </div>
         <div class="field" id="f-phone">
           <label for="phone">Phone <span class="req">*</span></label>
-          <input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134" required>
+          <input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134" required aria-describedby="e-phone">
           <div class="err" role="alert" id="e-phone">Please enter a phone number.</div>
         </div>
         <div class="field" id="f-location">
-          <label for="location">Where is the boat kept? <span style="color:var(--muted);font-weight:400">(optional)</span></label>
-          <input id="location" type="text" maxlength="200" autocomplete="off" placeholder="City and state, e.g. Seattle, WA (optional)">
+          <label for="location">Where is the boat kept? <span class="optional">(optional)</span></label>
+          <input id="location" type="text" maxlength="200" autocomplete="off" placeholder="City and state, e.g. Seattle, WA">
         </div>
-        <div class="field" id="f-listing">
-          <label for="existing_listing_url">Already listed? Paste the listing link <span style="color:var(--muted);font-weight:400">(optional)</span></label>
-          <input id="existing_listing_url" type="url" maxlength="2000" autocomplete="off" placeholder="Paste the listing link" aria-describedby="e-listing">
-          <div class="err" role="alert" id="e-listing">Enter a public listing link, or leave this blank.</div>
-        </div>
-        <div class="field" id="f-photos">
-          <label for="photos">Photos of your yacht <span style="color:var(--muted);font-weight:400">(optional, up to 10)</span></label>
-          <div class="drop" id="drop" role="button" tabindex="0"
-               aria-describedby="dropHint" aria-controls="shots">
-            <div class="dropTitle">Add photos</div>
-            <div class="dropHint" id="dropHint">
-              Send up to 10 photos and I&#8217;ll put together a full market comp
-              rather than just a range. Exterior profile, helm and salon tell me
-              the most.
-            </div>
-          </div>
-          <input id="photos" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple class="hp" tabindex="-1">
-          <div class="shots" id="shots"></div>
-          <div class="shotBusy" id="shotBusy" hidden>Preparing photos&#8230;</div>
-          <div class="err" role="alert" id="e-photos"></div>
-        </div>
-        <label class="trust" id="f-sms" style="display:flex;gap:10px;align-items:flex-start;text-align:left;margin:16px 0">
-          <input id="sms-opt-in" type="checkbox" style="width:18px;height:18px;flex:none;margin-top:3px">
+        <label class="sms" id="f-sms" for="sms-opt-in">
+          <input id="sms-opt-in" type="checkbox">
           <span>Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.</span>
-        </label>
-        <div class="field" id="f-faq-question">
-          <label for="faq_question">Anything you&#8217;d like to ask us? <span style="color:var(--muted);font-weight:400">(optional)</span></label>
-          <textarea id="faq_question" maxlength="1000" placeholder="Ask away"></textarea>
-          <div class="count" id="faqCount">0 / 1,000</div>
-        </div>
-        <label class="consent" id="f-faq-consent" for="faq-consent">
-          <input id="faq-consent" type="checkbox">
-          <span>Yes, you may use my question to help future clients.
-          <small>Optional. Your name and details are never shown.</small></span>
         </label>
         <input class="hp" id="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
         <button class="btn" id="submit" type="submit">Send My Valuation <span aria-hidden="true">→</span></button>
         <div class="err" role="alert" id="e-form" style="text-align:center;margin-top:12px">Something went wrong. Please try again.</div>
       </form>
       <p class="trust">Gray Yachts will contact you by email or phone about your valuation. Text messages are optional above. No obligation. See our <a href="/privacy">privacy policy</a>. <b>Your info stays with Gray Yachts.</b></p>
-      <button class="back on" id="back2"><span aria-hidden="true">←</span> Back</button>
+      <button class="back on" type="button" id="back2"><span aria-hidden="true">←</span> Back</button>
     </section>
 
     <!-- done -->
-    <section class="screen" id="s-done">
+    <section class="screen" id="s-done" aria-labelledby="doneTitle">
       <div class="tick" aria-hidden="true">✓</div>
-      <h2 id="doneTitle">Thank you — it's on the way.</h2>
-      <p class="sub" id="doneBody"></p>
-      <a class="btn ghost" id="listings" href="https://grayyachts.com" target="_blank" rel="noopener">View current listings →</a>
-      <p class="trust mt">— Connor Gray<br><span style="opacity:.75">Gray Yachts</span></p>
+      <h2 class="q" id="doneTitle" tabindex="-1">Thank you.</h2>
+      <p class="hint" id="doneBody"></p>
+      <a class="btn ghost" id="listings" href="https://grayyachts.com" target="_blank" rel="noopener">View current listings <span aria-hidden="true">→</span></a>
+      <p class="trust" style="margin-top:22px">Connor Gray<br><span style="opacity:.75">Gray Yachts</span></p>
     </section>
   </div>
 </div>
@@ -757,8 +806,8 @@ source: Client
     <p class="eyebrow">How it works</p>
     <h2 tabindex="-1" id="howToUseHeading">How to use this page</h2>
     <ol class="htuSteps">
-      <li>Answer the <a href="#quizWrap">7 quick questions</a> above &#8212; about 60 seconds.</li>
-      <li>On the last step, add your contact details so I know where to send your valuation. You can add photos of your yacht there too (optional).</li>
+      <li>Fill in the <a href="#quizWrap">4 short steps</a> above: your boat, engine hours, photos and your contact details.</li>
+      <li>On the photos step you can add pictures of your boat, or skip it. Photos are optional.</li>
       <li>I&#8217;ll check current comparable listings and email you your valuation, with a preliminary asking-price range when there are enough of them.</li>
     </ol>
   </div>
@@ -767,9 +816,9 @@ source: Client
 <footer>
   <img class="footmark" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="54" height="54" loading="lazy">
   Gray Yachts &nbsp;·&nbsp; Seattle, Washington<br>
-  Licensed yacht brokerage · Member, Northwest Yacht Brokers Association<br>
+  <span class="footextra">Licensed yacht brokerage · Member, Northwest Yacht Brokers Association<br>
   © <span id="yr"></span> Gray Yachts &nbsp;·&nbsp;
-  <a href="https://grayyachts.com/privacy" target="_blank" rel="noopener">Privacy</a><br>
+  <a href="https://grayyachts.com/privacy" target="_blank" rel="noopener">Privacy</a><br></span>
   <span style="opacity:.7">Valuations are broker estimates based on comparable sales, not survey appraisals.</span>
 </footer>
 
@@ -799,28 +848,19 @@ const CONFIG = {
 };
 /* ═══════════════════════════════════════════════════════════════════════ */
 
-const QUESTIONS = [
-  { key:'intent', q:'Where are you in the process?',
-    opts:['Ready to list now','Seriously considering','Curious what she\u2019s worth'] },
-  { key:'timeframe', q:'When are you looking to sell?',
-    opts:['As soon as possible','Within 3 months','Within 6 months','Within 12 months'] },
-  { key:'length', q:'How big is she?',
-    opts:["Under 40'","40 – 50'","50 – 65'","65 – 80'","80' and up"] },
-  { key:'vessel', q:'Tell us about her', combo:true, keys:['brand','year_make_model'], chips:[
-      'Grand Banks','Bayliner','Sea Ray','Nordhavn','Ocean Alexander','Beneteau',
-      'Catalina','Carver','Boston Whaler','Ranger Tugs','Meridian','Other'],
-    ymmPlaceholder:'e.g. 2018 Grand Banks 42 Heritage' },
-  { key:'engine_hours', q:'How many engine hours?',
-    opts:['Under 500','500 – 1,000','1,000 – 2,000','2,000 – 3,500','Over 3,500','Not sure'] },
-  { key:'condition', q:'What condition is she in?',
-    opts:['New','Like new','Used','Needs a lot of work'] },
-  { key:'price_goal', q:'What price are you hoping to get?', priceGoal:true,
-    opts:['Under $100,000','$100,000 – $250,000','$250,000 – $500,000','$500,000 – $1 million','$1 million – $2.5 million','$2.5 million and up','Not sure yet'] }
-];
-
+/* ---------- 4 step form ----------
+   Step 1 Your boat (Brand, Model, Year), step 2 Engine hours, step 3 Photos,
+   step 4 contact. Answers live in memory and in sessionStorage so Back and a
+   reload keep them. Photos stay in memory only (they are sent with the final
+   submit, as before). The ad tag capture above is unchanged. */
+const STEPS = ['s-boat', 's-hours', 's-photos', 's-gate'];
+const STEP_HEADINGS = { 's-boat':'boatTitle', 's-hours':'hoursTitle', 's-photos':'photosTitle', 's-gate':'gateTitle', 's-done':'doneTitle' };
+const DRAFT_KEY = 'gy_sell_draft';
 const $ = id => document.getElementById(id);
 const answers = {};
-let idx = 0;
+let step = 0;
+let started = false;
+let gateViewReported = false;
 
 /* ---------- pixel ---------- */
 function pixel(ev,p){ if(window.fbq) fbq('track',ev,p||{}); }
@@ -1038,193 +1078,133 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 /* ---------- screens ---------- */
+function reduceMotion(){ return matchMedia('(prefers-reduced-motion:reduce)').matches; }
 function show(id){
-  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));
+  document.querySelectorAll('#quizWrap .screen').forEach(s=>s.classList.remove('on'));
   $(id).classList.add('on');
 }
 function setProgress(n){
-  const total=QUESTIONS.length+1, pct=Math.round((n/total)*100);
-  $('fill').style.width=pct+'%';
-  $('bar').classList.toggle('on',n>0);
-  $('stepTxt').textContent = n>0&&n<=QUESTIONS.length ? `Question ${n} of ${QUESTIONS.length}`
-                           : n>QUESTIONS.length ? 'Last step' : '';
+  $('fill').style.width=Math.round((n/STEPS.length)*100)+'%';
+  $('stepTxt').textContent = n>0 ? 'Step '+n+' of '+STEPS.length : '';
 }
-function scrollQuiz(){ $('quizWrap').scrollIntoView({behavior:'smooth',block:'start'}); }
+function scrollQuiz(){ window.scrollTo({top:0,behavior:reduceMotion()?'auto':'smooth'}); }
+function focusHeading(id){
+  const h=$(STEP_HEADINGS[id]);
+  if(h) h.focus({preventScroll:true});
+}
+
+/* ---------- draft (answers survive Back and reload) ---------- */
+const DRAFT_FIELDS = { boatBrand:'brand', boatModel:'model', boatYear:'year', hoursInput:'hours',
+  fname:'name', email:'email', phone:'phone', location:'location' };
+function saveDraft(){
+  if(!started) return;
+  try{
+    const fields={};
+    for(const id of Object.keys(DRAFT_FIELDS)) fields[id]=$(id).value;
+    fields.sms=$('sms-opt-in').checked;
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({started:true, step, fields}));
+  }catch(e){ /* storage blocked: answers still live in the page */ }
+}
+function clearDraft(){ try{ sessionStorage.removeItem(DRAFT_KEY); }catch(e){} }
+function readDraft(){
+  try{ const d=JSON.parse(sessionStorage.getItem(DRAFT_KEY)||'null'); return d && d.started ? d : null; }
+  catch(e){ return null; }
+}
+
+/* ---------- step flow ---------- */
+function renderStep(focus){
+  const id=STEPS[step];
+  document.body.classList.add('inSteps');
+  show(id);
+  setProgress(step+1);
+  $('bar').classList.add('on');
+  if(id==='s-photos') renderShots();
+  if(id==='s-gate'){
+    renderSummary();
+    /* Same event the old contact step fired when it opened, once per page. */
+    if(!gateViewReported && focus!==false){ gateViewReported=true; pixel('ViewContent',{content_name:'valuation_gate'}); }
+  }
+  if(focus){ scrollQuiz(); focusHeading(id); }
+  saveDraft();
+}
+function goTo(n){
+  step=Math.max(0, Math.min(STEPS.length-1, n));
+  renderStep(true);
+}
+
+function beginQuiz(){
+  started=true;
+  step=0;
+  renderStep(true);
+  pixel('ViewContent',{content_name:'valuation_quiz_start'});
+}
+$('startTop').onclick = e => { e.preventDefault(); beginQuiz(); };
+
+function setErr(inputId, errId, bad){
+  $(errId).classList.toggle('on', bad);
+  if(bad) $(inputId).setAttribute('aria-invalid','true'); else $(inputId).removeAttribute('aria-invalid');
+}
+
+$('boatForm').addEventListener('submit', e=>{
+  e.preventDefault();
+  const brand=squash($('boatBrand').value), model=squash($('boatModel').value);
+  // Brand or Model is enough to continue; Year is optional.
+  const missing = !brand && !model;
+  setErr('boatBrand','e-brand', missing);
+  if(missing) $('boatModel').setAttribute('aria-invalid','true'); else $('boatModel').removeAttribute('aria-invalid');
+  if(missing){
+    $('e-brand').textContent='Please enter the brand or the model.';
+    const el=$('boatBrand'); el.focus(); el.scrollIntoView({block:'center',behavior:reduceMotion()?'auto':'smooth'});
+    return;
+  }
+  syncBoat();
+  goTo(1);
+});
+for(const id of ['boatBrand','boatModel']){
+  $(id).addEventListener('input',()=>{ setErr('boatBrand','e-brand',false); $('boatModel').removeAttribute('aria-invalid'); saveDraft(); });
+}
+$('boatYear').addEventListener('input', saveDraft);
+
+$('hoursForm').addEventListener('submit', e=>{
+  e.preventDefault();
+  answers.engine_hours=normalizeHours($('hoursInput').value);
+  goTo(2);
+});
+$('hoursInput').addEventListener('input', saveDraft);
+
+$('photosNext').onclick = () => goTo(3);
+$('photosSkip').onclick = () => goTo(3);
+
+$('backHours').onclick = () => goTo(0);
+$('backPhotos').onclick = () => goTo(1);
+$('back2').onclick = () => goTo(2);
 
 /* Top "Directions on how to use" link: scrolls to the bottom section and
    moves focus to its heading (tabindex="-1") for keyboard/screen-reader
    users, instead of relying on the href jump alone. */
+/* Links that point at the form start it, since the form area is hidden on
+   the landing view until the seller begins. */
+document.querySelectorAll('a[href="#quizWrap"]').forEach(a=>{
+  if(a.id==='startTop') return;
+  a.addEventListener('click', e => { e.preventDefault(); beginQuiz(); });
+});
+
 $('howToUseLink').onclick = e => {
   e.preventDefault();
-  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  $('how-to-use').scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block:'start'});
+  $('how-to-use').scrollIntoView({behavior: reduceMotion() ? 'auto' : 'smooth', block:'start'});
   $('howToUseHeading').focus({preventScroll:true});
 };
 
-function render(){
-  const cur=QUESTIONS[idx];
-  $('qText').textContent=cur.q;
-  $('qOpts').innerHTML=''; $('qChips').innerHTML='';
-  $('qOpts').style.display='none'; $('qChips').style.display='none'; $('qInputWrap').style.display='none';
-  $('comboOtherWrap').style.display='none'; $('qChipsErr').classList.remove('on');
-  $('back').classList.toggle('on',idx>0);
-  setProgress(idx+1);
-
-  $('priceTyped').style.display = cur.priceGoal ? 'block' : 'none';
-  if(cur.priceGoal){
-    $('priceErr').classList.remove('on');
-    $('priceInput').removeAttribute('aria-invalid');
-    $('priceInput').value = answers.price_goal_kind==='typed' ? String(answers.price_goal||'').replace(/^\$/,'') : '';
-  }
-
-  if(cur.combo){
-    $('qChips').style.display='grid';
-    renderComboChips(cur);
-    $('qInputWrap').style.display='block';
-    const el=$('qInput');
-    el.type='text'; el.maxLength=200; el.placeholder=cur.ymmPlaceholder||'';
-    el.value=answers[cur.keys[1]]||'';
-    el.removeAttribute('aria-invalid');
-    $('qNext').textContent='Continue';
-    el.setAttribute('aria-label','Year, make and model'); el.removeAttribute('aria-labelledby');
-    $('qErr').textContent='Please enter year, make & model.'; $('qErr').classList.remove('on');
-  } else {
-    $('qOpts').style.display='flex';
-    cur.opts.forEach(text=>{
-      const b=document.createElement('button');
-      b.type='button'; b.className='opt'+(answers[cur.key]===text?' sel':'');
-      b.innerHTML='<span class="dot"></span><span>'+esc(text)+'</span>';
-      b.onclick=()=>{
-        answers[cur.key]=text;
-        if(cur.priceGoal){
-          answers.price_goal_kind = text==='Not sure yet' ? 'not_sure' : 'band';
-          answers.price_goal_amount = null;
-          $('priceInput').value=''; $('priceErr').classList.remove('on'); $('priceInput').removeAttribute('aria-invalid');
-        }
-        b.classList.add('sel'); setTimeout(next,190);
-      };
-      $('qOpts').appendChild(b);
-    });
-  }
+function renderSummary(){
+  const b=syncBoat();
+  const rows=[];
+  if(b.yearMakeModel) rows.push('<div><span>Boat </span><b>'+esc(b.yearMakeModel)+'</b></div>');
+  const hrs=normalizeHours($('hoursInput').value);
+  if(hrs) rows.push('<div><span>Engine hours </span><b>'+esc(hrs)+'</b></div>');
+  if(shots.length) rows.push('<div><span>Photos </span><b>'+shots.length+' added</b></div>');
+  $('summary').innerHTML=rows.join('');
+  $('summary').hidden = rows.length===0;
 }
-/* Combined brand+year/make/model step: chips never auto-advance here —
-   selecting 'Other' reveals a free-text brand field alongside the
-   always-visible year/make/model input, and a single Continue validates both. */
-function renderComboChips(cur){
-  const wrap=$('qChips'); wrap.innerHTML='';
-  const brandVal=answers[cur.keys[0]]||'';
-  const isOther=brandVal && !cur.chips.includes(brandVal);
-  cur.chips.forEach(text=>{
-    const b=document.createElement('button');
-    b.type='button';
-    const selected = text==='Other' ? isOther : brandVal===text;
-    b.className='chip'+(selected?' sel':''); b.textContent=text;
-    b.onclick=()=>{
-      wrap.querySelectorAll('.chip').forEach(c=>c.classList.remove('sel'));
-      b.classList.add('sel');
-      $('qChipsErr').classList.remove('on');
-      if(text==='Other'){
-        $('comboOtherWrap').style.display='block';
-        setTimeout(()=>$('comboOther').focus(),80);
-      } else {
-        $('comboOtherWrap').style.display='none'; $('comboOther').value='';
-        $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid');
-      }
-    };
-    wrap.appendChild(b);
-  });
-  if(isOther){ $('comboOtherWrap').style.display='block'; $('comboOther').value=brandVal; }
-  else { $('comboOther').value=''; }
-  $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid');
-}
-function next(){ if(idx<QUESTIONS.length-1){ idx++; render(); } else { gate(); } }
-
-function gate(){
-  setProgress(QUESTIONS.length+1);
-  const dl=$('recap'); dl.innerHTML='';
-  QUESTIONS.forEach(q=>{
-    if(q.combo){
-      if(answers[q.keys[0]]) dl.insertAdjacentHTML('beforeend',
-        `<dt>What brand is she</dt><dd>${esc(answers[q.keys[0]])}</dd>`);
-      if(answers[q.keys[1]]) dl.insertAdjacentHTML('beforeend',
-        `<dt>Year, make &amp; model</dt><dd>${esc(answers[q.keys[1]])}</dd>`);
-      return;
-    }
-    if(answers[q.key]) dl.insertAdjacentHTML('beforeend',
-      `<dt>${esc(q.q.replace(/\?$/,''))}</dt><dd>${esc(answers[q.key])}</dd>`);
-  });
-  show('s-gate'); scrollQuiz();
-  pixel('ViewContent',{content_name:'valuation_gate'});
-}
-
-/* ---------- events ---------- */
-function beginQuiz(){
-  show('s-quiz'); idx=0; render(); scrollQuiz();
-  pixel('ViewContent',{content_name:'valuation_quiz_start'});
-}
-$('start').onclick = beginQuiz;
-$('startTop').onclick = e => { e.preventDefault(); beginQuiz(); };
-
-$('qNext').onclick = () => {
-  const cur=QUESTIONS[idx];
-  if(!cur.combo) return;
-  const selectedChip=$('qChips').querySelector('.chip.sel');
-  const ymmEl=$('qInput'), ymmVal=ymmEl.value.trim();
-  let ok=true;
-  if(!selectedChip){ $('qChipsErr').classList.add('on'); ok=false; }
-  else { $('qChipsErr').classList.remove('on'); }
-  let brandVal='';
-  if(selectedChip && selectedChip.textContent==='Other'){
-    brandVal=$('comboOther').value.trim();
-    if(brandVal.length<2){ $('comboOtherErr').classList.add('on'); $('comboOther').setAttribute('aria-invalid','true'); ok=false; }
-    else { $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid'); }
-  } else if(selectedChip){
-    brandVal=selectedChip.textContent;
-  }
-  if(ymmVal.length<2){ $('qErr').classList.add('on'); ymmEl.setAttribute('aria-invalid','true'); ok=false; }
-  else { $('qErr').classList.remove('on'); ymmEl.removeAttribute('aria-invalid'); }
-  if(!ok) return;
-  answers[cur.keys[0]]=brandVal; answers[cur.keys[1]]=ymmVal;
-  next();
-};
-$('qInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); $('qNext').click(); }});
-$('qInput').addEventListener('input',()=>{ $('qErr').classList.remove('on'); $('qInput').removeAttribute('aria-invalid'); });
-$('comboOther').addEventListener('input',()=>{ $('comboOtherErr').classList.remove('on'); $('comboOther').removeAttribute('aria-invalid'); });
-$('comboOther').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); $('qNext').click(); }});
-
-/* Price-goal step: typed amount accepts "$", commas, spaces and a trailing
-   k/K (thousands) or m/M (millions) suffix, e.g. "285k" or "1.2m". */
-function parsePriceGoal(raw){
-  let s=String(raw||'').trim();
-  if(!s) return null;
-  s=s.replace(/[$,\s]/g,'');
-  let mult=1;
-  if(/m$/i.test(s)){ mult=1e6; s=s.slice(0,-1); }
-  else if(/k$/i.test(s)){ mult=1e3; s=s.slice(0,-1); }
-  if(!/^\d+(\.\d+)?$/.test(s)) return null;
-  const n=Math.round(parseFloat(s)*mult);
-  if(!Number.isFinite(n)||n<1000||n>1000000000) return null;
-  return n;
-}
-function submitPriceGoal(){
-  const amount=parsePriceGoal($('priceInput').value);
-  if(amount==null){
-    $('priceErr').classList.add('on'); $('priceInput').setAttribute('aria-invalid','true');
-    return;
-  }
-  $('priceErr').classList.remove('on'); $('priceInput').removeAttribute('aria-invalid');
-  answers.price_goal='$'+amount.toLocaleString('en-US');
-  answers.price_goal_kind='typed'; answers.price_goal_amount=amount;
-  next();
-}
-$('priceNext').onclick = submitPriceGoal;
-$('priceInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); submitPriceGoal(); }});
-$('priceInput').addEventListener('input',()=>{ $('priceErr').classList.remove('on'); $('priceInput').removeAttribute('aria-invalid'); });
-
-$('back').onclick = () => {
-  if(idx>0){ idx--; render(); } else { show('s-intro'); setProgress(0); }
-};
-$('back2').onclick = () => { show('s-quiz'); idx=QUESTIONS.length-1; render(); };
 
 /* ---------- photos ----------
    Phone photos run 3-6MB each and the lead is delivered as an email, so ten
@@ -1258,7 +1238,20 @@ function renderShots(){
     cell.append(img, del);
     wrap.appendChild(cell);
   });
-  $('drop').style.display = shots.length >= MAX_SHOTS ? 'none' : '';
+  if(shots.length && shots.length < MAX_SHOTS){
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'shot add';
+    add.textContent = '+ Add more';
+    add.onclick = () => $('photos').click();
+    wrap.appendChild(add);
+  }
+  const has = shots.length > 0;
+  $('drop').style.display = has ? 'none' : '';
+  $('photosSkip').hidden = has;
+  const count = $('shotCount');
+  count.hidden = !has;
+  count.textContent = has ? shots.length + ' of ' + MAX_SHOTS + ' photos added' : '';
 }
 
 /* Draw through a canvas to strip EXIF orientation quirks and cut the payload. */
@@ -1314,11 +1307,11 @@ async function addFiles(list){
       shots.push({ filename: 'yacht-' + (shots.length+1) + '.jpg', ...out });
     }catch{
       problems.push(heic
-        ? 'This browser can’t read HEIC photos — on iPhone, choose “Most Compatible” or upload from Photos.'
+        ? 'This browser can’t read HEIC photos. On iPhone, choose “Most Compatible” or upload from Photos.'
         : 'Could not read “' + f.name + '”. A JPEG or PNG works best.');
     }
   }
-  if(skipped) problems.push(skipped + ' not added — ' + MAX_SHOTS + ' photos maximum.');
+  if(skipped) problems.push(skipped + ' not added, ' + MAX_SHOTS + ' photos maximum.');
   busyEl.hidden = true;
   shotErr(problems.join(' '));
   renderShots();
@@ -1340,11 +1333,65 @@ function wireDropZone(dropId, inputId){
 }
 wireDropZone('drop', 'photos');
 
-$('faq_question').addEventListener('input', () => {
-  $('faqCount').textContent = `${$('faq_question').value.length} / 1,000`;
-});
 
 /* ---------- submit ---------- */
+/* ---------- boat text ----------
+   year_make_model stays one string like "2021 Sea Ray Sundancer 350", the
+   same shape the old single box produced, so the comps parsers still read the
+   year from the front and the brand from the next words. */
+const squash = s => String(s||'').replace(/\s+/g,' ').trim();
+function normYear(raw){
+  const s=squash(raw);
+  let m=/\b((?:19|20)\d{2})\b/.exec(s);
+  if(m) return m[1];
+  m=/^'?(\d{2})$/.exec(s);
+  if(m){ const n=Number(m[1]); return String(n>30 ? 1900+n : 2000+n); }
+  return '';
+}
+function startsWithWords(text, prefix){
+  const t=text.toLowerCase(), p=prefix.toLowerCase();
+  return !!p && (t===p || t.startsWith(p+' '));
+}
+function buildBoat(brandRaw, modelRaw, yearRaw){
+  let brand=squash(brandRaw), model=squash(modelRaw);
+  let year=normYear(yearRaw);
+  // A year typed into the model or brand box ("2021 Sundancer 350") still counts.
+  for(const key of ['model','brand']){
+    const v = key==='model' ? model : brand;
+    const m=/^((?:19|20)\d{2})\s+(.+)$/.exec(v);
+    if(m){ if(!year) year=m[1]; if(key==='model') model=m[2]; else brand=m[2]; }
+  }
+  // "Brand: Sea Ray, Model: Sea Ray Sundancer 350" must not become "Sea Ray Sea Ray ...".
+  if(brand && startsWithWords(model, brand)) model=model.slice(brand.length).trim() || model;
+  // Model left blank but the brand box holds the whole boat ("Sea Ray Sundancer 350").
+  const boat=[brand, model && !startsWithWords(brand, model) ? model : ''].filter(Boolean).join(' ');
+  const yearMakeModel=[year, boat].filter(Boolean).join(' ');
+  return { brand, model, year, yearMakeModel };
+}
+function syncBoat(){
+  const b=buildBoat($('boatBrand').value, $('boatModel').value, $('boatYear').value);
+  answers.brand=b.brand;
+  answers.year_make_model=b.yearMakeModel;
+  return b;
+}
+
+/* ---------- engine hours ----------
+   Blank stays empty (null). Only an unambiguous whole number, optionally with
+   proper thousands commas and an hours word, is rewritten (commas and the
+   hours word removed). Everything else, including decimals, dotted groups,
+   two numbers and words such as "about 900", stays exactly as typed, trimmed,
+   so a seller is never blocked over format. */
+function normalizeHours(raw){
+  const s=squash(raw);
+  if(!s) return null;
+  /* Only an unambiguous whole number is rewritten: digits, or proper thousands
+     commas, optionally followed by an hours word. Decimals, dotted groups,
+     two numbers and words such as "about 900" stay exactly as typed. */
+  const m=/^(\d{1,3}(?:,\d{3})+|\d+)(?:\s*(?:h|hr|hrs|hour|hours)\.?)?$/i.exec(s);
+  if(m) return m[1].replace(/,/g,'');
+  return s;
+}
+
 let googleLeadReported = false;
 function reportAcceptedValuation(){
   // Only the successful API response calls this. Never send contact details.
@@ -1367,39 +1414,32 @@ $('form').addEventListener('submit', async e=>{
     && !/^[01]/.test(digits)                 // NANP area code can't start 0 or 1
     && !/^\d{3}[01]/.test(digits);           // nor can the exchange
   const locationVal=$('location').value.trim();
-  const listingVal=$('existing_listing_url').value.trim();
-  let okListing=true;
-  if(listingVal){
-    try{
-      const u=new URL(/^https?:\/\//i.test(listingVal)?listingVal:'https://'+listingVal);
-      if(!['https:','http:'].includes(u.protocol)||u.username||u.password||!u.hostname.includes('.')) throw Error();
-    }catch{ okListing=false; }
-  }
   $('e-fname').classList.toggle('on',!name); $('fname').setAttribute('aria-invalid',!name);
   $('e-email').classList.toggle('on',!okEmail); $('email').setAttribute('aria-invalid',!okEmail);
   $('e-phone').classList.toggle('on',!okPhone); $('phone').setAttribute('aria-invalid',!okPhone);
-  $('e-listing').classList.toggle('on',!okListing); $('existing_listing_url').setAttribute('aria-invalid',!okListing);
-  if(!name||!okEmail||!okPhone||!okListing){
+  if(!name||!okEmail||!okPhone){
     /* focus the first invalid field so keyboard and screen-reader users are
        taken to the problem instead of being silently rejected */
-    const first = !name ? 'fname' : (!okEmail ? 'email' : (!okPhone ? 'phone' : 'existing_listing_url'));
-    const el=$(first); el.focus(); el.scrollIntoView({block:'center',behavior:'smooth'});
+    const first = !name ? 'fname' : (!okEmail ? 'email' : 'phone');
+    const el=$(first); el.focus(); el.scrollIntoView({block:'center',behavior:reduceMotion()?'auto':'smooth'});
     return;
   }
-  answers.location=locationVal; answers.existing_listing_url=listingVal;
+  answers.location=locationVal;
   if($('hp').value) return;
-
-  const faqQuestion = $('faq_question').value.trim().slice(0,1000);
-  const faqConsent = Boolean($('faq-consent').checked && faqQuestion);
-
-  const btn=$('submit'); btn.disabled=true;
+  const btn=$('submit');
+  if(btn.disabled) return;   /* double submit protection */
+  btn.disabled=true;
   btn.textContent = shots.length ? 'Uploading photos…' : 'Sending…';
   $('e-form').classList.remove('on');
+  /* Rebuild the boat text and hours from the boxes at send time, so a seller
+     who went Back and edited still sends what the boxes show. */
+  const boat=syncBoat();
+  answers.engine_hours=normalizeHours($('hoursInput').value);
+  if(!answers.brand) delete answers.brand;
   const payload={
-    _subject:`New Gray Yachts valuation lead — ${name} (${answers.year_make_model||answers.brand||'vessel'})`,
+    _subject:`New Gray Yachts valuation lead for ${name} (${boat.yearMakeModel||answers.brand||'vessel'})`,
     name, email, phone, ...answers, ...attribution, submitted_at:new Date().toISOString(),
     sms_opt_in:$('sms-opt-in').checked, sms_consent_version:'valuation-inquiry-sms-2026-10-18',
-    faq_question: faqQuestion, faq_consent: faqConsent, faq_consent_version:'faq-question-2026-12-09',
     photos: shots.map(sh => ({ filename: sh.filename, content: sh.b64 }))
   };
   try{
@@ -1420,14 +1460,39 @@ $('form').addEventListener('submit', async e=>{
 });
 function done(name){
   const first=name.split(' ')[0];
-  $('doneTitle').textContent=`Thanks, ${first} — it's on the way.`;
-  $('doneBody').textContent=`Your request for your ${answers.year_make_model||answers.brand||'vessel'} is in. We’ll check current U.S. asking-price comparables, using your boat’s region when provided. Where enough comparable listings are available, your email will include a preliminary asking-price range and report; otherwise, I’ll follow up personally. If you'd rather talk it through, just reply to that email or pick up when I call.`;
+  $('doneTitle').textContent=first ? `Thank you, ${first}.` : 'Thank you.';
+  const boatName=answers.year_make_model||answers.brand||'';
+  const pics=shots.length ? `, with your ${shots.length} photo${shots.length===1?'':'s'}` : '';
+  $('doneBody').textContent=`Your request${boatName ? ' for your '+boatName : ''} is in${pics}. I’ll check current U.S. asking-price comparables. Where enough comparable listings are available, your email will include a preliminary asking-price range and report; otherwise, I’ll follow up personally.`;
+  clearDraft();
+  started=false;
+  document.body.classList.add('inSteps');
   show('s-done'); scrollQuiz(); setProgress(0); $('bar').classList.remove('on'); $('stepTxt').textContent='';
+  focusHeading('s-done');
   pixel('Lead',{content_name:'yacht_valuation',content_category:answers.timeframe||''});
 }
 
 /* ---------- init ---------- */
+/* Track keyboard vs pointer use, so the step heading ring shows only for keyboard users. */
+document.addEventListener('keydown', e => { if(e.key==='Tab' || e.key==='Enter' || e.key===' ') document.body.classList.add('kbNav'); }, true);
+document.addEventListener('pointerdown', () => document.body.classList.remove('kbNav'), true);
+document.addEventListener('mousedown', () => document.body.classList.remove('kbNav'), true);
+document.addEventListener('touchstart', () => document.body.classList.remove('kbNav'), true);
 $('yr').textContent=new Date().getFullYear();
+(function restoreDraft(){
+  const d=readDraft();
+  if(!d) return;
+  const f=d.fields||{};
+  for(const id of Object.keys(DRAFT_FIELDS)) if(typeof f[id]==='string') $(id).value=f[id];
+  $('sms-opt-in').checked = f.sms===true;
+  if(d.started){
+    started=true;
+    step=Math.max(0, Math.min(STEPS.length-1, Number(d.step)||0));
+    renderStep(false);
+  }
+})();
+for(const id of ['fname','email','phone','location']) $(id).addEventListener('input', saveDraft);
+$('sms-opt-in').addEventListener('change', saveDraft);
 $('listings').href=CONFIG.LISTINGS_URL;
 if(!CONFIG.LEAD_ENDPOINT) $('setup').style.display='block';
 if(usingSamples && REVIEWS.length){   /* only warn when sample cards actually render */
