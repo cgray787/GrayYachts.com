@@ -8,13 +8,16 @@
  * for `status = 'new'` and the seller's own photo can appear in the reply.
  *
  * Plain REST on purpose: the Worker already talks to Supabase this way for
- * the newsletter, and it keeps supabase-js out of this route's bundle. Every
- * failure is logged and swallowed — storage must never block the lead email.
+ * the newsletter, and it keeps supabase-js out of this route's bundle. Photo
+ * failures are logged and swallowed; a failed insert throws so the route can
+ * keep the lead another way.
  */
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const BUCKET = "valuation-photos";
+/** `valuation_leads.id` is a uuid; anything else is not a saved row. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type StoredPhoto = { url: string; path: string; bytes: number };
 
@@ -39,11 +42,17 @@ export function storageConfigured(): boolean {
   return Boolean(SUPABASE_URL && SERVICE_KEY);
 }
 
-/** Insert the lead row first so a photo-upload failure still leaves a lead. */
+/**
+ * Insert the lead row first so a photo-upload failure still leaves a lead.
+ *
+ * Returns null only when the database accepted the request and returned no row
+ * or an empty body (its identity trigger dropped a duplicate). Throws when the
+ * lead was not saved: timeout, network error, non-2xx or an unreadable reply.
+ */
 export async function insertLead(input: ValuationLeadInput): Promise<string | null> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/valuation_leads`, {
     method: "POST",
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(8000),
     headers: headers({
       "Content-Type": "application/json",
       Prefer: "return=representation",
@@ -67,11 +76,20 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
     }),
   });
   if (!res.ok) {
-    console.error("[valuation] lead insert failed", res.status, await res.text());
-    return null;
+    // Status only: the response body can quote the seller's details.
+    console.error("[valuation] lead insert failed", res.status);
+    throw new Error("lead insert failed");
   }
-  const rows = (await res.json()) as { id: string }[];
-  return rows[0]?.id ?? null;
+  const text = await res.text();
+  if (!text) return null;
+  const rows: unknown = JSON.parse(text);
+  if (!Array.isArray(rows)) throw new Error("lead insert returned an unexpected reply");
+  if (!rows.length) return null;
+  const id = (rows[0] as { id?: unknown } | null)?.id;
+  if (typeof id !== "string" || !UUID.test(id)) {
+    throw new Error("lead insert returned an unexpected reply");
+  }
+  return id;
 }
 
 /** Upload one base64 JPEG to `valuation-photos/<leadId>/<n>.jpg`; returns its public URL. */
@@ -89,7 +107,7 @@ export async function uploadPhoto(
     body: bytes,
   });
   if (!res.ok) {
-    console.error("[valuation] photo upload failed", res.status, await res.text());
+    console.error("[valuation] photo upload failed", res.status);
     return null;
   }
   return {
@@ -107,6 +125,6 @@ export async function attachPhotos(leadId: string, photos: StoredPhoto[]): Promi
     body: JSON.stringify({ photos, status: "new" }),
   });
   if (!res.ok) {
-    console.error("[valuation] photo attach failed", res.status, await res.text());
+    console.error("[valuation] photo attach failed", res.status);
   }
 }

@@ -147,10 +147,16 @@ function encodeHeaderText(value: string): string {
 
 const ADDRESS = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/;
 
+/** Whether `value` can be used as an address header, e.g. Reply-To. */
+export function isSingleAddress(value: string): boolean {
+  const clean = sanitizeHeader(value);
+  return clean.length <= 254 && ADDRESS.test(clean);
+}
+
 /** A single, syntactically plain address — no groups, no display name, no list. */
 function singleAddress(value: string, label: string): string {
   const clean = sanitizeHeader(value);
-  if (clean.length > 254 || !ADDRESS.test(clean)) {
+  if (!isSingleAddress(clean)) {
     throw new GmailSendError(`Gmail ${label} is not a single valid address`);
   }
   return clean;
@@ -305,14 +311,18 @@ async function accessToken(
  * caller just does not actually get a message delivered. `env` defaults to
  * `process.env` for the Next routes; newsletter paths pass their Worker env
  * object explicitly, the same way they call `gmailCredsFromEnv`.
+ *
+ * `lostLeadAlert` is the one exception Connor allowed: a new website lead that
+ * could not be saved. Only that failure path in /api/valuation may pass it.
  */
 export async function sendOwnerMail(
   creds: GmailCreds,
   mail: OwnerMail,
   fetchImpl: typeof fetch = fetch,
   env: GmailEnvLike = process.env,
+  options: { lostLeadAlert?: boolean } = {},
 ): Promise<{ id: string }> {
-  if (!ownerEmailEnabled(env)) {
+  if (options.lostLeadAlert !== true && !ownerEmailEnabled(env)) {
     // Never log the subject, body or any lead-supplied address here.
     console.log('[owner-email] suppressed: GY_OWNER_EMAIL is not "on"');
     return { id: "suppressed" };

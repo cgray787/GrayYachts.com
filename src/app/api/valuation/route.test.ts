@@ -160,10 +160,14 @@ it("still returns ok with the lead_id when the owner email is suppressed", async
   expect(fetchSpy).not.toHaveBeenCalled(); // no Gmail call at all
 });
 
-it("still returns ok:true (no lead_id) when the owner email is suppressed and storage is unconfigured", async () => {
+// A null id now means only "duplicate dropped"; failed and unconfigured saves
+// are covered in lost-lead.test.ts.
+it("still returns ok:true (no lead_id) when the owner email is suppressed and the insert was a duplicate", async () => {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue(null);
   const fetchSpy = vi.spyOn(global, "fetch");
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.91" });
