@@ -174,14 +174,16 @@ export async function POST(req: Request) {
      valuation_leads with status='new'; signalNewLead wakes it). Runs before the email so a mail
      outage still leaves the lead on file, and never blocks the email if
      Supabase is the one that is down. */
+  const chosenId = crypto.randomUUID();
   let leadId: string | null = null;
+  let released = false;
   if (storageConfigured()) {
     try {
       const answerMap: Record<string, string> = {};
       for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) answerMap[k] = String(body[k]);
       Object.assign(attributionMap, contactConsent(body));
       const parsed = buildPriceGoal(body);
-      leadId = await insertLead({ name, email, phone, answers: answerMap, attribution: attributionMap, parsed });
+      leadId = await insertLead({ id: chosenId, name, email, phone, answers: answerMap, attribution: attributionMap, parsed });
       if (leadId) {
         const stored: StoredPhoto[] = [];
         for (const [i, a] of attachments.entries()) {
@@ -192,8 +194,8 @@ export async function POST(req: Request) {
             console.error("[valuation] one photo upload failed; preserving the lead");
           }
         }
-        if (await attachPhotos(leadId, stored)) afterResponse(signalNewLead);
-        else await saveLeadBackup({ held_lead_id: leadId });
+        released = await attachPhotos(leadId, stored);
+        if (released) afterResponse(signalNewLead);
         const saved = leadId;
         afterResponse(() => forwardToSellEngine({ lead_id: saved, email, phone, name, vessel }));
         if (faqQuestion) {
@@ -216,9 +218,11 @@ export async function POST(req: Request) {
     console.error("[valuation] storage not configured — lead will not reach the auto-reply queue");
   }
 
-  const backedUp = leadId
+  // Also when it was saved but not released: a held lead is never answered.
+  const backedUp = released
     ? false
     : await saveLeadBackup({
+        lead_id: leadId ?? chosenId,
         name,
         email,
         phone,

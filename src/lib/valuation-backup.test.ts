@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const files = new Map<string, string>();
-const store = vi.hoisted(() => ({ insertLead: vi.fn(), uploadPhoto: vi.fn(), attachPhotos: vi.fn(), releaseLead: vi.fn(), findRecentLead: vi.fn() }));
+const store = vi.hoisted(() => ({ insertLead: vi.fn(), uploadPhoto: vi.fn(), attachPhotos: vi.fn(), findRecentLead: vi.fn() }));
 const { LeadRefusedError } = vi.hoisted(() => ({ LeadRefusedError: class extends Error {} }));
 vi.mock("@/lib/valuation-store", () => ({ ...store, LeadRefusedError }));
 vi.mock("@/lib/yacht-photo-store", () => ({
@@ -63,16 +63,38 @@ it("never adds a seller who is already on file, and finishes one left on hold", 
   expect(store.insertLead).not.toHaveBeenCalled();
 });
 
-it("releases a lead that was saved but left on hold, and leaves a marker when a restored one is not released", async () => {
-  await saveLeadBackup({ held_lead_id: ID });
-  await restoreLeadBackups();
-  expect(store.releaseLead).toHaveBeenCalledWith(ID);
-  expect(files.size).toBe(0);
-
+it("keeps the copy, photos and all, until the photos are attached and the lead released", async () => {
+  await saveLeadBackup({ ...lead, lead_id: ID });
+  store.uploadPhoto.mockRejectedValue(new Error("storage down"));
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1, refused: 0 });
+  expect(store.attachPhotos).not.toHaveBeenCalled();
+  store.uploadPhoto.mockResolvedValue({ url: "u", path: "p", bytes: 1 });
   store.attachPhotos.mockResolvedValue(false);
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1, refused: 0 });
+  expect(JSON.parse([...files.values()][0]).photos).toHaveLength(1);
+  store.attachPhotos.mockResolvedValue(true);
+  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0, refused: 0 });
+  expect(store.attachPhotos).toHaveBeenLastCalledWith(ID, [{ url: "u", path: "p", bytes: 1 }]);
+});
+
+it("answers the seller after a day even if a photo never uploads", async () => {
+  files.set("valuation-leads/old.json", JSON.stringify({ ...lead, lead_id: ID, saved_at: "2026-01-01T00:00:00.000Z" }));
+  store.uploadPhoto.mockResolvedValue(null);
+  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0, refused: 0 });
+  expect(store.attachPhotos).toHaveBeenCalledWith(ID, []);
+});
+
+it("two restores at once save the lead under one id", async () => {
+  await saveLeadBackup({ ...lead, lead_id: ID });
+  await Promise.all([restoreLeadBackups(), restoreLeadBackups()]);
+  expect(new Set(store.insertLead.mock.calls.map(([input]) => input.id))).toEqual(new Set([ID]));
+});
+
+it("gives an older copy without an id the one in its file name, every time", async () => {
   await saveLeadBackup(lead);
+  const inName = [...files.keys()][0].match(/([0-9a-f-]{36})\.json$/)![1];
   await restoreLeadBackups();
-  expect([...files.values()].map((v) => JSON.parse(v).held_lead_id)).toEqual([ID]);
+  expect(store.insertLead.mock.calls[0][0].id).toBe(inName);
 });
 
 it("restores only for the worker's own token and answers with counts, not people", async () => {

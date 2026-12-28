@@ -548,16 +548,16 @@ it("signals the auto-reply once the lead is released", async () => {
   expect(put).not.toHaveBeenCalled();
 });
 
-it("leaves a marker, and no signal, when the lead was saved but not released", async () => {
+it("keeps the whole lead, photos included, and sends no signal, when the lead was saved but not released", async () => {
   gmailConfigured();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-1");
   vi.mocked(attachPhotos).mockResolvedValue(false);
   vi.mocked(signalNewLead).mockClear();
-  expect((await post(lead)).status).toBe(200);
+  expect((await post({ ...lead, photos: [{ filename: "bow.jpg", content: "/9j/aGVsbG8=" }] })).status).toBe(200);
   expect(signalNewLead).not.toHaveBeenCalled();
   const saved = JSON.parse(new TextDecoder().decode(put.mock.calls[0][1] as ArrayBuffer));
-  expect(saved).toEqual({ held_lead_id: "lead-1", saved_at: expect.any(String) });
+  expect(saved).toMatchObject({ lead_id: "lead-1", email: lead.email, photos: [{ content: "/9j/aGVsbG8=" }] });
 });
 
 it("strips the NUL characters the database would refuse", async () => {
@@ -566,4 +566,14 @@ it("strips the NUL characters the database would refuse", async () => {
   vi.mocked(insertLead).mockResolvedValue("lead-1");
   await post({ ...lead, name: ["Test\u0000 Owner"], brand: "Axo\ud800par" });
   expect(vi.mocked(insertLead).mock.lastCall![0]).toMatchObject({ name: "Test Owner", answers: { brand: "Axopar" } });
+});
+
+it("chooses the id before saving, so a lead the database took without answering is not added twice", async () => {
+  gmailConfigured();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockRejectedValue(new Error("timeout"));
+  await post(lead);
+  const saved = JSON.parse(new TextDecoder().decode(put.mock.calls[0][1] as ArrayBuffer));
+  expect(saved.lead_id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(vi.mocked(insertLead).mock.lastCall![0].id).toBe(saved.lead_id);
 });

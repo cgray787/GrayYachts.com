@@ -22,6 +22,8 @@ export class LeadRefusedError extends Error {}
 export type StoredPhoto = { url: string; path: string; bytes: number };
 
 export type ValuationLeadInput = {
+  /** Chosen before the first save, so saving the same lead again adds nothing. */
+  id?: string;
   name: string;
   email: string;
   phone: string;
@@ -51,9 +53,10 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
     signal: AbortSignal.timeout(20000),
     headers: headers({
       "Content-Type": "application/json",
-      Prefer: "return=representation",
+      Prefer: input.id ? "return=representation,resolution=ignore-duplicates" : "return=representation",
     }),
     body: JSON.stringify({
+      ...(input.id ? { id: input.id } : {}),
       status: "held", // Release only after photo uploads finish.
       name: input.name,
       email: input.email,
@@ -79,7 +82,8 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
     throw new Error(`Lead insert HTTP ${res.status}`);
   }
   const rows = (await res.json()) as { id: string }[];
-  return rows[0]?.id ?? null;
+  // With a chosen id, no row back means that lead is already on file.
+  return rows[0]?.id ?? input.id ?? null;
 }
 
 /** Upload one base64 JPEG to `valuation-photos/<leadId>/<n>.jpg`; returns its public URL. */
@@ -128,18 +132,6 @@ export async function attachPhotos(leadId: string, photos: StoredPhoto[]): Promi
     }
   }
   return false;
-}
-
-/** Releases a lead left on "held". Safe to repeat: any other status is left alone. */
-export async function releaseLead(leadId: string): Promise<void> {
-  if (!/^[0-9a-f-]{36}$/i.test(leadId)) throw new Error("Invalid lead id");
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/valuation_leads?id=eq.${leadId}&status=eq.held`, {
-    method: "PATCH",
-    signal: AbortSignal.timeout(20000),
-    headers: headers({ "Content-Type": "application/json", Prefer: "return=minimal" }),
-    body: JSON.stringify({ status: "new" }),
-  });
-  if (!res.ok) throw new Error(`Lead release HTTP ${res.status}`);
 }
 
 /**

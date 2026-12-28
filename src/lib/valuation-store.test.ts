@@ -24,3 +24,13 @@ it('writes the parsed price-goal object into the insert body when provided, and 
  await insertLead({name:'Owner',email:'owner@example.com',phone:'4255550100',answers:{},attribution:{}});
  expect(calls[2].parsed).toBeNull();
 });
+
+it('saves a lead under a chosen id once: a repeat is ignored by the database and still returns the id',async()=>{
+ vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','test-only');
+ const fetch=vi.fn(async(_url:string,_opts:{body:string;headers:Record<string,string>})=>new Response('[]',{status:201}));vi.stubGlobal('fetch',fetch);
+ const {insertLead}=await import('./valuation-store');
+ const id='00000000-0000-4000-8000-000000000001';
+ expect(await insertLead({id,name:'Owner',email:'owner@example.com',phone:'4255550100',answers:{},attribution:{}})).toBe(id);
+ expect(JSON.parse(fetch.mock.calls[0][1].body).id).toBe(id);
+ expect(fetch.mock.calls[0][1].headers.Prefer).toContain('resolution=ignore-duplicates');
+});
