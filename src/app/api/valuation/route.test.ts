@@ -7,6 +7,7 @@ import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 import { FAQ_CONSENT_VERSION } from "@/lib/lead-consent";
 import { resetGmailTokenCache } from "@/lib/gmail-send";
+import { photoBucket } from "@/lib/yacht-photo-store";
 import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
@@ -17,6 +18,7 @@ vi.mock("@/lib/valuation-store", () => ({
   attachPhotos: vi.fn(),
 }));
 vi.mock("@/lib/website-questions-store", () => ({ insertWebsiteQuestion: vi.fn() }));
+vi.mock("@/lib/yacht-photo-store", () => ({ photoBucket: vi.fn() }));
 vi.mock("@/lib/sell-engine-forward", () => ({ forwardToSellEngine: vi.fn() }));
 
 const url = "https://grayyachts.com/api/valuation";
@@ -68,7 +70,10 @@ function htmlOf(spy: { mock: { calls: unknown[][] } }) {
 }
 
 let ns: ReturnType<typeof fakeLimiterNamespace>;
+let put: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  put = vi.fn(async () => null);
+  vi.mocked(photoBucket).mockResolvedValue({ put } as never);
   ns = fakeLimiterNamespace();
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
   // No mailer in tests: a request that reaches the mailer check (500
@@ -486,4 +491,46 @@ it("passes parsed: null when no price_goal answer was submitted at all", async (
 
   const arg = vi.mocked(insertLead).mock.calls[0][0] as { parsed: unknown };
   expect(arg.parsed).toBeNull();
+});
+
+/* 2026-12-28: the database was down for hours while the owner email is off by
+   default, so an accepted lead was kept nowhere and the seller saw success. */
+function gmailConfigured() {
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "client-id");
+  vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "client-secret");
+  vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "refresh-token");
+  vi.stubEnv("GY_OWNER_EMAIL", "");
+}
+
+it("keeps a backup copy, photos included, when the database insert fails", async () => {
+  gmailConfigured();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockRejectedValue(new Error("timeout"));
+  const res = await post({ ...lead, photos: [{ filename: "bow.jpg", content: "/9j/aGVsbG8=" }] });
+  expect(res.status).toBe(200);
+  expect(put).toHaveBeenCalledTimes(1);
+  const [key, bytes] = put.mock.calls[0];
+  expect(key).toMatch(/^valuation-leads\/.+\.json$/);
+  const saved = JSON.parse(new TextDecoder().decode(bytes));
+  expect(saved).toMatchObject({ name: lead.name, email: lead.email, phone: lead.phone, answers: { brand: "Axopar" } });
+  expect(saved.photos[0].content).toBe("/9j/aGVsbG8=");
+});
+
+it("tells the seller it failed when neither the database, the backup nor the email kept the lead", async () => {
+  gmailConfigured();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockRejectedValue(new Error("timeout"));
+  vi.mocked(photoBucket).mockRejectedValue(new Error("R2 unavailable"));
+  const res = await post(lead);
+  expect(res.status).toBe(502);
+  expect((await res.json()).ok).toBe(false);
+});
+
+it("does not write a backup when the database saved the lead", async () => {
+  gmailConfigured();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-1");
+  const res = await post(lead);
+  expect(res.status).toBe(200);
+  expect(put).not.toHaveBeenCalled();
 });
