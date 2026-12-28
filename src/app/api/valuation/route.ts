@@ -13,6 +13,7 @@ import {
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, OWNER_ADDRESS } from "@/lib/gmail-send";
+import { photoBucket } from "@/lib/yacht-photo-store";
 import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,26 @@ const ORDER = [
   ["condition", "Condition"],
   ["price_goal", "Price goal"],
 ] as const;
+
+/**
+ * Backup copy in R2 for a lead the database did not take. The owner email is
+ * off by default (one-email rule, 2026-12-12), so without this an outage loses
+ * the lead while the seller is told it arrived. Never throws, never logs PII.
+ */
+async function saveLeadBackup(record: Record<string, unknown>): Promise<boolean> {
+  try {
+    const bucket = await photoBucket();
+    const key = `valuation-leads/${new Date().toISOString()}-${crypto.randomUUID()}.json`;
+    await bucket.put(key, new TextEncoder().encode(JSON.stringify(record)).buffer, {
+      httpMetadata: { contentType: "application/json" },
+    });
+    console.error("[valuation] database did not save the lead; backup written to R2");
+    return true;
+  } catch (err) {
+    console.error("[valuation] lead backup failed", err instanceof Error ? err.message : "unknown error");
+    return false;
+  }
+}
 
 function esc(v: unknown) {
   return String(v ?? "")
@@ -196,6 +217,21 @@ export async function POST(req: Request) {
     console.error("[valuation] storage not configured — lead will not reach the auto-reply queue");
   }
 
+  const backedUp = leadId
+    ? false
+    : await saveLeadBackup({
+        name,
+        email,
+        phone,
+        vessel,
+        faq_question: faqQuestion,
+        answers: Object.fromEntries(ORDER.filter(([k]) => body[k]).map(([k]) => [k, String(body[k])])),
+        attribution: attributionMap,
+        consent: contactConsent(body),
+        photos: attachments,
+      });
+  const kept = Boolean(leadId) || backedUp;
+
   const answers = ORDER.filter(([k]) => body[k])
     .map(([k, label]) => `<tr><td style="padding:4px 14px 4px 0;color:#8892A5">${label}</td><td style="padding:4px 0;color:#0f172a"><strong>${esc(body[k])}</strong></td></tr>`)
     .join("");
@@ -252,7 +288,7 @@ export async function POST(req: Request) {
      deliver a second copy of the same alert — a duplicate in Connor's inbox is
      an acceptable trade for a lost lead. */
   try {
-    await sendOwnerMail(creds, {
+    const sent = await sendOwnerMail(creds, {
       fromName: LEAD_FROM_NAME,
       to: LEAD_TO,
       replyTo: email,
@@ -268,12 +304,17 @@ export async function POST(req: Request) {
           }
         : {}),
     });
+    // A suppressed email is not a copy of the lead: if nothing kept it, say so
+    // instead of thanking the seller for a request nobody will see.
+    if (!kept && sent.id === "suppressed") {
+      return NextResponse.json({ ok: false, error: "not_saved" }, { status: 502 });
+    }
   } catch (err) {
     // The message is already redacted by sendOwnerMail and carries the status.
     console.error("[valuation] gmail send failed", err instanceof Error ? err.message : "");
     return NextResponse.json(
-      leadId ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" },
-      { status: leadId ? 200 : 502 },
+      kept ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" },
+      { status: kept ? 200 : 502 },
     );
   }
 
