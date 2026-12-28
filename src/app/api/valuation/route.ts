@@ -77,7 +77,11 @@ function esc(v: unknown) {
 export async function POST(req: Request) {
   let body: Record<string, unknown>;
   try {
-    body = await req.json();
+    // The database refuses NULs and broken surrogate pairs outright, which would
+    // cost us the whole lead. Cleaned here so nested values are covered too.
+    body = JSON.parse(await req.text(), (_key, value) =>
+      typeof value === "string" ? value.replaceAll("\u0000", "").replace(/\p{Surrogate}/gu, "") : value,
+    );
   } catch {
     return NextResponse.json({ ok: false, error: "bad_json" }, { status: 400 });
   }
@@ -90,9 +94,6 @@ export async function POST(req: Request) {
   if (body._gotcha || body.hp) {
     return NextResponse.json({ ok: true });
   }
-
-  // The database refuses a NUL outright, which would cost us the whole lead.
-  for (const [k, v] of Object.entries(body)) if (typeof v === "string") body[k] = v.replaceAll("\u0000", "");
 
   const name = String(body.name ?? "").trim();
   const email = String(body.email ?? "").trim();

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const files = new Map<string, string>();
 const store = vi.hoisted(() => ({ insertLead: vi.fn(), uploadPhoto: vi.fn(), attachPhotos: vi.fn(), releaseLead: vi.fn(), findRecentLead: vi.fn() }));
-vi.mock("@/lib/valuation-store", () => store);
+const { LeadRefusedError } = vi.hoisted(() => ({ LeadRefusedError: class extends Error {} }));
+vi.mock("@/lib/valuation-store", () => ({ ...store, LeadRefusedError }));
 vi.mock("@/lib/yacht-photo-store", () => ({
   photoBucket: async () => ({
     put: async (key: string, value: ArrayBuffer) => void files.set(key, new TextDecoder().decode(value)),
@@ -94,5 +95,9 @@ it("sets aside copies the database refuses so they never block newer sellers", a
 
   await saveLeadBackup(lead);
   store.insertLead.mockResolvedValue(null);
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 0, refused: 1 });
+
+  await saveLeadBackup(lead);
+  store.findRecentLead.mockRejectedValue(new LeadRefusedError("Lead lookup HTTP 400"));
   expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 0, refused: 1 });
 });

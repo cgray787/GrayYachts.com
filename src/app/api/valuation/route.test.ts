@@ -564,6 +564,6 @@ it("strips the NUL characters the database would refuse", async () => {
   gmailConfigured();
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-1");
-  await post({ ...lead, name: "Test\u0000 Owner" });
-  expect(vi.mocked(insertLead).mock.lastCall![0].name).toBe("Test Owner");
+  await post({ ...lead, name: ["Test\u0000 Owner"], brand: "Axo\ud800par" });
+  expect(vi.mocked(insertLead).mock.lastCall![0]).toMatchObject({ name: "Test Owner", answers: { brand: "Axopar" } });
 });

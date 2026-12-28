@@ -7,7 +7,7 @@
  * removed only after the database confirms the lead, and a seller already on
  * file from the same submission is never added twice.
  */
-import { attachPhotos, findRecentLead, insertLead, releaseLead, uploadPhoto, type StoredPhoto } from "@/lib/valuation-store";
+import { attachPhotos, findRecentLead, insertLead, LeadRefusedError, releaseLead, uploadPhoto, type StoredPhoto } from "@/lib/valuation-store";
 import { buildPriceGoal } from "@/lib/price-goal";
 import { photoBucket, type PhotoBucket } from "@/lib/yacht-photo-store";
 
@@ -15,8 +15,6 @@ export const BACKUP_PREFIX = "valuation-leads/";
 /** Copies the database will never take. Kept for a person, out of the queue. */
 export const REFUSED_PREFIX = "valuation-leads-refused/";
 const MAX_PER_RUN = 10;
-
-class Refused extends Error {}
 
 type BackupBucket = PhotoBucket & { delete?(key: string): Promise<void> };
 
@@ -57,7 +55,7 @@ async function restoreOne(backup: LeadBackup): Promise<void> {
     return;
   }
   const { name, email, phone } = backup;
-  if (!name || !email || !phone) throw new Refused("Backup has no contact details");
+  if (!name || !email || !phone) throw new LeadRefusedError("Backup has no contact details");
   const answers = backup.answers ?? {};
   const known = await findRecentLead(email, answers.year_make_model ?? null, backup.saved_at);
   if (known && known.status !== "held") return;
@@ -71,7 +69,7 @@ async function restoreOne(backup: LeadBackup): Promise<void> {
     parsed: backup.parsed ?? buildPriceGoal(answers),
     createdAt: backup.saved_at,
   });
-  if (!id) throw new Refused("Database refused the lead");
+  if (!id) throw new LeadRefusedError("Database refused the lead");
   const stored: StoredPhoto[] = [];
   for (const [i, photo] of (backup.photos ?? []).entries()) {
     try {
@@ -104,13 +102,13 @@ export async function restoreLeadBackups(): Promise<{ restored: number; waiting:
         try {
           backup = JSON.parse(new TextDecoder().decode(bytes)) as LeadBackup;
         } catch {
-          throw new Refused("Backup is not readable");
+          throw new LeadRefusedError("Backup is not readable");
         }
         await restoreOne(backup);
         restored++;
       } catch (err) {
         // One bad copy must not hold up the sellers behind it.
-        if (!(err instanceof Refused)) throw err;
+        if (!(err instanceof LeadRefusedError)) throw err;
         console.error("[valuation] backup set aside", err.message);
         await bucket.put(key.replace(BACKUP_PREFIX, REFUSED_PREFIX), bytes, { httpMetadata: { contentType: "application/json" } });
         refused++;

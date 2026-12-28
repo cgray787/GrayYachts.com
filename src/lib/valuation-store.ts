@@ -16,6 +16,9 @@ const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const BUCKET = "valuation-photos";
 
+/** The database will never accept this request as it is. */
+export class LeadRefusedError extends Error {}
+
 export type StoredPhoto = { url: string; path: string; bytes: number };
 
 export type ValuationLeadInput = {
@@ -150,7 +153,7 @@ export async function findRecentLead(
   savedAt: string,
 ): Promise<{ id: string; status: string } | null> {
   const at = Date.parse(savedAt);
-  if (!Number.isFinite(at)) throw new Error("Invalid backup time");
+  if (!Number.isFinite(at)) throw new LeadRefusedError("Invalid backup time");
   const query = new URLSearchParams({ select: "id,status,year_make_model", email: `eq.${email}`, limit: "20" });
   query.append("created_at", `gte.${new Date(at - 60 * 60 * 1000).toISOString()}`);
   query.append("created_at", `lte.${new Date(at + 24 * 60 * 60 * 1000).toISOString()}`);
@@ -158,6 +161,7 @@ export async function findRecentLead(
     signal: AbortSignal.timeout(20000),
     headers: headers(),
   });
+  if ([400, 422].includes(res.status)) throw new LeadRefusedError(`Lead lookup HTTP ${res.status}`);
   if (!res.ok) throw new Error(`Lead lookup HTTP ${res.status}`);
   const rows = (await res.json()) as { id: string; status: string; year_make_model: string | null }[];
   const same = rows.filter((row) => (row.year_make_model ?? null) === yearMakeModel);
