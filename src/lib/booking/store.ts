@@ -6,8 +6,12 @@
  * The calendar event is the source of truth for whether a call exists. This
  * row is what lets the booking be read back later, so a failed insert is
  * logged loudly but never fails the request.
+ *
+ * Goes to the Website DB when configured (src/lib/website-db.ts), otherwise to
+ * Supabase.
  */
 
+import { isWebsiteDbConfigured, websiteDbFetch } from "@/lib/website-db";
 import type { BookingIntent } from "./validate";
 
 export type BookedCallRow = {
@@ -23,8 +27,11 @@ export type BookedCallRow = {
   source?: string;
 };
 
-export function bookingStoreConfigured(): boolean {
-  return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+export async function bookingStoreConfigured(): Promise<boolean> {
+  return (
+    Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    (await isWebsiteDbConfigured())
+  );
 }
 
 export async function insertBookedCall(row: BookedCallRow): Promise<string | null> {
@@ -32,21 +39,17 @@ export async function insertBookedCall(row: BookedCallRow): Promise<string | nul
   // vi.stubEnv in tests) is still seen.
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
+  const useWebsiteDb = await isWebsiteDbConfigured();
+  if (!useWebsiteDb && (!url || !key)) {
     console.error("[booking] Supabase not configured; booked call not stored");
     return null;
   }
 
   try {
-    const res = await fetch(`${url}/rest/v1/booked_calls`, {
+    const headers = { "Content-Type": "application/json", Prefer: "return=representation" };
+    const request = {
       method: "POST",
       signal: AbortSignal.timeout(20000),
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-        Prefer: "return=representation",
-      },
       body: JSON.stringify({
         name: row.name,
         phone: row.phone,
@@ -58,7 +61,14 @@ export async function insertBookedCall(row: BookedCallRow): Promise<string | nul
         calendar_event_uid: row.calendar_event_uid,
         source: row.source ?? "grayyachts_book",
       }),
-    });
+    };
+    const res = useWebsiteDb
+      ? // The role may read back `id` only; without ?select=id the insert is refused.
+        await websiteDbFetch("/booked_calls?select=id", { ...request, headers })
+      : await fetch(`${url}/rest/v1/booked_calls`, {
+          ...request,
+          headers: { apikey: key!, Authorization: `Bearer ${key}`, ...headers },
+        });
     if (!res.ok) {
       console.error("[booking] booked call insert failed", res.status);
       return null;

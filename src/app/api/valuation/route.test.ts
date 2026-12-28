@@ -11,7 +11,7 @@ import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
 vi.mock("@/lib/valuation-store", () => ({
-  storageConfigured: vi.fn(() => false),
+  storageConfigured: vi.fn(async () => false),
   insertLead: vi.fn(),
   uploadPhoto: vi.fn(),
   attachPhotos: vi.fn(),
@@ -78,7 +78,7 @@ beforeEach(() => {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "");
-  vi.mocked(storageConfigured).mockReturnValue(false);
+  vi.mocked(storageConfigured).mockResolvedValue(false);
   vi.mocked(insertWebsiteQuestion).mockResolvedValue(true);
 });
 afterEach(() => { resetGmailTokenCache(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
@@ -148,7 +148,7 @@ it("still returns ok with the lead_id when the owner email is suppressed", async
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-900");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   const fetchSpy = vi.spyOn(global, "fetch");
@@ -185,7 +185,7 @@ it("does not forward to the sell engine when storage is unconfigured", async () 
 
 it("forwards the saved lead to the sell engine after a successful insert", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-123");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -206,7 +206,7 @@ it("forwards the saved lead to the sell engine after a successful insert", async
 
 it("still returns success if the sell-engine forward unexpectedly throws", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-123");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   vi.mocked(forwardToSellEngine).mockRejectedValue(new Error("boom"));
@@ -237,7 +237,7 @@ it("accepts up to 10 photos and ignores the 11th", async () => {
 
 it("saves a typed question with faq_consent=false when the box is left unticked, and still emails", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-200");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   const fetchSpy = stubGmail();
@@ -257,7 +257,7 @@ it("saves a typed question with faq_consent=false when the box is left unticked,
 
 it("saves a typed question with faq_consent=true when ticked with the current version", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-201");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -274,7 +274,7 @@ it("saves a typed question with faq_consent=true when ticked with the current ve
 
 it("does not insert a website question when no question was typed", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-202");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -287,7 +287,7 @@ it("does not insert a website question when no question was typed", async () => 
 
 it("still returns success and still emails when the question store fails", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-203");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   vi.mocked(insertWebsiteQuestion).mockRejectedValue(new Error("boom"));
@@ -302,7 +302,7 @@ it("still returns success and still emails when the question store fails", async
 
 it("never includes name/email/phone in the website-question insert, and never adds faq_* to the lead insert", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-204");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -330,7 +330,7 @@ it("includes Price goal in ORDER so it is length-clamped and reaches the notific
 
 it("builds parsed.price_goal for a band answer and passes it to insertLead", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-300");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -348,7 +348,7 @@ it("builds parsed.price_goal for a band answer and passes it to insertLead", asy
 
 it("builds parsed.price_goal for a typed amount and passes it to insertLead", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-301");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -365,7 +365,7 @@ it("builds parsed.price_goal for a typed amount and passes it to insertLead", as
 
 it("builds parsed.price_goal with kind not_sure for \"Not sure yet\"", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-302");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -378,7 +378,7 @@ it("builds parsed.price_goal with kind not_sure for \"Not sure yet\"", async () 
 
 it("drops the price goal (parsed: null) when price_goal_kind is typed but the amount is garbage and the answer matches no band", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-303");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -394,7 +394,7 @@ it("drops the price goal (parsed: null) when price_goal_kind is typed but the am
 
 it("stores video01 ad tags and landing_url on the lead attribution", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-video01");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -427,7 +427,7 @@ it("stores video01 ad tags and landing_url on the lead attribution", async () =>
 
 it("stores video03 utm_content on the lead attribution", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-video03");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -443,7 +443,7 @@ it("stores video03 utm_content on the lead attribution", async () => {
 
 it("still inserts a lead when ad tags are missing or invalid", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-notags");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -462,7 +462,7 @@ it("still inserts a lead when ad tags are missing or invalid", async () => {
 
 it("copies a legacy landing_page onto landing_url", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-legacy");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();
@@ -477,7 +477,7 @@ it("copies a legacy landing_page onto landing_url", async () => {
 
 it("passes parsed: null when no price_goal answer was submitted at all", async () => {
   configureGmail();
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-304");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
   stubGmail();

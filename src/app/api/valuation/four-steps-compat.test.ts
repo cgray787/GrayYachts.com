@@ -7,7 +7,7 @@ import { POST } from "./route";
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn() }));
 vi.mock("@/lib/valuation-store", () => ({
-  storageConfigured: vi.fn(() => true),
+  storageConfigured: vi.fn(async () => true),
   insertLead: vi.fn(),
   uploadPhoto: vi.fn(),
   attachPhotos: vi.fn(),
@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "refresh");
   vi.stubEnv("GY_OWNER_EMAIL", "on");
-  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(storageConfigured).mockResolvedValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-1");
   vi.mocked(attachPhotos).mockResolvedValue(undefined);
 });

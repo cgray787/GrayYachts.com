@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bookingStoreConfigured, insertBookedCall, type BookedCallRow } from "./store";
 
+const cf = vi.hoisted(() => ({ env: {} as Record<string, unknown> }));
+vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: cf.env }) }));
+
 const row: BookedCallRow = {
   name: "Connor Buyer",
   phone: "(425) 555-0100",
@@ -17,15 +20,68 @@ beforeEach(() => {
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-key");
 });
 afterEach(() => {
+  cf.env = {};
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe("bookingStoreConfigured", () => {
-  it("reflects whether both variables are present", () => {
-    expect(bookingStoreConfigured()).toBe(true);
+  it("reflects whether both variables are present", async () => {
+    expect(await bookingStoreConfigured()).toBe(true);
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
-    expect(bookingStoreConfigured()).toBe(false);
+    expect(await bookingStoreConfigured()).toBe(false);
+  });
+
+  it("is true with only the Website DB configured", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    cf.env = { WEBSITE_DB_VPC: { fetch: vi.fn() }, WEBSITE_DB_JWT: "website-jwt" };
+    expect(await bookingStoreConfigured()).toBe(true);
+  });
+});
+
+it("keeps the Supabase wording when neither database is configured", async () => {
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await insertBookedCall(row)).toBeNull();
+  expect(errorSpy).toHaveBeenCalledWith("[booking] Supabase not configured; booked call not stored");
+});
+
+describe("insertBookedCall through the Website DB", () => {
+  function bind(answer: () => Promise<Response>) {
+    const db = vi.fn((_url: string, _init: RequestInit) => answer());
+    cf.env = { WEBSITE_DB_VPC: { fetch: db }, WEBSITE_DB_JWT: "website-jwt" };
+    return { db, supabase: vi.spyOn(global, "fetch") };
+  }
+
+  it("POSTs the row asking for the id column only, and never calls Supabase", async () => {
+    const { db, supabase } = bind(async () => new Response(JSON.stringify([{ id: "row-9" }]), { status: 201 }));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+
+    expect(await insertBookedCall(row)).toBe("row-9");
+
+    const [url, init] = db.mock.calls[0];
+    expect(url).toBe("http://grayyachts-web-pgrst/booked_calls?select=id");
+    expect(init.method).toBe("POST");
+    expect(timeout).toHaveBeenCalledWith(20000);
+    const headers = new Headers(init.headers);
+    expect(headers.get("Prefer")).toBe("return=representation");
+    expect(headers.get("Authorization")).toBe("Bearer website-jwt");
+    expect(JSON.parse(String(init.body))).toEqual({ ...row, source: "grayyachts_book" });
+    expect(supabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an error status", async () => new Response("denied", { status: 403 })],
+    ["a network failure", async () => { throw new Error("website-jwt leaked"); }],
+  ])("returns null on %s without logging the JWT or trying Supabase", async (_name, answer: () => Promise<Response>) => {
+    const { supabase } = bind(answer);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await insertBookedCall(row)).toBeNull();
+
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls.flat().join(" ")).not.toContain("website-jwt");
+    expect(supabase).not.toHaveBeenCalled();
   });
 });
 

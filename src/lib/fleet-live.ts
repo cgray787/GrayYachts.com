@@ -2,6 +2,7 @@ import { cache } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { isHiddenSlug, vessels as staticVessels, type GalleryPhoto, type Vessel } from "@/lib/fleet";
+import { isWebsiteDbConfigured, websiteDbFetch } from "@/lib/website-db";
 
 export type GyInventoryStatus = "active" | "pending" | "sold" | "draft";
 
@@ -269,24 +270,102 @@ async function resolveSupabaseAdminConfig(): Promise<{ url: string; key: string 
   return { url, key };
 }
 
+const INVENTORY_COLUMNS =
+  "id, slug, fb_lead_id, title, year, make, model, vessel_name, length_ft, location, price_usd, engines, description, status, auto_publish_web, web_published_at, first_listed_at, created_at, updated_at";
+const PHOTO_COLUMNS = "id, inventory_id, r2_key, url, sort_order, is_hero, created_at";
+
+type QueryResult = { data: unknown[] | null; error: { message: string } | null };
+
+/** The two fleet queries, against whichever database is configured. */
+interface FleetSource {
+  inventory(): Promise<QueryResult>;
+  photos(inventoryIds: string[]): Promise<QueryResult>;
+}
+
+/** Reports every failure as `error`, as supabase-js does, instead of throwing. */
+async function queryWebsiteDb(
+  table: string,
+  params: Record<string, string>,
+  signal: AbortSignal
+): Promise<QueryResult> {
+  try {
+    const res = await websiteDbFetch(`/${table}?${new URLSearchParams(params)}`, { signal });
+    if (!res.ok) return { data: null, error: { message: `HTTP ${res.status}` } };
+    const data: unknown = await res.json();
+    if (!Array.isArray(data)) return { data: null, error: { message: "unexpected response shape" } };
+    return { data, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err instanceof Error ? err.message : "unknown error" } };
+  }
+}
+
+function websiteDbSource(signal: AbortSignal): FleetSource {
+  return {
+    inventory: () =>
+      queryWebsiteDb(
+        "gy_inventory",
+        {
+          select: INVENTORY_COLUMNS.replace(/\s/g, ""),
+          auto_publish_web: "eq.true",
+          status: "in.(active,pending)",
+          order: "web_published_at.desc.nullslast",
+        },
+        signal
+      ),
+    photos: (inventoryIds) =>
+      queryWebsiteDb(
+        "gy_inventory_photos",
+        {
+          select: PHOTO_COLUMNS.replace(/\s/g, ""),
+          inventory_id: `in.(${inventoryIds.join(",")})`,
+          order: "is_hero.desc,sort_order.asc",
+        },
+        signal
+      ),
+  };
+}
+
+function supabaseSource(cfg: { url: string; key: string }, signal: AbortSignal): FleetSource {
+  const supabase = createClient(cfg.url, cfg.key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  return {
+    async inventory() {
+      const { data, error } = await supabase
+        .from("gy_inventory")
+        .select(INVENTORY_COLUMNS)
+        .eq("auto_publish_web", true)
+        .in("status", ["active", "pending"])
+        .order("web_published_at", { ascending: false, nullsFirst: false })
+        .abortSignal(signal);
+      return { data, error };
+    },
+    async photos(inventoryIds) {
+      const { data, error } = await supabase
+        .from("gy_inventory_photos")
+        .select(PHOTO_COLUMNS)
+        .in("inventory_id", inventoryIds)
+        .order("is_hero", { ascending: false })
+        .order("sort_order", { ascending: true })
+        .abortSignal(signal);
+      return { data, error };
+    },
+  };
+}
+
+/** Website DB when configured, otherwise the legacy Supabase project. */
+async function resolveFleetSource(signal: AbortSignal): Promise<FleetSource | null> {
+  if (await isWebsiteDbConfigured()) return websiteDbSource(signal);
+  const cfg = await resolveSupabaseAdminConfig();
+  return cfg ? supabaseSource(cfg, signal) : null;
+}
+
 async function loadLiveFleet(signal: AbortSignal): Promise<Vessel[]> {
   try {
-    const cfg = await resolveSupabaseAdminConfig();
-    if (!cfg || signal.aborted) return [...staticVessels];
+    const source = await resolveFleetSource(signal);
+    if (!source || signal.aborted) return [...staticVessels];
 
-    const supabase = createClient(cfg.url, cfg.key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-
-    const { data: rows, error: rowsError } = await supabase
-      .from("gy_inventory")
-      .select(
-        "id, slug, fb_lead_id, title, year, make, model, vessel_name, length_ft, location, price_usd, engines, description, status, auto_publish_web, web_published_at, first_listed_at, created_at, updated_at"
-      )
-      .eq("auto_publish_web", true)
-      .in("status", ["active", "pending"])
-      .order("web_published_at", { ascending: false, nullsFirst: false })
-      .abortSignal(signal);
+    const { data: rows, error: rowsError } = await source.inventory();
 
     // Past the deadline the caller already has the static fleet and the reason is logged.
     if (signal.aborted) return [...staticVessels];
@@ -302,13 +381,7 @@ async function loadLiveFleet(signal: AbortSignal): Promise<Vessel[]> {
     if (inventoryRows.length === 0) return [...staticVessels];
 
     const ids = inventoryRows.map((r) => r.id);
-    const { data: photos, error: photosError } = await supabase
-      .from("gy_inventory_photos")
-      .select("id, inventory_id, r2_key, url, sort_order, is_hero, created_at")
-      .in("inventory_id", ids)
-      .order("is_hero", { ascending: false })
-      .order("sort_order", { ascending: true })
-      .abortSignal(signal);
+    const { data: photos, error: photosError } = await source.photos(ids);
 
     if (signal.aborted) return [...staticVessels];
 
@@ -327,9 +400,10 @@ async function loadLiveFleet(signal: AbortSignal): Promise<Vessel[]> {
 }
 
 /**
- * Loads the live fleet from Supabase gy_inventory + gy_inventory_photos and
- * merges with the static FLEET array. Always fail-soft: if Supabase env vars
- * are absent, the query fails, or the whole load takes longer than
+ * Loads the live fleet (gy_inventory + gy_inventory_photos) from the Website DB,
+ * or from Supabase when that is not configured, and merges it with the static
+ * FLEET array. Always fail-soft: if neither database is configured, the query
+ * fails, or the whole load takes longer than
  * LIVE_FLEET_TIMEOUT_MS, returns the static FLEET cleanly.
  *
  * The race guarantees the deadline (it also covers the config lookup, which
