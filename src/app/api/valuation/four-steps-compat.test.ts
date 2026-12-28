@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.stubEnv("GY_OWNER_EMAIL", "on");
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockResolvedValue("lead-1");
-  vi.mocked(attachPhotos).mockResolvedValue(undefined);
+  vi.mocked(attachPhotos).mockResolvedValue(true);
 });
 afterEach(() => { resetGmailTokenCache(); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
