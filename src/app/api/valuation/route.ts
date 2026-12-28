@@ -91,6 +91,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  // The database refuses a NUL outright, which would cost us the whole lead.
+  for (const [k, v] of Object.entries(body)) if (typeof v === "string") body[k] = v.replaceAll("\u0000", "");
+
   const name = String(body.name ?? "").trim();
   const email = String(body.email ?? "").trim();
   const phone = String(body.phone ?? "").trim();

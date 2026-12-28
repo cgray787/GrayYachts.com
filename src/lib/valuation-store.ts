@@ -71,7 +71,9 @@ export async function insertLead(input: ValuationLeadInput): Promise<string | nu
   });
   if (!res.ok) {
     console.error("[valuation] lead insert failed", res.status, await res.text());
-    return null;
+    // Null means this lead itself was refused and trying again will not help.
+    if ([400, 409, 422].includes(res.status)) return null;
+    throw new Error(`Lead insert HTTP ${res.status}`);
   }
   const rows = (await res.json()) as { id: string }[];
   return rows[0]?.id ?? null;

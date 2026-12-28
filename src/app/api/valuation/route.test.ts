@@ -559,3 +559,11 @@ it("leaves a marker, and no signal, when the lead was saved but not released", a
   const saved = JSON.parse(new TextDecoder().decode(put.mock.calls[0][1] as ArrayBuffer));
   expect(saved).toEqual({ held_lead_id: "lead-1", saved_at: expect.any(String) });
 });
+
+it("strips the NUL characters the database would refuse", async () => {
+  gmailConfigured();
+  vi.mocked(storageConfigured).mockReturnValue(true);
+  vi.mocked(insertLead).mockResolvedValue("lead-1");
+  await post({ ...lead, name: "Test\u0000 Owner" });
+  expect(vi.mocked(insertLead).mock.lastCall![0].name).toBe("Test Owner");
+});

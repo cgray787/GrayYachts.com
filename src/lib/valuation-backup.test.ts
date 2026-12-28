@@ -31,28 +31,28 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 it("puts a lead back with its photos and its original time, then removes the copy", async () => {
   await saveLeadBackup(lead);
-  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0 });
+  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0, refused: 0 });
   expect(store.insertLead.mock.calls[0][0]).toMatchObject({ email: lead.email, createdAt: expect.stringMatching(/^20/), attribution: { restored_from_backup: "true" } });
   expect(store.attachPhotos).toHaveBeenCalledWith(ID, [{ url: "u", path: "p", bytes: 1 }]);
   expect(files.size).toBe(0);
-  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 0 });
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 0, refused: 0 });
   expect(store.insertLead).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the copy while the database is still down", async () => {
   await saveLeadBackup(lead);
   store.findRecentLead.mockRejectedValue(new Error("Lead lookup HTTP 503"));
-  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1 });
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1, refused: 0 });
   store.findRecentLead.mockResolvedValue(null);
-  store.insertLead.mockResolvedValue(null);
-  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1 });
+  store.insertLead.mockRejectedValue(new Error("Lead insert HTTP 503"));
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1, refused: 0 });
   expect(files.size).toBe(1);
 });
 
 it("never adds a seller who is already on file, and finishes one left on hold", async () => {
   await saveLeadBackup(lead);
   store.findRecentLead.mockResolvedValue({ id: ID, status: "sent" });
-  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0 });
+  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0, refused: 0 });
   expect(store.attachPhotos).not.toHaveBeenCalled();
 
   await saveLeadBackup(lead);
@@ -82,5 +82,17 @@ it("restores only for the worker's own token and answers with counts, not people
   expect((await call()).status).toBe(401);
   expect(store.insertLead).not.toHaveBeenCalled();
   const ok = await call(`Bearer ${"t".repeat(40)}`);
-  expect([ok.status, await ok.text()]).toEqual([200, JSON.stringify({ restored: 1, waiting: 0 })]);
+  expect([ok.status, await ok.text()]).toEqual([200, JSON.stringify({ restored: 1, waiting: 0, refused: 0 })]);
+});
+
+it("sets aside copies the database refuses so they never block newer sellers", async () => {
+  for (let i = 0; i < 10; i++) files.set(`valuation-leads/2026-01-0${i}.json`, i % 2 ? "not json" : JSON.stringify({ saved_at: "2026-01-01T00:00:00Z", name: "No contact" }));
+  await saveLeadBackup(lead);
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 1, refused: 10 });
+  expect(await restoreLeadBackups()).toEqual({ restored: 1, waiting: 0, refused: 0 });
+  expect([...files.keys()].every((key) => key.startsWith("valuation-leads-refused/"))).toBe(true);
+
+  await saveLeadBackup(lead);
+  store.insertLead.mockResolvedValue(null);
+  expect(await restoreLeadBackups()).toEqual({ restored: 0, waiting: 0, refused: 1 });
 });

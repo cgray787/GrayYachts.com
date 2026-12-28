@@ -12,7 +12,11 @@ import { buildPriceGoal } from "@/lib/price-goal";
 import { photoBucket, type PhotoBucket } from "@/lib/yacht-photo-store";
 
 export const BACKUP_PREFIX = "valuation-leads/";
+/** Copies the database will never take. Kept for a person, out of the queue. */
+export const REFUSED_PREFIX = "valuation-leads-refused/";
 const MAX_PER_RUN = 10;
+
+class Refused extends Error {}
 
 type BackupBucket = PhotoBucket & { delete?(key: string): Promise<void> };
 
@@ -53,7 +57,7 @@ async function restoreOne(backup: LeadBackup): Promise<void> {
     return;
   }
   const { name, email, phone } = backup;
-  if (!name || !email || !phone) throw new Error("Backup has no contact details");
+  if (!name || !email || !phone) throw new Refused("Backup has no contact details");
   const answers = backup.answers ?? {};
   const known = await findRecentLead(email, answers.year_make_model ?? null, backup.saved_at);
   if (known && known.status !== "held") return;
@@ -67,7 +71,7 @@ async function restoreOne(backup: LeadBackup): Promise<void> {
     parsed: backup.parsed ?? buildPriceGoal(answers),
     createdAt: backup.saved_at,
   });
-  if (!id) throw new Error("Database did not take the lead");
+  if (!id) throw new Refused("Database refused the lead");
   const stored: StoredPhoto[] = [];
   for (const [i, photo] of (backup.photos ?? []).entries()) {
     try {
@@ -84,21 +88,37 @@ async function restoreOne(backup: LeadBackup): Promise<void> {
   }
 }
 
-export async function restoreLeadBackups(): Promise<{ restored: number; waiting: number }> {
+export async function restoreLeadBackups(): Promise<{ restored: number; waiting: number; refused: number }> {
   const bucket = (await photoBucket()) as BackupBucket;
   if (!bucket.list || !bucket.delete) throw new Error("Backup storage cannot be listed");
   const { objects } = await bucket.list({ prefix: BACKUP_PREFIX, limit: 100 });
   let restored = 0;
+  let refused = 0;
   for (const { key } of objects.slice(0, MAX_PER_RUN)) {
     try {
       const object = await bucket.get(key);
       if (!object) continue;
-      await restoreOne(JSON.parse(new TextDecoder().decode(await object.arrayBuffer())) as LeadBackup);
+      const bytes = await object.arrayBuffer();
+      try {
+        let backup: LeadBackup;
+        try {
+          backup = JSON.parse(new TextDecoder().decode(bytes)) as LeadBackup;
+        } catch {
+          throw new Refused("Backup is not readable");
+        }
+        await restoreOne(backup);
+        restored++;
+      } catch (err) {
+        // One bad copy must not hold up the sellers behind it.
+        if (!(err instanceof Refused)) throw err;
+        console.error("[valuation] backup set aside", err.message);
+        await bucket.put(key.replace(BACKUP_PREFIX, REFUSED_PREFIX), bytes, { httpMetadata: { contentType: "application/json" } });
+        refused++;
+      }
       await bucket.delete(key);
-      restored++;
     } catch (err) {
       console.error("[valuation] backup not restored yet", err instanceof Error ? err.message : "unknown error");
     }
   }
-  return { restored, waiting: objects.length - restored };
+  return { restored, waiting: objects.length - restored - refused, refused };
 }
