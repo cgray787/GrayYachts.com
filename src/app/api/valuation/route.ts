@@ -1,7 +1,7 @@
 import {listingUrl} from "@/lib/valuation-details";
 import {buildPriceGoal} from "@/lib/price-goal";
 import {contactConsent, faqConsent} from "@/lib/lead-consent";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, VALUATION_LIMIT } from "@/lib/rate-limit";
 import {
   attachPhotos,
@@ -13,7 +13,8 @@ import {
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
 import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, OWNER_ADDRESS } from "@/lib/gmail-send";
-import { photoBucket } from "@/lib/yacht-photo-store";
+import { saveLeadBackup } from "@/lib/valuation-backup";
+import { signalNewLead } from "@/lib/valuation-signal";
 import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
 
 export const dynamic = "force-dynamic";
@@ -48,23 +49,19 @@ const ORDER = [
   ["price_goal", "Price goal"],
 ] as const;
 
-/**
- * Backup copy in R2 for a lead the database did not take. The owner email is
- * off by default (one-email rule, 2026-12-12), so without this an outage loses
- * the lead while the seller is told it arrived. Never throws, never logs PII.
- */
-async function saveLeadBackup(record: Record<string, unknown>): Promise<boolean> {
+/** Runs after the response. A bare un-awaited promise can be cut off with the request. */
+function afterResponse(task: () => Promise<unknown>) {
+  const quiet = async () => {
+    try {
+      await task();
+    } catch (err) {
+      console.error("[valuation] follow-up failed", err instanceof Error ? err.name : "unknown error");
+    }
+  };
   try {
-    const bucket = await photoBucket();
-    const key = `valuation-leads/${new Date().toISOString()}-${crypto.randomUUID()}.json`;
-    await bucket.put(key, new TextEncoder().encode(JSON.stringify(record)).buffer, {
-      httpMetadata: { contentType: "application/json" },
-    });
-    console.error("[valuation] database did not save the lead; backup written to R2");
-    return true;
-  } catch (err) {
-    console.error("[valuation] lead backup failed", err instanceof Error ? err.message : "unknown error");
-    return false;
+    after(quiet);
+  } catch {
+    void quiet();
   }
 }
 
@@ -80,7 +77,11 @@ function esc(v: unknown) {
 export async function POST(req: Request) {
   let body: Record<string, unknown>;
   try {
-    body = await req.json();
+    // The database refuses NULs and broken surrogate pairs outright, which would
+    // cost us the whole lead. Cleaned here so nested values are covered too.
+    body = JSON.parse(await req.text(), (_key, value) =>
+      typeof value === "string" ? value.replaceAll("\u0000", "").replace(/\p{Surrogate}/gu, "") : value,
+    );
   } catch {
     return NextResponse.json({ ok: false, error: "bad_json" }, { status: 400 });
   }
@@ -169,18 +170,20 @@ export async function POST(req: Request) {
     });
   }
 
-  /* Durable copy for the auto-reply pipeline (n8n GY-010 polls
-     valuation_leads for status='new'). Runs before the email so a mail
+  /* Durable copy for the auto-reply pipeline (n8n GY-010 replies to
+     valuation_leads with status='new'; signalNewLead wakes it). Runs before the email so a mail
      outage still leaves the lead on file, and never blocks the email if
      Supabase is the one that is down. */
+  const chosenId = crypto.randomUUID();
   let leadId: string | null = null;
+  let released = false;
   if (storageConfigured()) {
     try {
       const answerMap: Record<string, string> = {};
       for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) answerMap[k] = String(body[k]);
       Object.assign(attributionMap, contactConsent(body));
       const parsed = buildPriceGoal(body);
-      leadId = await insertLead({ name, email, phone, answers: answerMap, attribution: attributionMap, parsed });
+      leadId = await insertLead({ id: chosenId, name, email, phone, answers: answerMap, attribution: attributionMap, parsed });
       if (leadId) {
         const stored: StoredPhoto[] = [];
         for (const [i, a] of attachments.entries()) {
@@ -191,12 +194,10 @@ export async function POST(req: Request) {
             console.error("[valuation] one photo upload failed; preserving the lead");
           }
         }
-        await attachPhotos(leadId, stored);
-        // Fire-and-forget: bound at 3s inside the helper, but do not delay
-        // the seller response or Connor's email notification.
-        void Promise.resolve(forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel })).catch((err) => {
-          console.error("[valuation] sell-engine forward failed unexpectedly", err);
-        });
+        released = await attachPhotos(leadId, stored);
+        if (released) afterResponse(signalNewLead);
+        const saved = leadId;
+        afterResponse(() => forwardToSellEngine({ lead_id: saved, email, phone, name, vessel }));
         if (faqQuestion) {
           try {
             await insertWebsiteQuestion({
@@ -217,9 +218,11 @@ export async function POST(req: Request) {
     console.error("[valuation] storage not configured — lead will not reach the auto-reply queue");
   }
 
-  const backedUp = leadId
+  // Also when it was saved but not released: a held lead is never answered.
+  const backedUp = released
     ? false
     : await saveLeadBackup({
+        lead_id: leadId ?? chosenId,
         name,
         email,
         phone,
@@ -227,7 +230,7 @@ export async function POST(req: Request) {
         faq_question: faqQuestion,
         answers: Object.fromEntries(ORDER.filter(([k]) => body[k]).map(([k]) => [k, String(body[k])])),
         attribution: attributionMap,
-        consent: contactConsent(body),
+        parsed: buildPriceGoal(body),
         photos: attachments,
       });
   const kept = Boolean(leadId) || backedUp;
