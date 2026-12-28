@@ -831,7 +831,7 @@ const CONFIG = {
   LEAD_ENDPOINT: '/api/valuation',
 
   // 2) Events Manager → Data Sources → pixel id (digits only)
-  META_PIXEL_ID: '',
+  META_PIXEL_ID: '1404564231849098',
 
   LISTINGS_URL: 'https://grayyachts.com',
 
@@ -871,6 +871,7 @@ function pixel(ev,p){ if(window.fbq) fbq('track',ev,p||{}); }
   n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
   t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}
   (window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+  fbq('set','autoConfig',false,CONFIG.META_PIXEL_ID); /* no automatic button or page scraping */
   fbq('init',CONFIG.META_PIXEL_ID); fbq('track','PageView');
 })();
 
