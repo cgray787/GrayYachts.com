@@ -31,6 +31,9 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/portal/dashboard",
 }));
 
+import ContractsPage from "@/app/(portal)/portal/contracts/page";
+import DashboardPage from "@/app/(portal)/portal/dashboard/page";
+import MaintenancePage from "@/app/(portal)/portal/maintenance/page";
 import YachtPage from "@/app/(portal)/portal/my-yachts/[id]/page";
 import MyYachtsPage from "@/app/(portal)/portal/my-yachts/page";
 import { Sidebar } from "@/components/portal/sidebar";
@@ -94,8 +97,11 @@ afterEach(() => {
 const html = async (page: () => Promise<unknown>) => renderToStaticMarkup(createElement("div", null, (await page()) as ReactElement));
 const yacht = (id = BOAT_A) => html(() => YachtPage({ params: Promise.resolve({ id }) }));
 const PAGES: [string, () => Promise<string>][] = [
+  ["Dashboard", () => html(DashboardPage)],
   ["My Yachts", () => html(MyYachtsPage)],
   ["yacht page", () => yacht()],
+  ["Maintenance", () => html(MaintenancePage)],
+  ["Contracts", () => html(ContractsPage)],
 ];
 const NOT_THEIRS = /Private Boat B|theirs|private-to-b|Other Person|b-job|lost-boat|B activity/;
 const INTERNAL = /comps|not-shared|INTERNAL NOTE|secret-path|service-token/;
@@ -118,15 +124,58 @@ describe("every page", () => {
     currentUser = REVOKED;
     await expect(yacht()).rejects.toThrow("NOT_FOUND");
     expect(await html(MyYachtsPage)).toContain("No yachts on file yet.");
+    expect(await html(DashboardPage)).not.toContain("Example One");
   });
 
   it("keeps no invented person, boat, price or contact in the portal's client pages", () => {
     const root = path.resolve(__dirname, "../../app/(portal)/portal");
     const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => (statSync(path.join(dir, n)).isDirectory() ? files(path.join(dir, n)) : [path.join(dir, n)]));
-    const source = ["my-yachts", "services"].flatMap((d) => files(path.join(root, d))).map((f) => readFileSync(f, "utf8")).join("\n");
+    const source = ["dashboard", "my-yachts", "maintenance", "services", "documents", "contracts"].flatMap((d) => files(path.join(root, d))).map((f) => readFileSync(f, "utf8")).join("\n");
     expect(source).not.toMatch(/Serenity|Windchaser|Aegean|Monaco|"James"|DEMO_|\) 555-|Torres|Lindgren|Nakamura|Swenson|Rogers|Morrison|Lisa Chen|Medina|Reeves|\$\d/);
     // Marina claims nobody has confirmed.
     expect(source).not.toMatch(/priority access|priority placement|preferred rates|"Total Slips", value: "\d/i);
+  });
+});
+
+describe("Dashboard", () => {
+  it("counts and lists real records", async () => {
+    const page = await html(DashboardPage);
+    for (const text of ["Welcome back, Sample", "Example One", "2020 Example 40 · 40 ft", "May 15", "Survey booked", "Photo added", "File contract added to Documents"]) expect(page).toContain(text);
+    expect(page).toMatch(/>1<\/p><p[^>]*>Active Vessels/);
+    expect(page).toMatch(/>1<\/p><p[^>]*>Pending Services/);
+    expect(page).toMatch(/>2<\/p><p[^>]*>Documents/);
+    expect(page).toContain(`/portal/my-yachts/${BOAT_A}`);
+    expect(page).toContain("/api/portal/documents/photo/download");
+  });
+
+  it("shows the to-sign bar, then Signed by you, then Completed", async () => {
+    envelopes = { [A.id]: [envelope("one")] };
+    expect(await html(DashboardPage)).toContain("You have 1 document to sign");
+    envelopes = { [A.id]: [envelope("one", SIGNED)] };
+    let page = await html(DashboardPage);
+    expect(page).toContain("Agreement one: signed by you. Waiting for the other signatures");
+    expect(page).not.toContain("to sign</span>");
+    envelopes = { [A.id]: [envelope("one", { status: "completed", recipientStatus: "signed", completedAt: "2026-12-13T20:00:00Z" })] };
+    page = await html(DashboardPage);
+    expect(page).toContain("Agreement one completed");
+    expect(page).not.toContain("signed by you");
+  });
+
+  it("shows honest empty states for a client with no records", async () => {
+    currentUser = REVOKED;
+    const page = await html(DashboardPage);
+    for (const text of ["No yachts on file yet.", "No activity yet.", ">None<"]) expect(page).toContain(text);
+  });
+
+  it("never turns a failed read into zero or none", async () => {
+    envelopes = null;
+    for (const t of ["yachts", "activity_log"]) broken.add(t);
+    const page = await html(DashboardPage);
+    expect(page.match(/Can&#x27;t load right now/g)).toHaveLength(4);
+    expect(page).toContain("Your contracts can&#x27;t be loaded");
+    expect(page).toContain("Your yachts can&#x27;t be loaded");
+    expect(page).toContain("Some activity can&#x27;t be loaded");
+    expect(page).not.toMatch(/No yachts on file|No activity yet|>None</);
   });
 });
 
@@ -166,12 +215,39 @@ describe("the yacht page", () => {
   });
 });
 
-it("keeps the recorded day whatever the time zone", () => {
-  const at = (day: string, now: string) => toMaintenanceRecord(job("x", { service_date: day }), [], new Date(now));
-  expect(at("2026-03-01", "2026-03-01T12:00:00Z")).toMatchObject({ date: "Mar 1, 2026", month: "March 2026", upcoming: true });
-  // 11 PM in Seattle on Mar 1 is already Mar 2 in UTC.
-  expect(at("2026-03-01", "2026-03-02T07:00:00Z").upcoming).toBe(true);
-  expect(at("2026-03-01", "2026-03-02T09:00:00Z").upcoming).toBe(false);
+describe("Contracts", () => {
+  it("links an agreement to its boat and documents, only when recorded", async () => {
+    envelopes = { [A.id]: [envelope("one", SIGNED), envelope("unlinked")] };
+    const page = await html(ContractsPage);
+    expect(page.match(/View yacht/g)).toHaveLength(1);
+    expect(page).toContain(`/portal/documents?vessel=${BOAT_A}`);
+  });
+});
+
+describe("Maintenance", () => {
+  it("shows real records and totals, and never guesses what is overdue", async () => {
+    const page = await html(MaintenancePage);
+    for (const text of ["Job past", "Job next", "March 2020", "May 2099", "Not tracked yet", "Not on file"]) expect(page).toContain(text);
+    expect(page).toMatch(/>2<\/p><p[^>]*>Total Records/);
+    expect(page).toMatch(/>\$0\.00<\/p><p[^>]*>Total Spent YTD/);
+  });
+
+  it("keeps the page with an honest empty state, or says it cannot load", async () => {
+    db.tables.maintenance_records = [];
+    expect(await html(MaintenancePage)).toContain("No maintenance records on file yet.");
+    broken.add("maintenance_records");
+    const page = await html(MaintenancePage);
+    expect(page).toContain("Your maintenance records can&#x27;t be loaded right now.");
+    expect(page).not.toContain("on file yet.");
+  });
+
+  it("keeps the recorded day whatever the time zone", () => {
+    const at = (day: string, now: string) => toMaintenanceRecord(job("x", { service_date: day }), [], new Date(now));
+    expect(at("2026-03-01", "2026-03-01T12:00:00Z")).toMatchObject({ date: "Mar 1, 2026", month: "March 2026", upcoming: true });
+    // 11 PM in Seattle on Mar 1 is already Mar 2 in UTC.
+    expect(at("2026-03-01", "2026-03-02T07:00:00Z").upcoming).toBe(true);
+    expect(at("2026-03-01", "2026-03-02T09:00:00Z").upcoming).toBe(false);
+  });
 });
 
 it("the shared helpers bring no server code into the browser", () => {
