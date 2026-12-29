@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { agreementLines, nextAppointment, recentActivity, yachtCard } from "@/lib/portal/records";
+import { nextAppointment, recentActivity, yachtCard } from "@/lib/portal/records";
 import {
+  agreementLines,
   loadActivity,
   loadAgreementBoats,
   loadAgreements,

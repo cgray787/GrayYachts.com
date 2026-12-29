@@ -1,16 +1,18 @@
 // Loads the signed-in client's own records for the portal pages. Server only.
 // Reads run through the client's session and are checked again in ./server.ts.
 // Each part loads on its own; `null` always means "could not load".
-import { graySignSession, isGraySignEnabled, type PortalEnvelope } from "@/lib/graysign/server";
+import { graySignSession, isGraySignEnabled, splitEnvelopes, type PortalEnvelope } from "@/lib/graysign/server";
 import type { ClientDocument, ClientVessel } from "./access";
 import {
   allDocuments,
   toMaintenanceRecord,
   type ActivityRow,
   type AgreementBoats,
+  type AgreementLine,
   type MaintenanceRecord,
   type MaintenanceRow,
 } from "./records";
+import { shortDate } from "./ui";
 import { listAccessibleVessels, listVesselDocuments, type PortalDb, type PortalSession } from "./server";
 
 async function orNull<T>(what: string, work: () => Promise<T>): Promise<T | null> {
@@ -68,6 +70,22 @@ export async function loadAgreements(): Promise<PortalEnvelope[] | null | "off">
     if (!session) throw new Error("no confirmed session");
     return session.api.listEnvelopes(session.client);
   });
+}
+
+export function agreementLines(envelopes: PortalEnvelope[]): AgreementLine[] {
+  const { waiting, signed, completed } = splitEnvelopes(envelopes);
+  const line = (e: PortalEnvelope, state: AgreementLine["state"], label: string): AgreementLine => ({
+    id: e.id,
+    title: e.title,
+    state,
+    label,
+    documentIds: state === "completed" ? e.documents.map((d) => d.id) : [],
+  });
+  return [
+    ...waiting.map((e) => line(e, "sign", "Waiting for your signature")),
+    ...signed.map((e) => line(e, "signed", "Signed by you. Waiting for the other signatures")),
+    ...completed.map((e) => line(e, "completed", ["Completed", shortDate(e.completedAt)].filter(Boolean).join(" "))),
+  ];
 }
 
 /**

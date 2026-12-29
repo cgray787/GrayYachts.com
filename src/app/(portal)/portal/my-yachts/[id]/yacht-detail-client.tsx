@@ -54,7 +54,7 @@ export default function YachtDetailClient(props: YachtDetailProps) {
   return (
     <div className="min-h-screen bg-bg-primary">
       {/* ── Hero banner ── */}
-      <div className="relative h-72 w-full overflow-hidden sm:h-80 md:h-96">
+      <div className="relative h-72 w-full overflow-x-auto sm:h-80 md:h-96">
         <YachtPhoto url={yacht.photoUrl} gradient={yacht.gradient} className="absolute inset-0 h-full" />
         <div className="absolute inset-0 bg-gradient-to-b from-transparent to-bg-card" />
         {/* Yacht name */}

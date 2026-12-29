@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
-import { agreementLines, missingDetails, yachtCard } from "@/lib/portal/records";
-import { loadAgreementBoats, loadAgreements, loadDocuments, loadMaintenance, loadVessels } from "@/lib/portal/records-data";
+import { missingDetails, yachtCard } from "@/lib/portal/records";
+import { agreementLines, loadAgreementBoats, loadAgreements, loadDocuments, loadMaintenance, loadVessels } from "@/lib/portal/records-data";
 import { portalSession } from "@/lib/portal/server";
 import YachtDetailClient from "./yacht-detail-client";
 

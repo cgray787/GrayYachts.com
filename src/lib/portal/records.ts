@@ -1,6 +1,7 @@
 // The client's own records in the shape the portal pages show them. Pure logic,
-// no I/O. In every loaded value `null` means "could not load", never "none".
-import { splitEnvelopes, type PortalEnvelope } from "@/lib/graysign/server";
+// no I/O. Browser components use this file, so import only types from server
+// modules. In every loaded value `null` means "could not load", never "none".
+import type { PortalEnvelope } from "@/lib/graysign/server";
 import type { ClientDocument, ClientVessel, FolderGroup } from "./access";
 import { shortDate, statusLabel, vesselSpec } from "./ui";
 
@@ -165,22 +166,6 @@ export interface AgreementLine {
   state: "sign" | "signed" | "completed";
   label: string;
   documentIds: string[];
-}
-
-export function agreementLines(envelopes: PortalEnvelope[]): AgreementLine[] {
-  const { waiting, signed, completed } = splitEnvelopes(envelopes);
-  const line = (e: PortalEnvelope, state: AgreementLine["state"], label: string): AgreementLine => ({
-    id: e.id,
-    title: e.title,
-    state,
-    label,
-    documentIds: state === "completed" ? e.documents.map((d) => d.id) : [],
-  });
-  return [
-    ...waiting.map((e) => line(e, "sign", "Waiting for your signature")),
-    ...signed.map((e) => line(e, "signed", "Signed by you. Waiting for the other signatures")),
-    ...completed.map((e) => line(e, "completed", ["Completed", shortDate(e.completedAt)].filter(Boolean).join(" "))),
-  ];
 }
 
 export interface ActivityRow {

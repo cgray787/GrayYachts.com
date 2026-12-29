@@ -248,6 +248,11 @@ describe("Maintenance", () => {
   });
 });
 
+it("the shared helpers bring no server code into the browser", () => {
+  const source = readFileSync(path.resolve(__dirname, "records.ts"), "utf8");
+  expect(source).not.toMatch(/import (?!type)[^;]*(graysign\/server|\.\/server|records-data)"/);
+});
+
 it("the client menu keeps every page it had and adds My Yachts", () => {
   const page = renderToStaticMarkup(createElement(Sidebar, { contractsEnabled: true }));
   for (const label of ["Dashboard", "My Yachts", "Yacht Catalog", "Compare Yachts", "Documents", "Contracts", "Maintenance", "Services"]) expect(page).toContain(label);
