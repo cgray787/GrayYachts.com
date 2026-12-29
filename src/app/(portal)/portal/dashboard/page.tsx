@@ -28,7 +28,7 @@ export default async function DashboardPage() {
     loadFirstName(session),
     vesselsLoading,
     loadAgreements(),
-    loadActivity(session),
+    vesselsLoading.then((list) => (list ? loadActivity(session, list) : null)),
     vesselsLoading.then((list) => Promise.all((list ?? []).map((v) => loadDocuments(session, v.id)))),
     vesselsLoading.then((list) => (list ? loadMaintenance(session, list) : null)),
     vesselsLoading.then((list) => loadAgreementBoats(session.db, list ?? [])),
@@ -59,7 +59,7 @@ export default async function DashboardPage() {
             </Link>
           )}
           {signed.map((line) => (
-            <Link key={line.id} href={boats[line.id] ? `/portal/my-yachts/${boats[line.id]}` : "/portal/contracts"} className={`${bar} border-border`}>
+            <Link key={line.id} href={boats?.[line.id] ? `/portal/my-yachts/${boats[line.id]}` : "/portal/contracts"} className={`${bar} border-border`}>
               <span className="min-w-0">
                 {line.title}: signed by you. Waiting for the other signatures
               </span>

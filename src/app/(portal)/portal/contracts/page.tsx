@@ -79,7 +79,7 @@ export default async function ContractsPage() {
                         Sent by {e.senderName ?? "Gray Yachts"}
                         {e.sentAt ? ` · ${day(e.sentAt)}` : ""}
                       </p>
-                      <BoatLinks vesselId={boats[e.id]} />
+                      <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
                     <form method="post" action={`/portal/contracts/${e.id}/sign`} target="_blank">
                       <button type="submit" className={goldButton}>
@@ -102,7 +102,7 @@ export default async function ContractsPage() {
                     <p className="mt-1 text-xs text-text-secondary">
                       Waiting for the other signatures. The signed copy will appear here when everyone has signed.
                     </p>
-                    <BoatLinks vesselId={boats[e.id]} />
+                    <BoatLinks vesselId={boats?.[e.id]} />
                   </li>
                 ))}
               </ul>
@@ -120,7 +120,7 @@ export default async function ContractsPage() {
                       <p className="mt-1 text-xs text-text-secondary">
                         Completed{e.completedAt ? ` ${day(e.completedAt)}` : ""}
                       </p>
-                      <BoatLinks vesselId={boats[e.id]} />
+                      <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {e.documents.map((d) => (

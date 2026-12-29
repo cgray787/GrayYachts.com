@@ -7,22 +7,22 @@ const specialties = [
   {
     role: "Fiberglass",
     description:
-      "Expert gelcoat and fiberglass repair, structural reinforcement, blister repair, and custom fabrication.",
+      "Gelcoat and fiberglass repair, structural reinforcement, blister repair, and custom fabrication.",
   },
   {
     role: "Painting",
     description:
-      "Professional hull painting, Awlgrip topside refinishing, anti-fouling bottom paint, and custom graphics.",
+      "Hull painting, Awlgrip topside refinishing, anti-fouling bottom paint, and custom graphics.",
   },
   {
     role: "Hull Cleaning",
     description:
-      "Underwater hull cleaning, zinc replacement, propeller service, and through-hull inspection. Eco-friendly methods.",
+      "Underwater hull cleaning, zinc replacement, propeller service, and through-hull inspection.",
   },
   {
     role: "Detail Cleaning",
     description:
-      "Premium interior and exterior detailing, teak restoration, canvas care, stainless polishing, and ceramic coating.",
+      "Interior and exterior detailing, teak restoration, canvas care, stainless polishing, and ceramic coating.",
   },
 ];
 
@@ -49,9 +49,8 @@ export default function EngineBoatPage() {
           Engine & Boat Service
         </h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Expert marine technicians and specialists available for all your vessel
-          maintenance and repair needs. Mobile service available throughout the
-          Puget Sound region.
+          Ask Gray Yachts for a referral for your vessel&apos;s maintenance and
+          repairs.
         </p>
       </div>
 

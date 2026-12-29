@@ -13,7 +13,7 @@ import {
   type MaintenanceRow,
 } from "./records";
 import { shortDate } from "./ui";
-import { listAccessibleVessels, listVesselDocuments, type PortalDb, type PortalSession } from "./server";
+import { COUNTED, listAccessibleVessels, listVesselDocuments, wholeList, type PortalDb, type PortalSession } from "./server";
 
 async function orNull<T>(what: string, work: () => Promise<T>): Promise<T | null> {
   try {
@@ -38,27 +38,26 @@ export function loadDocuments(session: PortalSession, vesselId: string): Promise
 /** The client's own maintenance records, on boats they can still open. */
 export function loadMaintenance(session: PortalSession, vessels: ClientVessel[]): Promise<MaintenanceRecord[] | null> {
   return orNull("maintenance", async () => {
-    const { data, error } = await session.db
+    const result = await session.db
       .from("maintenance_records")
-      .select("id, yacht_id, service_date, category, title, description, technician, cost")
+      .select("id, yacht_id, service_date, category, title, description, technician, cost", COUNTED)
       .eq("user_id", session.userId)
       .order("service_date", { ascending: false });
-    if (error) throw new Error("query failed");
-    return ((data ?? []) as MaintenanceRow[])
+    return wholeList<MaintenanceRow>(result, "maintenance records")
       .filter((row) => row.yacht_id === null || vessels.some((v) => v.id === row.yacht_id))
       .map((row) => toMaintenanceRecord(row, vessels));
   });
 }
 
-export function loadActivity(session: PortalSession): Promise<ActivityRow[] | null> {
+/** The client's activity log, for boats they can still open. The page takes the newest of these. */
+export function loadActivity(session: PortalSession, vessels: ClientVessel[]): Promise<ActivityRow[] | null> {
   return orNull("activity", async () => {
-    const { data, error } = await session.db
+    const result = await session.db
       .from("activity_log")
-      .select("id, yacht_id, action, created_at")
+      .select("id, yacht_id, action, created_at", COUNTED)
       .eq("user_id", session.userId)
       .order("created_at", { ascending: false });
-    if (error) throw new Error("query failed");
-    return ((data ?? []) as ActivityRow[]).slice(0, 5);
+    return wholeList<ActivityRow>(result, "activity").filter((row) => vessels.some((v) => v.id === row.yacht_id));
   });
 }
 
@@ -92,17 +91,17 @@ export function agreementLines(envelopes: PortalEnvelope[]): AgreementLine[] {
  * Which of these boats each agreement belongs to. The Command Center records it
  * when it builds the profile. Without a record an agreement is never guessed
  * onto a boat; it still shows on the Dashboard and Contracts. Boats whose
- * agreements this person may not see are left out.
+ * agreements this person may not see are left out. Null when the links could
+ * not be read, as before the Command Center's table exists.
  */
-export async function loadAgreementBoats(db: PortalDb, vessels: ClientVessel[]): Promise<AgreementBoats> {
+export async function loadAgreementBoats(db: PortalDb, vessels: ClientVessel[]): Promise<AgreementBoats | null> {
   const ids = vessels.filter((v) => canSeeAgreements(v.role)).map((v) => v.id);
   if (ids.length === 0) return {};
   const rows = await orNull("agreement links", async () => {
-    const { data, error } = await db.from("portal_profile_builds").select("envelope_id, yacht_id").in("yacht_id", ids);
-    if (error) throw new Error("query failed");
-    return (data ?? []) as { envelope_id: string; yacht_id: string }[];
+    const result = await db.from("portal_profile_builds").select("envelope_id, yacht_id", COUNTED).in("yacht_id", ids);
+    return wholeList<{ envelope_id: string; yacht_id: string }>(result, "agreement links");
   });
-  return Object.fromEntries((rows ?? []).filter((row) => ids.includes(row.yacht_id)).map((row) => [row.envelope_id, row.yacht_id]));
+  return rows && Object.fromEntries(rows.filter((row) => ids.includes(row.yacht_id)).map((row) => [row.envelope_id, row.yacht_id]));
 }
 
 export async function loadFirstName(session: PortalSession): Promise<string | null> {

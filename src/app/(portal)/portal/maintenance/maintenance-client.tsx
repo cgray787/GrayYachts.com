@@ -11,8 +11,9 @@ import {
   SlidersHorizontal,
   ArrowUpDown,
   Wrench,
+  type LucideIcon,
 } from "lucide-react";
-import { MAINTENANCE_CATEGORIES, mailBroker, money, type MaintenanceRecord } from "@/lib/portal/records";
+import { MAINTENANCE_CATEGORIES, mailBroker, money, type MaintenanceRecord, type Spent } from "@/lib/portal/records";
 import { cn } from "@/lib/utils";
 
 const ALL = "All Records";
@@ -32,19 +33,20 @@ export default function MaintenanceClient({
 }: {
   /** Null when the records could not be loaded. */
   records: MaintenanceRecord[] | null;
-  spent: number | null;
+  spent: Spent | null;
 }) {
   const [activeTab, setActiveTab] = useState(ALL);
   const [upcomingOnly, setUpcomingOnly] = useState(false);
   const [oldestFirst, setOldestFirst] = useState(false);
 
   const all = records ?? [];
-  const stats = [
+  const noCost = spent?.withoutCost ?? 0;
+  const stats: { icon: LucideIcon; value: string | null; label: string; note?: string; iconColor: string; iconBg: string }[] = [
     { icon: FileText, value: records && String(all.length), label: "Total Records", iconColor: "text-blue-400", iconBg: "bg-blue-400/10" },
     { icon: CalendarDays, value: records && String(all.filter((r) => r.upcoming).length), label: "Upcoming", iconColor: "text-emerald-400", iconBg: "bg-emerald-400/10" },
     // Records have no done or overdue field, so a count here would be a guess.
     { icon: AlertTriangle, value: "Not tracked yet", label: "Overdue", iconColor: "text-yellow-400", iconBg: "bg-yellow-400/10" },
-    { icon: DollarSign, value: spent === null ? null : money(spent), label: "Total Spent YTD", iconColor: "text-purple-400", iconBg: "bg-purple-400/10" },
+    { icon: DollarSign, value: spent && money(spent.total), label: "Total Spent YTD", note: noCost > 0 ? `${noCost} ${noCost === 1 ? "record has" : "records have"} no cost` : undefined, iconColor: "text-purple-400", iconBg: "bg-purple-400/10" },
   ];
 
   const filtered = all
@@ -138,6 +140,7 @@ export default function MaintenanceClient({
               <p className="mt-0.5 text-sm text-text-secondary">
                 {stat.label}
               </p>
+              {stat.note && <p className="mt-0.5 text-xs text-text-secondary">{stat.note}</p>}
             </div>
           );
         })}
@@ -183,7 +186,7 @@ export default function MaintenanceClient({
               ? "Your maintenance records can't be loaded right now."
               : all.length > 0
                 ? "No records match this filter."
-                : "No maintenance records on file yet."}
+                : "No maintenance records under your login."}
           </p>
         </div>
       )}

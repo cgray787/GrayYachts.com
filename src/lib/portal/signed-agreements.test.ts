@@ -100,7 +100,7 @@ describe.each(["spouse", "captain", "crew", "viewer", "Owner", "", null, undefin
       expect(page).not.toMatch(TRACE);
       expect(page).toContain("Example One");
     }
-    expect(await yacht()).not.toContain("No contracts are linked");
+    expect(await yacht()).not.toMatch(/contracts to show|contracts can/);
   });
 
   it("sees exactly the same pages when the boat has no agreement at all", async () => {
