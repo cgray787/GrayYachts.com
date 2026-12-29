@@ -61,14 +61,14 @@ function partsOf(spy: { mock: { calls: unknown[][] } }) {
   return mime
     .split(/\r\n\r\n/)
     .slice(1)
-    .map((chunk) => chunk.split(/\r\n--/)[0].replace(/\r\n/g, "").trim())
-    .filter((body) => body.length > 0 && /^[A-Za-z0-9+/=]+$/.test(body))
-    .map((body) => Buffer.from(body, "base64").toString("utf8"));
+    .map((chunk: string) => chunk.split(/\r\n--/)[0].replace(/\r\n/g, "").trim())
+    .filter((body: string) => body.length > 0 && /^[A-Za-z0-9+/=]+$/.test(body))
+    .map((body: string) => Buffer.from(body, "base64").toString("utf8"));
 }
 
 /** The decoded html body of the first send. */
 function htmlOf(spy: { mock: { calls: unknown[][] } }) {
-  return partsOf(spy).find((part) => part.includes("<div")) ?? "";
+  return partsOf(spy).find((part: string) => part.includes("<div")) ?? "";
 }
 
 let ns: ReturnType<typeof fakeLimiterNamespace>;

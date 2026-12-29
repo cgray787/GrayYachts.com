@@ -7,7 +7,7 @@
  * and the database confirmed the release. The lead's id is chosen before the
  * first save, so two restores at once can only ever make one lead.
  */
-import { attachPhotos, findRecentLead, insertLead, LeadRefusedError, uploadPhoto, type StoredPhoto } from "@/lib/valuation-store";
+import { attachPhotos, findLeadById, findRecentLead, insertLead, LeadRefusedError, uploadPhoto, type StoredPhoto } from "@/lib/valuation-store";
 import { buildPriceGoal } from "@/lib/price-goal";
 import { photoBucket, type PhotoBucket } from "@/lib/yacht-photo-store";
 
@@ -22,7 +22,8 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 type BackupBucket = PhotoBucket & { delete?(key: string): Promise<void> };
 
 export type LeadBackup = {
-  saved_at: string;
+  /** Copies from before Dec 28, 2026 have this only in their file name. */
+  saved_at?: string;
   lead_id?: string;
   name?: string;
   email?: string;
@@ -56,7 +57,11 @@ async function restoreOne(backup: LeadBackup, key: string): Promise<void> {
   const { name, email, phone } = backup;
   if (!name || !email || !phone) throw new LeadRefusedError("Backup has no contact details");
   const answers = backup.answers ?? {};
-  const known = await findRecentLead(email, answers.year_make_model ?? null, backup.saved_at);
+  const savedAt = backup.saved_at ?? key.slice(BACKUP_PREFIX.length).match(/^\d{4}-\d\d-\d\dT[\d:.]+Z/)?.[0];
+  if (!savedAt) throw new LeadRefusedError("Backup has no time");
+  // A copy that knows its lead is about that lead only: the same seller may
+  // have sent the same boat before. Older copies can only go by the details.
+  const known = backup.lead_id ? await findLeadById(backup.lead_id) : await findRecentLead(email, answers.year_make_model ?? null, savedAt);
   if (known && known.status !== "held") return;
   const id =
     known?.id ??
@@ -69,7 +74,7 @@ async function restoreOne(backup: LeadBackup, key: string): Promise<void> {
       answers,
       attribution: { ...backup.attribution, restored_from_backup: "true" },
       parsed: backup.parsed ?? buildPriceGoal(answers),
-      createdAt: backup.saved_at,
+      createdAt: savedAt,
     }));
   if (!id) throw new LeadRefusedError("Database refused the lead");
   const photos = backup.photos ?? [];
@@ -78,7 +83,7 @@ async function restoreOne(backup: LeadBackup, key: string): Promise<void> {
     const saved = await uploadPhoto(id, i, photo.content).catch(() => null);
     if (saved) stored.push(saved);
   }
-  if (stored.length < photos.length && Date.now() - Date.parse(backup.saved_at) < PHOTO_PATIENCE_MS) throw new Error("Photos are not uploaded yet");
+  if (stored.length < photos.length && Date.now() - Date.parse(savedAt) < PHOTO_PATIENCE_MS) throw new Error("Photos are not uploaded yet");
   if (!(await attachPhotos(id, stored))) throw new Error("Lead is not released yet");
 }
 

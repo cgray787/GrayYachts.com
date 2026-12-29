@@ -134,6 +134,17 @@ export async function attachPhotos(leadId: string, photos: StoredPhoto[]): Promi
   return false;
 }
 
+/** One lead by its own id. Null when it is not on file; throws when that is not known. */
+export async function findLeadById(id: string): Promise<{ id: string; status: string } | null> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/valuation_leads?select=id,status&id=eq.${encodeURIComponent(id)}`, {
+    signal: AbortSignal.timeout(20000),
+    headers: headers(),
+  });
+  if ([400, 422].includes(res.status)) throw new LeadRefusedError(`Lead lookup HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`Lead lookup HTTP ${res.status}`);
+  return ((await res.json()) as { id: string; status: string }[])[0] ?? null;
+}
+
 /**
  * The same seller and boat already on file from about the time a backup was
  * saved: the database can take a lead and still time out, or the seller may
