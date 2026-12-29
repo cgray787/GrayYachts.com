@@ -185,11 +185,20 @@ export async function getDownloadableDocument(
   return { document: toClientDocument(doc), bucket: doc.storage_bucket, path: doc.storage_path };
 }
 
-/** Read a private storage object server-side, after authorization. */
+/**
+ * Read a private storage object server-side, after authorization. Null only
+ * when the file itself is missing. Any other storage failure throws.
+ */
 export async function readStoredFile(bucket: string, path: string): Promise<Blob | null> {
   const admin = createAdminClient();
   const { data, error } = await admin.storage.from(bucket).download(path);
-  if (error || !data) return null;
+  if (error) {
+    const { statusCode, message } = error as { statusCode?: string; message?: string };
+    // A missing bucket also answers 404, but that is a fault, not a missing file.
+    if ((statusCode === "404" || statusCode === "NoSuchKey") && !/bucket/i.test(message ?? "")) return null;
+    fail({ code: statusCode, message }, "stored file");
+  }
+  if (!data) fail(null, "stored file");
   return data as Blob;
 }
 

@@ -127,6 +127,8 @@ describe("every page", () => {
     expect(source).not.toMatch(/Serenity|Windchaser|Aegean|Monaco|"James"|DEMO_|\) 555-|Torres|Lindgren|Nakamura|Swenson|Rogers|Morrison|Lisa Chen|Medina|Reeves|\$\d/);
     // Marina claims nobody has confirmed.
     expect(source).not.toMatch(/priority access|priority placement|preferred rates|"Total Slips", value: "\d/i);
+    // Nobody is on file, so nothing may say that someone is vetted, insured or available.
+    expect(source).not.toMatch(/trusted|recommended by|partners|expert|professional|experienced c|insured|on schedule|service available|captain available|crew available|services offered|we help with|curated|eco-friendly/i);
   });
 });
 
