@@ -1,4 +1,5 @@
-// Signed agreements on a boat are for its owners and co-owners only. The fake
+// Signed agreements and the Offers & Closing folder are for a boat's owners and
+// co-owners only. The fake
 // database has no row-level security, so the checks in code are what is tested.
 // Synthetic data.
 import { createElement, type ReactElement } from "react";
@@ -33,7 +34,7 @@ import MyYachtsPage from "@/app/(portal)/portal/my-yachts/page";
 import { GET as downloadRoute } from "@/app/api/portal/documents/[documentId]/download/route";
 import { GET as listRoute } from "@/app/api/portal/vessels/[vesselId]/documents/route";
 
-const ID = { filed: "20000000-0000-4000-8000-000000000001", other: "20000000-0000-4000-8000-000000000002", byHand: "20000000-0000-4000-8000-000000000003", survey: "20000000-0000-4000-8000-000000000004" };
+const ID = { filed: "20000000-0000-4000-8000-000000000001", other: "20000000-0000-4000-8000-000000000002", byHand: "20000000-0000-4000-8000-000000000003", survey: "20000000-0000-4000-8000-000000000004", offer: "20000000-0000-4000-8000-000000000005" };
 const doc = (id: string, folder: string, source: string, name: string) => ({
   id, yacht_id: BOAT, folder, client_visible: true, internal_kind: null, status: "active", title: name, description: null, file_name: `${name}.pdf`,
   file_type: "application/pdf", file_size: 2048, storage_bucket: "portal-vessel-documents", storage_path: id, source, created_at: "2026-12-10T20:00:00Z",
@@ -56,6 +57,7 @@ beforeEach(() => {
       doc(ID.other, "offers_closing", "graysign", "secret-addendum"),
       // Filed by hand: the folder marks it.
       doc(ID.byHand, "listing_agreement", "broker_upload", "secret-by-hand"),
+      doc(ID.offer, "offers_closing", "broker_upload", "secret-offer"),
       doc(ID.survey, "survey_mechanical", "broker_upload", "Survey"),
     ],
     maintenance_records: [],
@@ -72,8 +74,8 @@ const html = async (page: () => Promise<unknown>) => renderToStaticMarkup(create
 const yacht = () => html(() => YachtPage({ params: Promise.resolve({ id: BOAT }) }));
 const open = (documentId: string) => downloadRoute(new Request("https://x.test"), { params: Promise.resolve({ documentId }) });
 const list = (query = "") => listRoute(new Request(`https://x.test/${query}`), { params: Promise.resolve({ vesselId: BOAT }) });
-const AGREEMENTS = [ID.filed, ID.other, ID.byHand];
-const TRACE = /secret|agreement/i;
+const AGREEMENTS = [ID.filed, ID.other, ID.byHand, ID.offer];
+const TRACE = /secret|agreement|offer|closing/i;
 
 describe.each(["spouse", "captain", "crew", "viewer", "Owner", "", null, undefined])("a person on the boat with role %j", (role) => {
   beforeEach(() => void member(role));
@@ -89,7 +91,7 @@ describe.each(["spouse", "captain", "crew", "viewer", "Owner", "", null, undefin
     expect(body).not.toMatch(TRACE);
     expect(body).toContain("Survey");
     expect(await (await list("?folder=listing_agreement")).json()).toMatchObject({ folders: [] });
-    expect(await (await list("?folder=offers_closing")).text()).not.toMatch(TRACE);
+    expect(await (await list("?folder=offers_closing")).json()).toMatchObject({ folders: [] });
   });
 
   it("finds no trace of one on any page, count or activity", async () => {
@@ -101,6 +103,11 @@ describe.each(["spouse", "captain", "crew", "viewer", "Owner", "", null, undefin
       expect(page).toContain("Example One");
     }
     expect(await yacht()).not.toMatch(/contracts to show|contracts can/);
+  });
+
+  it("sees no free-text activity, which could name an agreement or an offer", async () => {
+    db.tables.activity_log = [{ id: "1", user_id: ME, yacht_id: BOAT, action: "secret offer received", created_at: "2026-12-12T20:00:00Z" }];
+    expect(await html(DashboardPage)).not.toMatch(TRACE);
   });
 
   it("sees exactly the same pages when the boat has no agreement at all", async () => {
@@ -125,9 +132,12 @@ describe.each(["owner", "co_owner"])("a person on the boat with role %s", (role)
     member(role);
     for (const id of AGREEMENTS) expect((await open(id)).status).toBe(200);
     const body = await (await list()).text();
-    for (const name of ["secret-listing", "secret-addendum", "secret-by-hand"]) expect(body).toContain(name);
-    expect(await html(DashboardPage)).toMatch(/>4<\/p><p[^>]*>Documents/);
+    for (const name of ["secret-listing", "secret-addendum", "secret-by-hand", "secret-offer", "Offers & Closing"]) expect(body).toContain(name);
+    expect(await html(DashboardPage)).toMatch(/>5<\/p><p[^>]*>Documents/);
     expect(await yacht()).toContain("Contracts</h2>");
+    db.tables.portal_vessel_documents = [];
+    db.tables.activity_log = [{ id: "1", user_id: ME, yacht_id: BOAT, action: "Offer received", created_at: "2026-12-12T20:00:00Z" }];
+    expect(await html(DashboardPage)).toContain("Offer received");
   });
 
   it("sees nothing once removed from the boat", async () => {

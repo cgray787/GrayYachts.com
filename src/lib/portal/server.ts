@@ -15,6 +15,7 @@ import {
   canSeeDocument,
   groupByFolder,
   isClientFolder,
+  isOwnerOnlyFolder,
   isUuid,
   toClientDocument,
   toClientVessel,
@@ -132,7 +133,7 @@ export interface VesselDocumentsResult {
 
 /**
  * Client-safe documents for one vessel, grouped into the four folders. People
- * who may not see signed agreements never get the Listing Agreement folder.
+ * who may not see owner-only folders never get them, not even empty.
  * Returns null when the vessel is not accessible to the user.
  * Returns "invalid_folder" when a folder filter outside the four is requested.
  */
@@ -163,7 +164,7 @@ export async function listVesselDocuments(
     .map(toClientDocument);
   const folders = groupByFolder(safe)
     .filter((g) => !folder || g.folder === folder)
-    .filter((g) => g.folder !== "listing_agreement" || canSeeAgreements(vessel.role));
+    .filter((g) => !isOwnerOnlyFolder(g.folder) || canSeeAgreements(vessel.role));
   return { vessel, folders };
 }
 

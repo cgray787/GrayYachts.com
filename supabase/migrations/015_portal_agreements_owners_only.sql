@@ -1,9 +1,11 @@
--- Signed agreements in the portal are for a vessel's owners and co-owners only.
+-- Signed agreements and the Offers & Closing folder in the portal are for a
+-- vessel's owners and co-owners only.
 -- Before this, anyone linked to the vessel (spouse, captain) could read the
 -- document row straight from the API, without going through the site.
 --
--- Signed agreement = filed by GrayYachts Sign (source), or in the Listing
--- Agreement folder. The same rule is in src/lib/portal/access.ts.
+-- Owner-only = filed by GrayYachts Sign (source), or in the Listing Agreement
+-- or Offers & Closing folder. The same rule is in src/lib/portal/access.ts
+-- (OWNER_ONLY_FOLDERS).
 -- Additive to 010 and 014. Staff access does not change. Safe to run twice.
 -- Rollback: supabase/rollbacks/015_portal_agreements_owners_only.down.sql
 
@@ -46,7 +48,7 @@ create policy "Admins and vessel members can view vessel documents" on public.po
       and status = 'active'
       and folder in ('listing_agreement', 'marketing_assets', 'survey_mechanical', 'offers_closing')
       and case
-        when source = 'graysign' or folder = 'listing_agreement' then public.portal_is_vessel_owner(yacht_id)
+        when source = 'graysign' or folder in ('listing_agreement', 'offers_closing') then public.portal_is_vessel_owner(yacht_id)
         else public.portal_has_vessel_access(yacht_id)
       end
     )

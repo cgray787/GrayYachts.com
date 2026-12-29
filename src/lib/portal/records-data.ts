@@ -49,7 +49,10 @@ export function loadMaintenance(session: PortalSession, vessels: ClientVessel[])
   });
 }
 
-/** The client's activity log, for boats they can still open. The page takes the newest of these. */
+/**
+ * The client's activity log. An entry is free text and could name an agreement
+ * or an offer, so only entries on boats where they may see those are kept.
+ */
 export function loadActivity(session: PortalSession, vessels: ClientVessel[]): Promise<ActivityRow[] | null> {
   return orNull("activity", async () => {
     const result = await session.db
@@ -57,7 +60,7 @@ export function loadActivity(session: PortalSession, vessels: ClientVessel[]): P
       .select("id, yacht_id, action, created_at", COUNTED)
       .eq("user_id", session.userId)
       .order("created_at", { ascending: false });
-    return wholeList<ActivityRow>(result, "activity").filter((row) => vessels.some((v) => v.id === row.yacht_id));
+    return wholeList<ActivityRow>(result, "activity").filter((row) => vessels.some((v) => v.id === row.yacht_id && canSeeAgreements(v.role)));
   });
 }
 

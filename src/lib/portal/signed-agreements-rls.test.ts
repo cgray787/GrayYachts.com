@@ -2,6 +2,7 @@
 // straight from the database, going around the site.
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
+import { CLIENT_FOLDERS, OWNER_ONLY_FOLDERS } from "./access";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 const file = (path: string) => readFileSync(new URL(`../../../supabase/${path}`, import.meta.url), "utf8");
@@ -27,7 +28,7 @@ async function reads(name: string): Promise<string[]> {
   return rows.map((r) => r.title);
 }
 const ALL = ["by-hand", "marketing", "offer", "signed-listing", "signed-other", "survey"];
-const NO_AGREEMENTS = ["marketing", "offer", "survey"];
+const NOT_OWNER_ONLY = ["marketing", "survey"];
 
 beforeAll(async () => {
   db = new PGlite();
@@ -65,8 +66,20 @@ it("after 015, run twice, only owners, co-owners and staff can", async () => {
   await db.exec(UP);
   await db.exec(UP);
   for (const name of ["direct owner", "owner", "co_owner", "admin"]) expect([name, await reads(name)]).toEqual([name, ALL]);
-  for (const name of ["spouse", "captain", "crew", "viewer", "", "no role"]) expect([name, await reads(name)]).toEqual([name, NO_AGREEMENTS]);
+  for (const name of ["spouse", "captain", "crew", "viewer", "", "no role"]) expect([name, await reads(name)]).toEqual([name, NOT_OWNER_ONLY]);
   for (const name of ["removed owner", "stranger"]) expect([name, await reads(name)]).toEqual([name, []]);
+});
+
+it("the database and the site keep the same folders for owners", async () => {
+  await db.exec("begin; delete from public.portal_vessel_documents");
+  for (const folder of CLIENT_FOLDERS) {
+    await db.query("insert into public.portal_vessel_documents(yacht_id, folder, client_visible, title, file_name, storage_path, source) values ($1, $2, true, $2, 'f.pdf', $2, 'broker_upload')", [BOAT, folder]);
+  }
+  const captain = await reads("captain");
+  const owner = await reads("owner");
+  await db.exec("rollback");
+  expect(owner).toEqual([...CLIENT_FOLDERS].sort());
+  expect(captain).toEqual(CLIENT_FOLDERS.filter((f) => !(OWNER_ONLY_FOLDERS as readonly string[]).includes(f)).sort());
 });
 
 it("the public key cannot read documents or ask who owns a boat", async () => {

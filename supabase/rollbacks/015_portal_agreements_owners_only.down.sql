@@ -1,5 +1,5 @@
 -- Undoes 015: puts back the 014 read policy, so everyone linked to a vessel can
--- read its signed agreements again. The site's own check still hides them.
+-- read its signed agreements and offers again. The site's own check still hides them.
 -- If claude-os's portal_profile_builds policy uses portal_is_vessel_owner, roll
 -- that migration back first: the last statement stops while anything needs it.
 

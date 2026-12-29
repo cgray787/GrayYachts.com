@@ -10,8 +10,9 @@
 //   * A vessel document is client-safe only when it is in one of the four
 //     client folders, client_visible is true, it has no internal marker
 //     (broker note, comps, admin link, internal), and it is active.
-//   * A signed agreement is for the vessel's owners and co-owners only. To
-//     anyone else on the vessel it is not found, and nothing hints at it.
+//   * Signed agreements and the Offers & Closing folder are for the vessel's
+//     owners and co-owners only. To anyone else on the vessel they are not
+//     found, and nothing hints at them.
 //   * Anything else is treated as not found, so ids cannot be probed.
 
 export const CLIENT_FOLDERS = [
@@ -29,6 +30,9 @@ export const CLIENT_FOLDER_LABELS: Record<ClientFolder, string> = {
   survey_mechanical: "Survey/Mechanical",
   offers_closing: "Offers & Closing",
 };
+
+/** Folders only the vessel's owners and co-owners see. Migration 015 holds the same list, and a test compares them. */
+export const OWNER_ONLY_FOLDERS = ["listing_agreement", "offers_closing"] as const satisfies readonly ClientFolder[];
 
 export const VESSEL_ROLES = ["owner", "co_owner", "spouse", "captain"] as const;
 export type VesselRole = (typeof VESSEL_ROLES)[number];
@@ -176,17 +180,21 @@ export function isClientSafeDocument(
   );
 }
 
-/** Whether this person may see the vessel's signed agreements. */
+/** Whether this person may see the vessel's signed agreements and other owner-only documents. */
 export function canSeeAgreements(role: PersonRole): boolean {
   return role === "owner" || role === "co_owner";
 }
 
+export function isOwnerOnlyFolder(folder: string): boolean {
+  return (OWNER_ONLY_FOLDERS as readonly string[]).includes(folder);
+}
+
 /**
- * A signed agreement: filed by GrayYachts Sign, or filed by hand in the
- * Listing Agreement folder. Never decided from a title or file name.
+ * Filed by GrayYachts Sign, or in an owner-only folder. Never decided from a
+ * title or file name.
  */
-export function isSignedAgreement(doc: Pick<VesselDocumentRow, "folder" | "source">): boolean {
-  return doc.source === "graysign" || doc.folder === "listing_agreement";
+export function isOwnerOnlyDocument(doc: Pick<VesselDocumentRow, "folder" | "source">): boolean {
+  return doc.source === "graysign" || isOwnerOnlyFolder(doc.folder);
 }
 
 /** Whether a person with this role on the document's vessel may see it. */
@@ -194,7 +202,7 @@ export function canSeeDocument(
   doc: Pick<VesselDocumentRow, "folder" | "source" | "client_visible" | "internal_kind" | "status">,
   role: PersonRole,
 ): boolean {
-  return isClientSafeDocument(doc) && (!isSignedAgreement(doc) || canSeeAgreements(role));
+  return isClientSafeDocument(doc) && (!isOwnerOnlyDocument(doc) || canSeeAgreements(role));
 }
 
 export function toClientDocument(doc: VesselDocumentRow): ClientDocument {
