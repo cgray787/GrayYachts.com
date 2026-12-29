@@ -1,201 +1,139 @@
-import { redirect, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { countWaitingForSignature } from "@/lib/graysign/server";
-import DashboardClient from "./dashboard-client";
-import type { DashboardYacht, DashboardActivity, DashboardStats } from "./dashboard-client";
+import { redirect } from "next/navigation";
+import {
+  BoatDetails,
+  BoatSwitcher,
+  BROKER_EMAIL,
+  BrokerCard,
+  card,
+  goldButton,
+  heading,
+  PhotosCard,
+  quietButton,
+} from "@/components/portal/boat-cards";
+import { splitEnvelopes, type PortalEnvelope } from "@/lib/graysign/server";
+import { nextStep, type NextStep } from "@/lib/portal/home";
+import { loadAgreements, loadBoat, loadFirstName } from "@/lib/portal/home-data";
+import { portalSession } from "@/lib/portal/server";
+import { shortDate } from "@/lib/portal/ui";
 
-/* ───── Helpers ───── */
+export const dynamic = "force-dynamic";
 
-/** Map a yacht status to display badge + color */
-function yachtBadge(status: string | null): {
-  badge: string;
-  badgeColor: string;
-} {
-  switch (status) {
-    case "in_marina":
-      return { badge: "In Marina", badgeColor: "bg-blue-400/15 text-blue-400" };
-    case "maintenance":
-      return {
-        badge: "Maintenance",
-        badgeColor: "bg-amber-400/15 text-amber-400",
-      };
-    case "active":
-    default:
-      return { badge: "Active", badgeColor: "bg-emerald-400/15 text-emerald-400" };
-  }
+function NextStepCard({ step }: { step: NextStep }) {
+  return (
+    <section className={`${card} flex flex-wrap items-center justify-between gap-4 ${step.kind === "sign" ? "border-gold/40" : ""}`}>
+      <div className="min-w-0">
+        <h2 className={`${heading} text-xl`}>Next step</h2>
+        <p className="mt-1 text-sm text-text-primary">
+          {step.kind === "sign" && `${step.title} is ready to sign`}
+          {step.kind === "details" && `Send us your boat's ${step.missing.join(", ")}`}
+          {step.kind === "none" && "Nothing to do right now."}
+          {step.kind === "unknown" && "Your next step can't be loaded right now. Please try again in a few minutes."}
+        </p>
+        {step.kind === "sign" && step.more > 0 && (
+          <Link href="/portal/contracts" className="mt-1 inline-block text-sm text-gold hover:text-gold-hover">
+            {step.more} more to sign
+          </Link>
+        )}
+      </div>
+      {step.kind === "sign" && (
+        <form method="post" action={`/portal/contracts/${step.envelopeId}/sign`} target="_blank">
+          <button type="submit" className={goldButton}>
+            Review &amp; Sign
+          </button>
+        </form>
+      )}
+      {step.kind === "details" && (
+        <a href={`mailto:${BROKER_EMAIL}?subject=${encodeURIComponent("My boat's details")}`} className={goldButton}>
+          Email details
+        </a>
+      )}
+    </section>
+  );
 }
 
-/** Pick a gradient based on yacht index for visual variety */
-const GRADIENTS = [
-  "from-slate-700 via-slate-600 to-blue-900",
-  "from-blue-900 via-indigo-800 to-slate-700",
-  "from-slate-800 via-teal-900 to-slate-700",
-];
-
-/** Pick a dot color for activity items */
-const DOT_COLORS = [
-  "bg-emerald-400",
-  "bg-gold",
-  "bg-blue-400",
-  "bg-red-400",
-  "bg-emerald-400",
-];
-
-/** Format a date as short month + day (e.g. "Mar 18") */
-function shortDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+function AgreementsCard({ envelopes }: { envelopes: PortalEnvelope[] | null }) {
+  const { waiting, signed, completed } = splitEnvelopes(envelopes ?? []);
+  const rows = [
+    ...waiting.map((e) => ({ e, status: "Ready for you to sign" })),
+    ...signed.map((e) => ({ e, status: "Signed by you. Waiting for the other signatures" })),
+    ...completed.map((e) => ({ e, status: ["Completed", shortDate(e.completedAt)].filter(Boolean).join(" ") })),
+  ];
+  return (
+    <section className={card}>
+      <div className="flex items-center justify-between gap-4">
+        <h2 className={`${heading} text-xl`}>Agreements</h2>
+        <Link href="/portal/contracts" className="text-sm text-gold hover:text-gold-hover">
+          View all
+        </Link>
+      </div>
+      {envelopes === null ? (
+        <p className="mt-3 text-sm text-text-secondary">Your agreements can&apos;t be loaded right now. Please try again in a few minutes.</p>
+      ) : rows.length === 0 ? (
+        <p className="mt-3 text-sm text-text-secondary">Nothing to sign right now.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-border">
+          {rows.slice(0, 5).map(({ e, status }) => (
+            <li key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div className="min-w-0">
+                <p className="break-words text-sm text-text-primary">{e.title}</p>
+                <p className="mt-0.5 text-xs text-text-secondary">{status}</p>
+              </div>
+              {e.status === "completed" && e.documents[0] && (
+                <a href={`/portal/contracts/${e.id}/signed-pdf?doc=${e.documents[0].id}`} aria-label={`Download ${e.title}`} className={quietButton}>
+                  Download
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
-/** Human-friendly relative time */
-function timeAgo(dateStr: string): string {
-  const now = new Date();
-  const then = new Date(dateStr);
-  const diffMs = now.getTime() - then.getTime();
-  const diffMin = Math.floor(diffMs / 60_000);
-
-  if (diffMin < 1) return "Just now";
-  if (diffMin < 60) return `${diffMin} minutes ago`;
-
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours} hour${diffHours > 1 ? "s" : ""} ago`;
-
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return "Yesterday";
-  if (diffDays < 30) return `${diffDays} days ago`;
-
-  return shortDate(dateStr);
-}
-
-/* ───── Page ───── */
-
-export default async function DashboardPage() {
-  // Never show made-up boats or activity: on a failure the page says it could
-  // not load, and an account with nothing on file sees empty lists.
-  let firstName: string | null = null;
-  let yachts: DashboardYacht[] = [];
-  let activities: DashboardActivity[] = [];
-  let stats: DashboardStats | null = null;
-
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
-    try {
-      const supabase = await createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
-        redirect("/login");
-      }
-
-      /* ── Profile (first name for greeting) ── */
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("full_name")
-        .eq("id", user.id)
-        .single();
-
-      const fullName = profile?.full_name ?? "";
-      firstName = fullName.split(" ")[0] || null;
-
-      /* ── Yachts ── */
-      const yachtsResult = await supabase
-        .from("yachts")
-        .select("id, name, length_m, type, status")
-        .eq("user_id", user.id)
-        .order("name");
-
-      if (yachtsResult.data) {
-        yachts = yachtsResult.data.map((y, i) => ({
-          name: y.name,
-          spec: `${y.length_m ? `${y.length_m}m · ` : ""}${y.type ?? "Yacht"}`,
-          ...yachtBadge(y.status),
-          gradient: GRADIENTS[i % GRADIENTS.length],
-        }));
-      }
-
-      /* ── Activity log ── */
-      const activityResult = await supabase
-        .from("activity_log")
-        .select("id, action, description, created_at, yachts(name)")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(5);
-
-      if (activityResult.data) {
-        activities = activityResult.data.map((a, i) => {
-          const yachtRaw = a.yachts as unknown;
-          const yachtData = Array.isArray(yachtRaw) ? (yachtRaw[0] as { name: string } | undefined) ?? null : (yachtRaw as { name: string } | null);
-          return {
-            title: a.action,
-            detail: `${yachtData?.name ?? ""}${yachtData?.name ? " · " : ""}${timeAgo(a.created_at)}`,
-            dotColor: DOT_COLORS[i % DOT_COLORS.length],
-          };
-        });
-      }
-
-      /* ── Document count ── */
-      const docResult = await supabase
-        .from("documents")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id);
-
-      /* ── Next upcoming maintenance ── */
-      const maintResult = await supabase
-        .from("maintenance_records")
-        .select("service_date")
-        .eq("user_id", user.id)
-        .gte("service_date", new Date().toISOString())
-        .order("service_date", { ascending: true })
-        .limit(1);
-
-      /* ── Pending services ── */
-      const pendingResult = await supabase
-        .from("maintenance_records")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .gte("service_date", new Date().toISOString());
-
-      if (yachtsResult.data) {
-        stats = {
-          yachtCount: yachtsResult.data.length,
-          pendingServices: pendingResult.count ?? 0,
-          documentCount: docResult.count ?? 0,
-          nextAppointment: maintResult.data?.[0]?.service_date
-            ? shortDate(maintResult.data[0].service_date)
-            : null,
-        };
-      }
-    } catch (error) {
-      unstable_rethrow(error); // The redirect to the login page.
-    }
-  }
-
-  // 0 unless the GraySign integration is on and this client has documents to sign.
-  const toSign = await countWaitingForSignature();
+export default async function PortalHomePage({ searchParams }: { searchParams: Promise<{ vessel?: string | string[] }> }) {
+  const session = await portalSession();
+  if (!session) redirect("/login");
+  const requested = (await searchParams).vessel;
+  const [firstName, agreements, boat] = await Promise.all([
+    loadFirstName(session),
+    loadAgreements(),
+    loadBoat(session, typeof requested === "string" ? requested : null),
+  ]);
+  const { vessels, vessel, photos } = boat;
 
   return (
-    <>
-      {toSign > 0 && (
-        <div className="mx-auto mb-6 max-w-7xl">
-          <Link
-            href="/portal/contracts"
-            className="flex items-center justify-between rounded-xl border border-gold/40 bg-bg-card px-5 py-3 text-sm text-text-primary transition-colors hover:border-gold"
-          >
-            <span>
-              You have {toSign} document{toSign === 1 ? "" : "s"} to sign
-            </span>
-            <span className="font-medium text-gold">Review</span>
-          </Link>
+    <div className="mx-auto max-w-4xl">
+      <h1 className={`${heading} text-3xl`}>Welcome{firstName ? `, ${firstName}` : ""}</h1>
+      {vessels && vessel && <BoatSwitcher vessels={vessels} selected={vessel} path="/portal/dashboard" />}
+      <div className="mt-6 space-y-5">
+        <NextStepCard step={nextStep(agreements === "off" ? [] : agreements, vessels, vessel)} />
+        {agreements !== "off" && <AgreementsCard envelopes={agreements} />}
+        <div className="grid gap-5 md:grid-cols-2">
+          <section className={card}>
+            <div className="flex items-center justify-between gap-4">
+              <h2 className={`${heading} text-xl`}>Your boat</h2>
+              {vessel && (
+                <Link href={`/portal/boat?vessel=${vessel.id}`} className="text-sm text-gold hover:text-gold-hover">
+                  View
+                </Link>
+              )}
+            </div>
+            {vessel ? (
+              <BoatDetails vessel={vessel} />
+            ) : (
+              <p className="mt-3 text-sm text-text-secondary">
+                {vessels === null
+                  ? "Your boat can't be loaded right now. Please try again in a few minutes."
+                  : "No boat on file yet. Gray Yachts adds it here."}
+              </p>
+            )}
+          </section>
+          <BrokerCard />
         </div>
-      )}
-      <DashboardClient
-        firstName={firstName}
-        yachts={yachts}
-        activities={activities}
-        stats={stats}
-      />
-    </>
+        {vessel && <PhotosCard photos={photos} limit={4} />}
+      </div>
+    </div>
   );
 }

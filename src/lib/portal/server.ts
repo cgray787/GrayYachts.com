@@ -31,7 +31,7 @@ import {
 // such as "image_url". Selecting a missing column makes PostgREST reject the
 // whole query, which broke every vessel lookup for signed-in clients.
 export const VESSEL_COLUMNS =
-  "id, user_id, name, builder, model, year, length_m, type, status";
+  "id, user_id, name, builder, model, year, length_m, type, status, location";
 export const DOCUMENT_COLUMNS =
   "id, yacht_id, folder, client_visible, internal_kind, status, title, description, file_name, file_type, file_size, storage_bucket, storage_path, source, created_at";
 

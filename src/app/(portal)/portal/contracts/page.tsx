@@ -35,7 +35,7 @@ export default async function ContractsPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className={`${heading} text-3xl`}>Contracts</h1>
+      <h1 className={`${heading} text-3xl`}>Agreements</h1>
       <p className="mt-1 mb-8 text-sm text-text-secondary">Documents from Gray Yachts for your signature</p>
 
       {envelopes === null ? (

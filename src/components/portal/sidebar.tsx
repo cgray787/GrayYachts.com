@@ -6,6 +6,7 @@ import {
   Anchor,
   LayoutDashboard,
   Ship,
+  Sailboat,
   Columns2,
   FileText,
   FileSignature,
@@ -25,9 +26,14 @@ import { visibleNavItems } from "@/lib/portal/nav";
 
 const navItems = [
   {
-    label: "Dashboard",
+    label: "Home",
     href: "/portal/dashboard",
     icon: LayoutDashboard,
+  },
+  {
+    label: "Your Boat",
+    href: "/portal/boat",
+    icon: Sailboat,
   },
   {
     label: "Yacht Catalog",
@@ -79,9 +85,13 @@ const navItems = [
   },
 ];
 
+// The rest of the portal, kept for staff. A client's menu is Home, Agreements,
+// Your Boat and Documents; these pages still open at their own addresses.
+const STAFF_ONLY_MENU = ["/catalog", "/compare", "/portal/services"];
+
 // Shown only when the GraySign integration is switched on (see docs/graysign-portal.md).
 const contractsItem: (typeof navItems)[number] = {
-  label: "Contracts",
+  label: "Agreements",
   href: "/portal/contracts",
   icon: FileSignature,
 };
@@ -108,9 +118,9 @@ function getInitials(name: string): string {
 }
 
 export function Sidebar({ profile, contractsEnabled = false, isAdminUser = false }: SidebarProps) {
-  const allItems = contractsEnabled
-    ? navItems.flatMap((item) => (item.href === "/portal/documents" ? [item, contractsItem] : [item]))
-    : navItems;
+  const allItems = navItems
+    .filter((item) => isAdminUser || !STAFF_ONLY_MENU.includes(item.href))
+    .flatMap((item) => (contractsEnabled && item.href === "/portal/boat" ? [contractsItem, item] : [item]));
   const items = visibleNavItems(allItems, isAdminUser);
   const pathname = usePathname();
   const [servicesOpen, setServicesOpen] = useState(

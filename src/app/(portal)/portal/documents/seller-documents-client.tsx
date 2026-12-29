@@ -398,7 +398,7 @@ export default function SellerDocumentsClient({
               <FileSignature className="h-4 w-4" />
               GrayYachts Sign
             </p>
-            <h3 className={cn(serif, "relative mt-2 text-[26px] font-semibold text-text-primary")}>Contracts</h3>
+            <h3 className={cn(serif, "relative mt-2 text-[26px] font-semibold text-text-primary")}>Agreements</h3>
             <p className="relative text-[13px] text-text-secondary">
               Review, sign, and download your completed agreements.
             </p>
@@ -406,7 +406,7 @@ export default function SellerDocumentsClient({
               href="/portal/contracts"
               className="relative mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-gold px-4 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover"
             >
-              Open Contracts
+              Open Agreements
             </Link>
           </div>
           )}
