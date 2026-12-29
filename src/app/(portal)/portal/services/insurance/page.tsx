@@ -52,25 +52,25 @@ export default function InsurancePage() {
             </h1>
           </div>
           <p className="mt-2 text-sm text-text-secondary">
-            Trusted marine insurance partners recommended by Gray Yachts
+            Ask Gray Yachts for a referral to a marine insurance agent
           </p>
         </div>
       </div>
 
-      {/* Preferred Partners Banner */}
+      {/* Referrals Banner */}
       <div className="mb-6 rounded-xl border border-gold/30 bg-gold/5 px-5 py-3">
         <p className="text-sm font-medium text-gold">
           Referrals from Gray Yachts
         </p>
       </div>
 
-      {/* Agent cards return here once a partner is confirmed */}
-      <NoneOnFile what="insurance partners" subject="Insurance for my yacht" />
+      {/* Agent cards return here once an agent is confirmed */}
+      <NoneOnFile what="insurance agent" subject="Insurance for my yacht" />
 
-      {/* Coverage We Help With */}
+      {/* Coverage to Ask About */}
       <div>
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
-          Coverage We Help With
+          Coverage to Ask About
         </h2>
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           {coverageItems.map((item) => {
