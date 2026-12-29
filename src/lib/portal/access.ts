@@ -56,6 +56,7 @@ export interface VesselRow {
   length_m: number | string | null;
   type: string | null;
   status: string | null;
+  location?: string | null;
 }
 
 export interface MembershipRow {
@@ -93,6 +94,7 @@ export interface ClientVessel {
   lengthM: number | null;
   type: string | null;
   status: string | null;
+  location: string | null;
   /** Always null: live public.yachts has no photo column, so the page shows its no-photo state. */
   imageUrl: string | null;
   /** The signed-in person's role on this vessel. */
@@ -151,6 +153,7 @@ export function toClientVessel(
     lengthM: length !== null && Number.isFinite(length) ? length : null,
     type: vessel.type ?? null,
     status: vessel.status ?? null,
+    location: vessel.location ?? null,
     imageUrl: null,
     role: grant.role,
     access: grant.access,

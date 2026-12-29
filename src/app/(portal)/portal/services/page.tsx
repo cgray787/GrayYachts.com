@@ -14,7 +14,7 @@ const serviceCategories = [
     icon: Shield,
     description:
       "Trusted marine insurance partners recommended by Gray Yachts. Hull coverage, P&I liability, crew protection, and more.",
-    badge: "3 Preferred Partners",
+    badge: "Referrals",
     badgeColor: "bg-emerald-400/15 text-emerald-400",
   },
   {
@@ -23,7 +23,7 @@ const serviceCategories = [
     icon: Users,
     description:
       "Professional captain and crew services for yacht delivery, training, and charter operations in the Pacific Northwest.",
-    badge: "Available Now",
+    badge: "On Request",
     badgeColor: "bg-emerald-400/15 text-emerald-400",
   },
   {
@@ -31,8 +31,8 @@ const serviceCategories = [
     href: "/portal/services/berth-marina",
     icon: Anchor,
     description:
-      "Premium moorage options in the Seattle area with priority access and preferred rates at designated marina locations.",
-    badge: "Slips Available",
+      "Premium moorage options in the Seattle area. Ask Gray Yachts about slips at local marinas.",
+    badge: "On Request",
     badgeColor: "bg-blue-400/15 text-blue-400",
   },
   {

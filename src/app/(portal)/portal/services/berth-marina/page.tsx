@@ -9,6 +9,7 @@ import {
   Shield,
   Car,
 } from "lucide-react";
+import { mailBroker } from "@/lib/portal/records";
 
 const marinas = [
   {
@@ -17,10 +18,9 @@ const marinas = [
     description:
       "Premier deepwater marina on the shores of Elliott Bay with stunning views of the Olympic Mountains. Full-service facility with experienced staff, concierge services, and easy access to downtown Seattle.",
     stats: [
-      { label: "Total Slips", value: "1,200+" },
+      { label: "Total Slips", value: "Ask us" },
       { label: "Vessel Size", value: "30-130ft" },
     ],
-    available: true,
     gradient: "from-slate-700 via-blue-900 to-slate-800",
   },
   {
@@ -29,10 +29,9 @@ const marinas = [
     description:
       "Sheltered freshwater marina on beautiful Lake Washington. Protected moorage with calm waters, ideal for year-round storage. Minutes from the I-90 bridge and Mercer Island.",
     stats: [
-      { label: "Total Slips", value: "140+" },
+      { label: "Total Slips", value: "Ask us" },
       { label: "Vessel Size", value: "20-80ft" },
     ],
-    available: true,
     gradient: "from-slate-800 via-teal-900 to-slate-700",
   },
 ];
@@ -68,18 +67,16 @@ export default function BerthMarinaPage() {
           Berth & Marina
         </h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Premium moorage options in the Seattle area. Gray Yachts
-          customers receive priority access and preferred rates at our
-          designated marina locations.
+          Premium moorage options in the Seattle area. Ask Gray
+          Yachts about slips at the marinas below.
         </p>
       </div>
 
-      {/* Priority Banner */}
+      {/* Banner */}
       <div className="mb-6 flex items-center gap-3 rounded-xl border border-gold/30 bg-gold/5 px-5 py-3">
         <Star className="h-4 w-4 text-gold" />
         <p className="text-sm font-medium text-gold">
-          GY Customer Preference — Priority placement at designated marina
-          locations
+          Looking for a slip? Tell us your yacht&apos;s size and dates
         </p>
       </div>
 
@@ -117,12 +114,6 @@ export default function BerthMarinaPage() {
                     <p className="text-xs text-text-secondary">{stat.label}</p>
                   </div>
                 ))}
-                {marina.available && (
-                  <div className="ml-auto flex items-center gap-1.5 text-sm text-emerald-400">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    Slips Available
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -152,10 +143,10 @@ export default function BerthMarinaPage() {
 
       {/* CTA */}
       <div className="flex justify-center">
-        <button className="flex items-center gap-2 rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover">
+        <a href={mailBroker("A slip for my yacht")} className="flex items-center gap-2 rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover">
           <Anchor className="h-4 w-4" />
           Inquire About Slips
-        </button>
+        </a>
       </div>
     </div>
   );
