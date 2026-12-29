@@ -144,10 +144,18 @@ export function money(value: number | null): string {
   return value === null ? "Not on file" : value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
-/** Recorded costs of this year's work that has already happened. */
-export function spentThisYear(records: MaintenanceRecord[], now = new Date()): number {
+/** This year's work that has already happened: the known costs, and how many records have none. */
+export interface Spent {
+  /** Null when no cost is known. */
+  total: number | null;
+  withoutCost: number;
+}
+
+export function spentThisYear(records: MaintenanceRecord[], now = new Date()): Spent {
   const year = today(now).slice(0, 4);
-  return records.filter((r) => !r.upcoming && r.day.startsWith(year)).reduce((sum, r) => sum + (r.cost ?? 0), 0);
+  const done = records.filter((r) => !r.upcoming && r.day.startsWith(year));
+  const known = done.flatMap((r) => (r.cost === null ? [] : [r.cost]));
+  return { total: known.length ? known.reduce((sum, cost) => sum + cost, 0) : null, withoutCost: done.length - known.length };
 }
 
 export function nextAppointment(records: MaintenanceRecord[]): string | null {

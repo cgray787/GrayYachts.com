@@ -37,7 +37,7 @@ import MaintenancePage from "@/app/(portal)/portal/maintenance/page";
 import YachtPage from "@/app/(portal)/portal/my-yachts/[id]/page";
 import MyYachtsPage from "@/app/(portal)/portal/my-yachts/page";
 import { Sidebar } from "@/components/portal/sidebar";
-import { toMaintenanceRecord } from "./records";
+import { spentThisYear, toMaintenanceRecord } from "./records";
 
 const user = (n: number, email: string) => ({ id: `${n}`.repeat(8) + "-1111-4111-8111-111111111111", email, email_confirmed_at: "2026-11-01T00:00:00Z" });
 const A = user(1, "client.a@example.test");
@@ -89,6 +89,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   broken.clear();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -181,6 +182,38 @@ describe("Dashboard", () => {
   });
 });
 
+describe("Dashboard activity", () => {
+  const entry = (i: number, yacht_id: string | null) => ({ id: `x${i}`, user_id: A.id, yacht_id, action: `Hidden entry ${i}`, created_at: `2026-12-20T2${i}:00:00Z` });
+
+  it("leaves out boats the client cannot open before it takes the newest five", async () => {
+    // Six newer rows logged for this client on a boat that is not theirs, or on none.
+    db.tables.activity_log.push(...[0, 1, 2].map((i) => entry(i, BOAT_B)), ...[3, 4].map((i) => entry(i, null)), { ...entry(5, BOAT_B), created_at: null });
+    const page = await html(DashboardPage);
+    expect(page).toContain("Survey booked");
+    expect(page).not.toContain("Hidden entry");
+  });
+
+  it("says so when the server cut the activity or documents short", async () => {
+    db.tables.activity_log = Array.from({ length: 1200 }, (_, i) => ({ ...entry(1, BOAT_A), id: `${i}` }));
+    expect(await html(DashboardPage)).toContain("Some activity can&#x27;t be loaded");
+    db.tables.activity_log = [];
+    db.tables.portal_vessel_documents = Array.from({ length: 1200 }, (_, i) => doc(`${i}`, BOAT_A));
+    const page = await html(DashboardPage);
+    expect(page).toMatch(/>Can&#x27;t load right now<\/p><p[^>]*>Documents/);
+    expect(page).toContain("Some activity can&#x27;t be loaded");
+  });
+
+  it("only loses the boat link when the links could not be read", async () => {
+    broken.add("portal_profile_builds");
+    envelopes = { [A.id]: [envelope("one", SIGNED)] };
+    const page = await html(DashboardPage);
+    expect(page).toContain("Agreement one: signed by you. Waiting for the other signatures");
+    const contracts = await html(ContractsPage);
+    expect(contracts).toContain("Agreement one");
+    expect(contracts).not.toContain("View yacht");
+  });
+});
+
 describe("the yacht page", () => {
   it("shows the boat's own details, records and documents", async () => {
     const page = await yacht();
@@ -243,7 +276,26 @@ describe("Maintenance", () => {
     const page = await html(MaintenancePage);
     for (const text of ["Job past", "Job next", "March 2020", "May 2099", "Not tracked yet", "Not on file"]) expect(page).toContain(text);
     expect(page).toMatch(/>2<\/p><p[^>]*>Total Records/);
-    expect(page).toMatch(/>\$0\.00<\/p><p[^>]*>Total Spent YTD/);
+    // Nothing is recorded this year, so no amount is claimed.
+    expect(page).toMatch(/>Not on file<\/p><p[^>]*>Total Spent YTD/);
+  });
+
+  it("never counts an unknown cost as zero", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T20:00:00Z") });
+    const jobs = (...costs: (string | null)[]) => costs.map((cost, i) => job(`${i}`, { service_date: "2026-03-01", cost }));
+    const spent = (...costs: (string | null)[]) => spentThisYear(jobs(...costs).map((row) => toMaintenanceRecord(row, [])));
+    expect(spent("0", "20.50")).toEqual({ total: 20.5, withoutCost: 0 });
+    expect(spent("0")).toEqual({ total: 0, withoutCost: 0 });
+    expect(spent("20.50", null, "")).toEqual({ total: 20.5, withoutCost: 2 });
+    expect(spent(null)).toEqual({ total: null, withoutCost: 1 });
+    db.tables.maintenance_records = jobs("20.50", null);
+    let page = await html(MaintenancePage);
+    expect(page).toMatch(/>\$20\.50<\/p><p[^>]*>Total Spent YTD<\/p>/);
+    expect(page).toContain("1 record has no cost");
+    db.tables.maintenance_records = jobs(null, null);
+    page = await html(MaintenancePage);
+    expect(page).toMatch(/>Not on file<\/p><p[^>]*>Total Spent YTD<\/p>/);
+    expect(page).toContain("2 records have no cost");
   });
 
   it("keeps the page with an honest empty state, or says it cannot load", async () => {

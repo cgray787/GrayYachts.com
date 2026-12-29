@@ -28,7 +28,7 @@ export default async function DashboardPage() {
     loadFirstName(session),
     vesselsLoading,
     loadAgreements(),
-    loadActivity(session),
+    vesselsLoading.then((list) => (list ? loadActivity(session, list) : null)),
     vesselsLoading.then((list) => Promise.all((list ?? []).map((v) => loadDocuments(session, v.id)))),
     vesselsLoading.then((list) => (list ? loadMaintenance(session, list) : null)),
     vesselsLoading.then((list) => loadAgreementBoats(session.db, list ?? [])),
