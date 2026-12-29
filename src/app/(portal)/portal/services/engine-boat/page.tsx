@@ -2,22 +2,37 @@ import Link from "next/link";
 import { Wrench } from "lucide-react";
 import { ServiceContactCard } from "@/components/portal/service-contact";
 import { mailBroker } from "@/lib/portal/records";
+import type { ServiceSpot } from "@/lib/portal/service-contacts";
 
-const specialties = [
+const specialties: { spot: ServiceSpot; subject: string; description: string }[] = [
   {
-    role: "Fiberglass",
+    spot: "fiberglass",
+    subject: "Fiberglass work for my yacht",
     description:
       "Gelcoat and fiberglass repair, structural reinforcement, blister repair, and custom fabrication.",
   },
   {
-    role: "Painting",
+    spot: "painting",
+    subject: "Painting for my yacht",
     description:
       "Hull painting, Awlgrip topside refinishing, anti-fouling bottom paint, and custom graphics.",
   },
   {
-    role: "Hull Cleaning",
+    spot: "hullCleaning",
+    subject: "Hull cleaning for my yacht",
     description:
       "Underwater hull cleaning, zinc replacement, propeller service, and through-hull inspection.",
+  },
+  {
+    spot: "detailing",
+    subject: "Detailing for my yacht",
+    description:
+      "Interior and exterior detailing, teak restoration, stainless polishing, and ceramic coating.",
+  },
+  {
+    spot: "canvas",
+    subject: "Canvas for my yacht",
+    description: "Canvas tops, covers, and enclosures: repair and replacement.",
   },
 ];
 
@@ -59,38 +74,8 @@ export default function EngineBoatPage() {
         </h2>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           {specialties.map((specialty) => (
-            <div
-              key={specialty.role}
-              className="flex items-start gap-4 rounded-xl border border-border bg-bg-card p-5"
-            >
-              <div className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-bg-secondary text-sm font-semibold text-text-secondary">
-                <Wrench className="h-5 w-5" />
-              </div>
-              <div className="flex-1">
-                <h3 className="font-medium text-text-primary">
-                  {specialty.role}
-                </h3>
-                <p className="mt-0.5 text-sm font-medium text-gold">
-                  No specialist on file yet
-                </p>
-                <p className="mt-2 text-sm leading-relaxed text-text-secondary">
-                  {specialty.description}
-                </p>
-              </div>
-            </div>
+            <ServiceContactCard key={specialty.spot} layout="row" {...specialty} />
           ))}
-          <ServiceContactCard
-            spot="detailing"
-            layout="row"
-            subject="Detailing for my yacht"
-            description="Interior and exterior detailing, teak restoration, stainless polishing, and ceramic coating."
-          />
-          <ServiceContactCard
-            spot="canvas"
-            layout="row"
-            subject="Canvas for my yacht"
-            description="Canvas tops, covers, and enclosures: repair and replacement."
-          />
         </div>
       </div>
 

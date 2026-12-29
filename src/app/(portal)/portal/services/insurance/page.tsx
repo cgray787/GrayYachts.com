@@ -39,7 +39,7 @@ export default function InsurancePage() {
             Services
           </Link>
           <span className="text-text-secondary">/</span>
-          <span className="text-gold">Insurance</span>
+          <span className="text-gold">Insurance & Financing</span>
         </div>
       </div>
 
@@ -48,11 +48,11 @@ export default function InsurancePage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary">
-              Insurance Services
+              Insurance & Financing
             </h1>
           </div>
           <p className="mt-2 text-sm text-text-secondary">
-            Ask Gray Yachts for a referral to a marine insurance agent or surveyor
+            Ask Gray Yachts for a referral for marine insurance, a survey, or boat financing
           </p>
         </div>
       </div>
@@ -65,15 +65,16 @@ export default function InsurancePage() {
       </div>
 
       {/* Partner Cards */}
-      <div className="mb-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+      <div className="mb-10 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <ServiceContactCard spot="insurance" layout="card" subject="Insurance for my yacht" />
         <ServiceContactCard spot="surveyor" layout="card" subject="A survey for my yacht" />
+        <ServiceContactCard spot="financing" layout="card" subject="Boat financing" />
       </div>
 
       {/* Coverage to Ask About */}
       <div>
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
-          Coverage to Ask About
+          Insurance Coverage to Ask About
         </h2>
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           {coverageItems.map((item) => {

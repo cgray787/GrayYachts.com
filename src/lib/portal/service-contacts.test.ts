@@ -8,13 +8,14 @@ import BerthMarinaPage from "@/app/(portal)/portal/services/berth-marina/page";
 import CaptainCrewPage from "@/app/(portal)/portal/services/captain-crew/page";
 import EngineBoatPage from "@/app/(portal)/portal/services/engine-boat/page";
 import InsurancePage from "@/app/(portal)/portal/services/insurance/page";
+import ServicesPage from "@/app/(portal)/portal/services/page";
 import { listedContact, SERVICE_CONTACTS, type ServiceContact, type ServiceSpot } from "./service-contacts";
 
 const PAGES: [string, () => React.ReactElement, ServiceSpot[]][] = [
   ["Berth & Marina", BerthMarinaPage, ["moorageElliottBay", "moorageLeschi"]],
-  ["Insurance", InsurancePage, ["insurance", "surveyor"]],
+  ["Insurance", InsurancePage, ["insurance", "surveyor", "financing"]],
   ["Captain & Crew", CaptainCrewPage, ["captain", "crew"]],
-  ["Engine & Boat", EngineBoatPage, ["engineTechnician", "detailing", "canvas"]],
+  ["Engine & Boat", EngineBoatPage, ["engineTechnician", "fiberglass", "painting", "hullCleaning", "detailing", "canvas"]],
 ];
 const SPOTS = Object.keys(SERVICE_CONTACTS) as ServiceSpot[];
 const original = structuredClone(SERVICE_CONTACTS);
@@ -29,7 +30,14 @@ const count = (page: string, text: string) => page.split(text).length - 1;
 afterEach(() => void Object.assign(SERVICE_CONTACTS, structuredClone(original)));
 
 it("gives every role a spot on one page", () => {
+  expect(SPOTS).toHaveLength(13);
   expect(PAGES.flatMap(([, , spots]) => spots).sort()).toEqual([...SPOTS].sort());
+});
+
+it("leads to financing from the Services overview, and promises nothing about it", () => {
+  const overview = show(ServicesPage);
+  expect(overview).toMatch(/href="\/portal\/services\/insurance"(?:(?!<\/a>).)*Insurance &amp; Financing/);
+  for (const html of [overview, show(InsurancePage)]) expect(html).not.toMatch(/\brates?\b|\bapr\b|approv|\bterms\b|lender|\bbank\b|\d ?%/i);
 });
 
 it("keeps no details in the public file for anyone who is not confirmed", () => {

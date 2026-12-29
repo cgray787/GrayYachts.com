@@ -23,9 +23,13 @@ export type ServiceSpot =
   | "moorageLeschi"
   | "insurance"
   | "surveyor"
+  | "financing"
   | "captain"
   | "crew"
   | "engineTechnician"
+  | "fiberglass"
+  | "painting"
+  | "hullCleaning"
   | "detailing"
   | "canvas";
 
@@ -34,9 +38,13 @@ export const SERVICE_CONTACTS: Record<ServiceSpot, ServiceContact> = {
   moorageLeschi: { role: "Moorage Contact, Leschi", confirmed: false },
   insurance: { role: "Marine Insurance", confirmed: false },
   surveyor: { role: "Marine Surveyor", confirmed: false },
+  financing: { role: "Boat Financing", confirmed: false },
   captain: { role: "Captain", confirmed: false },
   crew: { role: "Crew", confirmed: false },
   engineTechnician: { role: "Engine Technician", confirmed: false },
+  fiberglass: { role: "Fiberglass", confirmed: false },
+  painting: { role: "Painting", confirmed: false },
+  hullCleaning: { role: "Hull Cleaning", confirmed: false },
   detailing: { role: "Detailing", confirmed: false },
   canvas: { role: "Canvas", confirmed: false },
 };
