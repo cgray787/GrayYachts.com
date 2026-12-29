@@ -1,70 +1,9 @@
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { countWaitingForSignature } from "@/lib/graysign/server";
 import DashboardClient from "./dashboard-client";
 import type { DashboardYacht, DashboardActivity, DashboardStats } from "./dashboard-client";
-
-/* ───── Demo / fallback data ───── */
-
-const DEMO_YACHTS: DashboardYacht[] = [
-  {
-    name: "Serenity II",
-    spec: "42m · Motor Yacht",
-    badge: "Active",
-    badgeColor: "bg-emerald-400/15 text-emerald-400",
-    gradient: "from-slate-700 via-slate-600 to-blue-900",
-  },
-  {
-    name: "Windchaser",
-    spec: "28m · Sailing Yacht",
-    badge: "In Marina",
-    badgeColor: "bg-blue-400/15 text-blue-400",
-    gradient: "from-blue-900 via-indigo-800 to-slate-700",
-  },
-  {
-    name: "Aegean Star",
-    spec: "35m · Catamaran",
-    badge: "Maintenance",
-    badgeColor: "bg-amber-400/15 text-amber-400",
-    gradient: "from-slate-800 via-teal-900 to-slate-700",
-  },
-];
-
-const DEMO_ACTIVITIES: DashboardActivity[] = [
-  {
-    title: "Hull inspection completed",
-    detail: "Serenity II · 2 hours ago",
-    dotColor: "bg-emerald-400",
-  },
-  {
-    title: "Engine service scheduled",
-    detail: "Windchaser · Yesterday",
-    dotColor: "bg-gold",
-  },
-  {
-    title: "New document uploaded",
-    detail: "Aegean Star · 2 days ago",
-    dotColor: "bg-blue-400",
-  },
-  {
-    title: "Insurance renewal due",
-    detail: "Serenity II · 3 days ago",
-    dotColor: "bg-red-400",
-  },
-  {
-    title: "Charter booking confirmed",
-    detail: "Windchaser · 5 days ago",
-    dotColor: "bg-emerald-400",
-  },
-];
-
-const DEMO_STATS: DashboardStats = {
-  yachtCount: 3,
-  pendingServices: 2,
-  documentCount: 12,
-  nextAppointment: "May 15",
-};
 
 /* ───── Helpers ───── */
 
@@ -132,15 +71,12 @@ function timeAgo(dateStr: string): string {
 /* ───── Page ───── */
 
 export default async function DashboardPage() {
-  let firstName = "James";
-  // Demo data is ONLY shown when Supabase is unconfigured (e.g. local dev
-  // without env vars). An authenticated user with zero owned yachts must
-  // see an empty fleet — never seed yachts that aren't theirs. Anything
-  // else would risk showing a client another client's data, or making them
-  // think they own boats they don't.
-  let yachts: DashboardYacht[] = DEMO_YACHTS;
-  let activities: DashboardActivity[] = DEMO_ACTIVITIES;
-  let stats: DashboardStats = DEMO_STATS;
+  // Never show made-up boats or activity: on a failure the page says it could
+  // not load, and an account with nothing on file sees empty lists.
+  let firstName: string | null = null;
+  let yachts: DashboardYacht[] = [];
+  let activities: DashboardActivity[] = [];
+  let stats: DashboardStats | null = null;
 
   if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
@@ -161,7 +97,7 @@ export default async function DashboardPage() {
         .single();
 
       const fullName = profile?.full_name ?? "";
-      firstName = fullName.split(" ")[0] || "James";
+      firstName = fullName.split(" ")[0] || null;
 
       /* ── Yachts ── */
       const yachtsResult = await supabase
@@ -170,9 +106,6 @@ export default async function DashboardPage() {
         .eq("user_id", user.id)
         .order("name");
 
-      // Once authenticated, always show the user's actual yachts — even when
-      // that's an empty array. This is the line that prevents a logged-in
-      // client with no yachts from seeing demo seeds.
       if (yachtsResult.data) {
         yachts = yachtsResult.data.map((y, i) => ({
           name: y.name,
@@ -234,8 +167,8 @@ export default async function DashboardPage() {
             : null,
         };
       }
-    } catch {
-      // Supabase not configured — use demo data
+    } catch (error) {
+      unstable_rethrow(error); // The redirect to the login page.
     }
   }
 

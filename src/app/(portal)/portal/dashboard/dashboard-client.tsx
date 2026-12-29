@@ -2,8 +2,6 @@
 
 import Link from "next/link";
 import {
-  Search,
-  Bell,
   Ship,
   Wrench,
   FileText,
@@ -34,10 +32,11 @@ export interface DashboardStats {
 }
 
 interface DashboardClientProps {
-  firstName: string;
+  firstName: string | null;
   yachts: DashboardYacht[];
   activities: DashboardActivity[];
-  stats: DashboardStats;
+  /** null when the account's records could not be read. */
+  stats: DashboardStats | null;
 }
 
 /* ───── Component ───── */
@@ -48,7 +47,7 @@ export default function DashboardClient({
   activities,
   stats: dashboardStats,
 }: DashboardClientProps) {
-  const stats = [
+  const stats = dashboardStats === null ? [] : [
     {
       icon: Ship,
       value: String(dashboardStats.yachtCount),
@@ -85,29 +84,19 @@ export default function DashboardClient({
       <div className="mb-8 flex items-start justify-between">
         <div>
           <h1 className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary">
-            Welcome back, {firstName}
+            Welcome back{firstName ? `, ${firstName}` : ""}
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
             Here&apos;s an overview of your fleet and services
           </p>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="relative">
-            <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
-            <input
-              type="text"
-              placeholder="Search..."
-              className="h-10 w-56 rounded-lg border border-border bg-bg-card pl-10 pr-4 text-sm text-text-primary placeholder:text-text-secondary focus:border-gold focus:outline-none"
-            />
-          </div>
-          <button className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-bg-card transition-colors hover:bg-bg-card-hover">
-            <Bell className="h-[18px] w-[18px] text-text-secondary" />
-            <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-gold text-[10px] font-bold text-bg-primary">
-              3
-            </span>
-          </button>
-        </div>
       </div>
+
+      {dashboardStats === null && (
+        <p className="mb-8 rounded-xl border border-border bg-bg-card p-5 text-sm text-text-secondary">
+          Your boats and activity can&apos;t be loaded right now. Please try again in a few minutes.
+        </p>
+      )}
 
       {/* Stats Row */}
       <div className="mb-8 grid grid-cols-2 gap-5 lg:grid-cols-4">
@@ -143,27 +132,21 @@ export default function DashboardClient({
               Your Fleet
             </h2>
             <Link
-              href="/portal/my-yachts"
+              href="/portal/documents"
               className="text-sm text-gold transition-colors hover:text-gold-hover"
             >
               View All
             </Link>
           </div>
           <div className="space-y-4">
-            {yachts.length === 0 ? (
+            {dashboardStats === null ? null : yachts.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border bg-bg-card/50 px-6 py-12 text-center">
                 <p className="text-sm text-text-primary">
                   No yachts on file yet.
                 </p>
                 <p className="mt-1 text-xs text-text-secondary">
-                  Add a vessel to your account to see it here.
+                  Gray Yachts adds your boat here.
                 </p>
-                <Link
-                  href="/portal/my-yachts"
-                  className="mt-4 inline-block text-sm font-medium text-gold transition-colors hover:text-gold-hover"
-                >
-                  Add a yacht →
-                </Link>
               </div>
             ) : (
               yachts.map((yacht) => (
@@ -202,6 +185,9 @@ export default function DashboardClient({
             Recent Activity
           </h2>
           <div className="rounded-xl border border-border bg-bg-card p-5">
+            {activities.length === 0 && dashboardStats !== null && (
+              <p className="text-sm text-text-secondary">No activity yet.</p>
+            )}
             <ul className="space-y-5">
               {activities.map((activity, i) => (
                 <li key={i} className="flex items-start gap-3">

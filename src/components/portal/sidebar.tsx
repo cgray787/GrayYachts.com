@@ -9,7 +9,6 @@ import {
   Columns2,
   FileText,
   FileSignature,
-  Wrench,
   Briefcase,
   ClipboardCheck,
   Inbox,
@@ -44,11 +43,6 @@ const navItems = [
     label: "Documents",
     href: "/portal/documents",
     icon: FileText,
-  },
-  {
-    label: "Maintenance",
-    href: "/portal/maintenance",
-    icon: Wrench,
   },
   {
     label: "Services",
