@@ -153,8 +153,20 @@ describe("the yacht page", () => {
     envelopes = { [A.id]: [envelope("one", { status: "completed", recipientStatus: "signed" })] };
     page = await yacht();
     expect(page).toContain("/portal/contracts/one/signed-pdf?doc=doc-one");
+    envelopes = { [A.id]: [envelope("unlinked")] };
+    expect(await yacht()).toContain("You have no contracts to show for this yacht.");
+  });
+
+  it("never says there are no contracts when the boat links could not be read", async () => {
+    // Also the state before the links table exists.
     broken.add("portal_profile_builds");
-    expect(await yacht()).toContain("No contracts are linked to this yacht yet.");
+    envelopes = { [A.id]: [envelope("one", SIGNED)] };
+    const page = await yacht();
+    expect(page).toContain("contracts can&#x27;t be shown here right now.");
+    expect(page).toContain("See all your contracts");
+    expect(page).not.toMatch(/no contracts/i);
+    envelopes = { [A.id]: [] };
+    expect(await yacht()).toContain("You have no contracts to show for this yacht.");
   });
 
   it("says which part could not load", async () => {
@@ -164,8 +176,38 @@ describe("the yacht page", () => {
     const page = await yacht();
     expect(page).toContain("Maintenance records can&#x27;t be loaded");
     expect(page).toContain("documents can&#x27;t be loaded");
-    expect(page).toContain("contracts can&#x27;t be loaded");
+    expect(page).toContain("contracts can&#x27;t be shown here right now.");
   });
+});
+
+describe("a list the server cut short", () => {
+  it.each([
+    ["maintenance_records", "Maintenance records can&#x27;t be loaded", (i: number) => job(`${i}`)],
+    ["portal_vessel_documents", "documents can&#x27;t be loaded", (i: number) => doc(`${i}`, BOAT_A)],
+    ["portal_profile_builds", "contracts can&#x27;t be shown here", (i: number) => ({ envelope_id: `e${i}`, yacht_id: BOAT_A })],
+  ])("is never shown as the whole of %s", async (table, message, row) => {
+    envelopes = { [A.id]: [envelope("one", SIGNED)] };
+    db.tables[table] = Array.from({ length: 1000 }, (_, i) => row(i));
+    expect(await yacht()).not.toContain(message);
+    db.tables[table] = Array.from({ length: 1200 }, (_, i) => row(i));
+    expect(await yacht()).toContain(message);
+  });
+
+  it("is never shown as the whole list of boats", async () => {
+    db.maxRows = 0;
+    expect(await html(MyYachtsPage)).toContain("Your yachts can&#x27;t be loaded right now.");
+    currentUser = { ...REVOKED };
+    Object.assign(db.tables.portal_vessel_members[0], { revoked_at: null });
+    expect(await html(MyYachtsPage)).toContain("Your yachts can&#x27;t be loaded right now.");
+  });
+});
+
+it("tells a person who is not the boat's owner only about their own maintenance records", async () => {
+  Object.assign(db.tables.portal_vessel_members[0], { revoked_at: null });
+  currentUser = REVOKED;
+  const page = await yacht();
+  expect(page).toContain("No maintenance records under your login.");
+  expect(page).not.toMatch(/No maintenance records on file|Job past/);
 });
 
 it("keeps the recorded day whatever the time zone", () => {
