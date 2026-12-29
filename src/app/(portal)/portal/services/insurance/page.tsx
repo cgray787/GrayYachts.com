@@ -5,7 +5,7 @@ import {
   Anchor,
   Globe,
 } from "lucide-react";
-import { NoneOnFile } from "@/components/portal/none-on-file";
+import { ServiceContactCard } from "@/components/portal/service-contact";
 
 const coverageItems = [
   {
@@ -52,7 +52,7 @@ export default function InsurancePage() {
             </h1>
           </div>
           <p className="mt-2 text-sm text-text-secondary">
-            Ask Gray Yachts for a referral to a marine insurance agent
+            Ask Gray Yachts for a referral to a marine insurance agent or surveyor
           </p>
         </div>
       </div>
@@ -64,8 +64,11 @@ export default function InsurancePage() {
         </p>
       </div>
 
-      {/* Agent cards return here once an agent is confirmed */}
-      <NoneOnFile what="insurance agent" subject="Insurance for my yacht" />
+      {/* Partner Cards */}
+      <div className="mb-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+        <ServiceContactCard spot="insurance" layout="card" subject="Insurance for my yacht" />
+        <ServiceContactCard spot="surveyor" layout="card" subject="A survey for my yacht" />
+      </div>
 
       {/* Coverage to Ask About */}
       <div>

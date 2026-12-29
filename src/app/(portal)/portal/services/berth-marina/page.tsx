@@ -9,28 +9,32 @@ import {
   Shield,
   Car,
 } from "lucide-react";
+import { ServiceContactCard } from "@/components/portal/service-contact";
 import { mailBroker } from "@/lib/portal/records";
+import type { ServiceSpot } from "@/lib/portal/service-contacts";
 
-const marinas = [
+const marinas: { name: string; spot: ServiceSpot; location: string; description: string; stats: { label: string; value: string }[]; gradient: string }[] = [
   {
     name: "Elliott Bay Marina",
+    spot: "moorageElliottBay",
     location: "Puget Sound, Seattle WA",
     description:
-      "Premier deepwater marina on the shores of Elliott Bay with stunning views of the Olympic Mountains. Full-service facility with experienced staff, concierge services, and easy access to downtown Seattle.",
+      "Moorage on Elliott Bay. Ask Gray Yachts about slips, fees, and what the marina offers.",
     stats: [
       { label: "Total Slips", value: "Ask us" },
-      { label: "Vessel Size", value: "30-130ft" },
+      { label: "Vessel Size", value: "Ask us" },
     ],
     gradient: "from-slate-700 via-blue-900 to-slate-800",
   },
   {
     name: "Leschi Marina",
+    spot: "moorageLeschi",
     location: "Lake Washington, Seattle WA",
     description:
-      "Sheltered freshwater marina on beautiful Lake Washington. Protected moorage with calm waters, ideal for year-round storage. Minutes from the I-90 bridge and Mercer Island.",
+      "Moorage on Lake Washington. Ask Gray Yachts about slips, fees, and what the marina offers.",
     stats: [
       { label: "Total Slips", value: "Ask us" },
-      { label: "Vessel Size", value: "20-80ft" },
+      { label: "Vessel Size", value: "Ask us" },
     ],
     gradient: "from-slate-800 via-teal-900 to-slate-700",
   },
@@ -40,7 +44,7 @@ const amenities = [
   { icon: Zap, label: "Shore Power" },
   { icon: Droplets, label: "Fresh Water" },
   { icon: Wifi, label: "Wi-Fi" },
-  { icon: Shield, label: "24/7 Security" },
+  { icon: Shield, label: "Security" },
   { icon: Car, label: "Parking" },
 ];
 
@@ -67,7 +71,7 @@ export default function BerthMarinaPage() {
           Berth & Marina
         </h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Premium moorage options in the Seattle area. Ask Gray
+          Moorage in the Seattle area. Ask Gray
           Yachts about slips at the marinas below.
         </p>
       </div>
@@ -115,15 +119,19 @@ export default function BerthMarinaPage() {
                   </div>
                 ))}
               </div>
+
+              <div className="mt-5">
+                <ServiceContactCard spot={marina.spot} layout="row" subject={`A slip at ${marina.name}`} ask="Ask Gray Yachts about a slip" />
+              </div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Marina Amenities */}
+      {/* Amenities: neither marina's list is confirmed */}
       <div className="mb-8">
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
-          Marina Amenities
+          Amenities to Ask About
         </h2>
         <div className="flex flex-wrap gap-3">
           {amenities.map((amenity) => {

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Wrench } from "lucide-react";
-import { NoneOnFile } from "@/components/portal/none-on-file";
+import { ServiceContactCard } from "@/components/portal/service-contact";
 import { mailBroker } from "@/lib/portal/records";
 
 const specialties = [
@@ -18,11 +18,6 @@ const specialties = [
     role: "Hull Cleaning",
     description:
       "Underwater hull cleaning, zinc replacement, propeller service, and through-hull inspection.",
-  },
-  {
-    role: "Detail Cleaning",
-    description:
-      "Interior and exterior detailing, teak restoration, canvas care, stainless polishing, and ceramic coating.",
   },
 ];
 
@@ -54,8 +49,8 @@ export default function EngineBoatPage() {
         </p>
       </div>
 
-      {/* The lead technician profile returns here once one is confirmed */}
-      <NoneOnFile what="lead technician" subject="Service for my yacht" />
+      {/* Engine Technician Profile */}
+      <ServiceContactCard spot="engineTechnician" layout="profile" subject="Service for my yacht" />
 
       {/* Service Specialists */}
       <div className="mb-8">
@@ -84,6 +79,18 @@ export default function EngineBoatPage() {
               </div>
             </div>
           ))}
+          <ServiceContactCard
+            spot="detailing"
+            layout="row"
+            subject="Detailing for my yacht"
+            description="Interior and exterior detailing, teak restoration, stainless polishing, and ceramic coating."
+          />
+          <ServiceContactCard
+            spot="canvas"
+            layout="row"
+            subject="Canvas for my yacht"
+            description="Canvas tops, covers, and enclosures: repair and replacement."
+          />
         </div>
       </div>
 

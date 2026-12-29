@@ -5,7 +5,7 @@ import {
   Users,
   Phone,
 } from "lucide-react";
-import { NoneOnFile } from "@/components/portal/none-on-file";
+import { ServiceContactCard } from "@/components/portal/service-contact";
 import { mailBroker } from "@/lib/portal/records";
 
 const services = [
@@ -57,8 +57,8 @@ export default function CaptainCrewPage() {
         </p>
       </div>
 
-      {/* The captain profile returns here once a captain is confirmed */}
-      <NoneOnFile what="captain" subject="A captain for my yacht" />
+      {/* Captain Profile */}
+      <ServiceContactCard spot="captain" layout="profile" subject="A captain for my yacht" />
 
       {/* Services to Ask About */}
       <div className="mb-8">
@@ -93,7 +93,7 @@ export default function CaptainCrewPage() {
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
           Crew
         </h2>
-        <NoneOnFile what="crew" subject="Crew for my yacht" />
+        <ServiceContactCard spot="crew" layout="row" subject="Crew for my yacht" />
       </div>
 
       {/* Book CTA */}
