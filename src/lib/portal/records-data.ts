@@ -2,7 +2,7 @@
 // Reads run through the client's session and are checked again in ./server.ts.
 // Each part loads on its own; `null` always means "could not load".
 import { graySignSession, isGraySignEnabled, splitEnvelopes, type PortalEnvelope } from "@/lib/graysign/server";
-import type { ClientDocument, ClientVessel } from "./access";
+import { canSeeAgreements, type ClientDocument, type ClientVessel } from "./access";
 import {
   allDocuments,
   toMaintenanceRecord,
@@ -91,10 +91,11 @@ export function agreementLines(envelopes: PortalEnvelope[]): AgreementLine[] {
 /**
  * Which of these boats each agreement belongs to. The Command Center records it
  * when it builds the profile. Without a record an agreement is never guessed
- * onto a boat; it still shows on the Dashboard and Contracts.
+ * onto a boat; it still shows on the Dashboard and Contracts. Boats whose
+ * agreements this person may not see are left out.
  */
 export async function loadAgreementBoats(db: PortalDb, vessels: ClientVessel[]): Promise<AgreementBoats> {
-  const ids = vessels.map((v) => v.id);
+  const ids = vessels.filter((v) => canSeeAgreements(v.role)).map((v) => v.id);
   if (ids.length === 0) return {};
   const rows = await orNull("agreement links", async () => {
     const { data, error } = await db.from("portal_profile_builds").select("envelope_id, yacht_id").in("yacht_id", ids);

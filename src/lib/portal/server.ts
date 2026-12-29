@@ -11,9 +11,10 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  canSeeAgreements,
+  canSeeDocument,
   groupByFolder,
   isClientFolder,
-  isClientSafeDocument,
   isUuid,
   toClientDocument,
   toClientVessel,
@@ -122,7 +123,8 @@ export interface VesselDocumentsResult {
 }
 
 /**
- * Client-safe documents for one vessel, grouped into the four folders.
+ * Client-safe documents for one vessel, grouped into the four folders. People
+ * who may not see signed agreements never get the Listing Agreement folder.
  * Returns null when the vessel is not accessible to the user.
  * Returns "invalid_folder" when a folder filter outside the four is requested.
  */
@@ -150,9 +152,11 @@ export async function listVesselDocuments(
   if (error) fail(error, "vessel documents");
 
   const safe = ((data ?? []) as VesselDocumentRow[])
-    .filter((d) => d.yacht_id === vessel.id && isClientSafeDocument(d))
+    .filter((d) => d.yacht_id === vessel.id && canSeeDocument(d, vessel.role))
     .map(toClientDocument);
-  const folders = groupByFolder(safe).filter((g) => !folder || g.folder === folder);
+  const folders = groupByFolder(safe)
+    .filter((g) => !folder || g.folder === folder)
+    .filter((g) => g.folder !== "listing_agreement" || canSeeAgreements(vessel.role));
   return { vessel, folders };
 }
 
@@ -164,7 +168,7 @@ export interface DownloadableDocument {
 
 /**
  * Resolve a document for download. Returns null unless the document exists,
- * is client-safe, and belongs to a vessel the user can access.
+ * is one this user may see, and belongs to a vessel the user can access.
  */
 export async function getDownloadableDocument(
   db: PortalDb,
@@ -179,9 +183,9 @@ export async function getDownloadableDocument(
     .maybeSingle();
   if (error) fail(error, "document");
   const doc = (data ?? null) as VesselDocumentRow | null;
-  if (!doc || !isClientSafeDocument(doc)) return null;
+  if (!doc) return null;
   const vessel = await getAccessibleVessel(db, userId, doc.yacht_id);
-  if (!vessel) return null;
+  if (!vessel || !canSeeDocument(doc, vessel.role)) return null;
   return { document: toClientDocument(doc), bucket: doc.storage_bucket, path: doc.storage_path };
 }
 

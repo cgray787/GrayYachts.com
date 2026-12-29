@@ -6,23 +6,24 @@
 // returned: display name, role, and whether the row is the caller. No emails,
 // phone numbers, or profile ids.
 
-import { isVesselRole, type VesselRole } from "./access";
+import { isVesselRole, type PersonRole } from "./access";
 import { getAccessibleVessel, type PortalDb } from "./server";
 
 export interface VesselPerson {
   name: string;
-  role: VesselRole;
+  role: PersonRole;
   isYou: boolean;
 }
 
-export const ROLE_LABELS: Record<VesselRole, string> = {
+export const ROLE_LABELS: Record<PersonRole, string> = {
   owner: "Owner",
   co_owner: "Co-owner",
   spouse: "Spouse",
   captain: "Captain",
+  member: "Member",
 };
 
-const ROLE_ORDER: Record<VesselRole, number> = { owner: 0, co_owner: 1, spouse: 2, captain: 3 };
+const ROLE_ORDER: Record<PersonRole, number> = { owner: 0, co_owner: 1, spouse: 2, captain: 3, member: 4 };
 
 interface MemberProfileRow {
   yacht_id: string;
@@ -49,7 +50,7 @@ export function buildPeople(
   for (const m of members) {
     if (m.yacht_id !== vesselId || m.revoked_at) continue;
     if (m.profile_id === ownerId) continue; // owner already listed
-    const role: VesselRole = isVesselRole(m.role) ? m.role : "co_owner";
+    const role: PersonRole = isVesselRole(m.role) ? m.role : "member";
     people.set(m.profile_id, { name: displayName(names.get(m.profile_id)), role, isYou: m.profile_id === callerId });
   }
   return [...people.values()].sort(

@@ -2,7 +2,7 @@
 //
 // Pure logic, no I/O, so every rule is unit tested. The server data layer
 // (./server.ts) loads rows and applies these rules again in code, on top of
-// the database RLS policies in supabase/migrations/010_portal_phase1_foundation.sql.
+// the database RLS policies in supabase/migrations (010, 014 and 015).
 //
 // Rules:
 //   * A user can access a vessel when they are its direct owner
@@ -10,6 +10,8 @@
 //   * A vessel document is client-safe only when it is in one of the four
 //     client folders, client_visible is true, it has no internal marker
 //     (broker note, comps, admin link, internal), and it is active.
+//   * A signed agreement is for the vessel's owners and co-owners only. To
+//     anyone else on the vessel it is not found, and nothing hints at it.
 //   * Anything else is treated as not found, so ids cannot be probed.
 
 export const CLIENT_FOLDERS = [
@@ -30,6 +32,8 @@ export const CLIENT_FOLDER_LABELS: Record<ClientFolder, string> = {
 
 export const VESSEL_ROLES = ["owner", "co_owner", "spouse", "captain"] as const;
 export type VesselRole = (typeof VESSEL_ROLES)[number];
+/** "member" is a person whose role is missing or not one we know. It grants the least. */
+export type PersonRole = VesselRole | "member";
 
 export function isClientFolder(value: unknown): value is ClientFolder {
   return typeof value === "string" && (CLIENT_FOLDERS as readonly string[]).includes(value);
@@ -98,7 +102,7 @@ export interface ClientVessel {
   /** Always null: live public.yachts has no photo column, so the page shows its no-photo state. */
   imageUrl: string | null;
   /** The signed-in person's role on this vessel. */
-  role: VesselRole;
+  role: PersonRole;
   access: "owner" | "member";
 }
 
@@ -130,17 +134,17 @@ export function vesselRoleFor(
   userId: string,
   vessel: Pick<VesselRow, "id" | "user_id">,
   memberships: MembershipRow[],
-): { role: VesselRole; access: "owner" | "member" } | null {
+): { role: PersonRole; access: "owner" | "member" } | null {
   if (!userId) return null;
   if (vessel.user_id === userId) return { role: "owner", access: "owner" };
   const m = memberships.find((row) => row.yacht_id === vessel.id && isActiveMembership(row, userId));
   if (!m) return null;
-  return { role: isVesselRole(m.role) ? m.role : "co_owner", access: "member" };
+  return { role: isVesselRole(m.role) ? m.role : "member", access: "member" };
 }
 
 export function toClientVessel(
   vessel: VesselRow,
-  grant: { role: VesselRole; access: "owner" | "member" },
+  grant: { role: PersonRole; access: "owner" | "member" },
 ): ClientVessel {
   const length = vessel.length_m === null || vessel.length_m === undefined ? null : Number(vessel.length_m);
   return {
@@ -170,6 +174,27 @@ export function isClientSafeDocument(
     (doc.internal_kind === null || doc.internal_kind === undefined) &&
     doc.status === "active"
   );
+}
+
+/** Whether this person may see the vessel's signed agreements. */
+export function canSeeAgreements(role: PersonRole): boolean {
+  return role === "owner" || role === "co_owner";
+}
+
+/**
+ * A signed agreement: filed by GrayYachts Sign, or filed by hand in the
+ * Listing Agreement folder. Never decided from a title or file name.
+ */
+export function isSignedAgreement(doc: Pick<VesselDocumentRow, "folder" | "source">): boolean {
+  return doc.source === "graysign" || doc.folder === "listing_agreement";
+}
+
+/** Whether a person with this role on the document's vessel may see it. */
+export function canSeeDocument(
+  doc: Pick<VesselDocumentRow, "folder" | "source" | "client_visible" | "internal_kind" | "status">,
+  role: PersonRole,
+): boolean {
+  return isClientSafeDocument(doc) && (!isSignedAgreement(doc) || canSeeAgreements(role));
 }
 
 export function toClientDocument(doc: VesselDocumentRow): ClientDocument {

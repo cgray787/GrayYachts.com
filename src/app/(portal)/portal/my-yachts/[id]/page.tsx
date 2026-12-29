@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { canSeeAgreements } from "@/lib/portal/access";
 import { missingDetails, yachtCard } from "@/lib/portal/records";
 import { agreementLines, loadAgreementBoats, loadAgreements, loadDocuments, loadMaintenance, loadVessels } from "@/lib/portal/records-data";
 import { portalSession } from "@/lib/portal/server";
@@ -37,7 +38,7 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
       location={vessel.location}
       documents={documents}
       maintenance={maintenance && maintenance.filter((r) => r.vesselId === vessel.id)}
-      agreements={agreements === "off" ? "off" : agreements && agreementLines(agreements.filter((e) => boats[e.id] === vessel.id))}
+      agreements={agreements === "off" || !canSeeAgreements(vessel.role) ? "off" : agreements && agreementLines(agreements.filter((e) => boats[e.id] === vessel.id))}
     />
   );
 }

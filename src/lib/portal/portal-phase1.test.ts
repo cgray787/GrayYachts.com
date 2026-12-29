@@ -188,7 +188,7 @@ describe("cross-vessel isolation", () => {
 });
 
 describe("client-safe documents per vessel", () => {
-  it.each([OWNER_A, CO_OWNER, SPOUSE, CAPTAIN])("user %s sees only the four safe documents on vessel 1", async (user) => {
+  it.each([OWNER_A, CO_OWNER])("user %s sees only the four safe documents on vessel 1", async (user) => {
     const result = await listVesselDocuments(db(), user, V1);
     expect(result).not.toBeNull();
     const r = result as Exclude<typeof result, null | "invalid_folder">;

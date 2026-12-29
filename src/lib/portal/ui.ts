@@ -1,13 +1,14 @@
 // Client-side view model helpers for the Phase 1 seller documents page.
 // Pure functions so the UI rules are unit tested without a DOM.
 
-import type { ClientFolder, ClientVessel, FolderGroup, VesselRole } from "./access";
+import type { ClientFolder, ClientVessel, FolderGroup, PersonRole } from "./access";
 
-export const ROLE_LABELS: Record<VesselRole, string> = {
+export const ROLE_LABELS: Record<PersonRole, string> = {
   owner: "Owner",
   co_owner: "Co-owner",
   spouse: "Spouse",
   captain: "Captain",
+  member: "Member",
 };
 
 export function roleLabel(role: string | null | undefined): string {
