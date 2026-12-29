@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPriceGoal } from './price-goal';
+import { buildPriceGoal, PRICE_BANDS } from './price-goal';
 
 describe('buildPriceGoal', () => {
   it('returns null when no price_goal answer was submitted', () => {
@@ -53,6 +53,33 @@ describe('buildPriceGoal', () => {
     expect(buildPriceGoal({ price_goal: '$285,000', price_goal_kind: 'typed', price_goal_amount: 999 })).toBeNull();
     expect(buildPriceGoal({ price_goal: '$285,000', price_goal_kind: 'typed', price_goal_amount: 1_000_000_001 })).toBeNull();
     expect(buildPriceGoal({ price_goal: '$285,000', price_goal_kind: 'typed', price_goal_amount: 285000.5 })).toBeNull();
+  });
+
+  it('accepts the live /sell bands and the smaller /sell-preview bands', () => {
+    const preview = [
+      'Under $25,000',
+      '$25,000 – $50,000',
+      '$50,000 – $100,000',
+      '$100,000 – $200,000',
+      '$200,000 and up',
+    ];
+    const live = [
+      'Under $100,000',
+      '$100,000 – $250,000',
+      '$250,000 – $500,000',
+      '$500,000 – $1 million',
+      '$1 million – $2.5 million',
+      '$2.5 million and up',
+    ];
+    for (const band of [...live, ...preview]) {
+      expect(PRICE_BANDS).toContain(band);
+      const result = buildPriceGoal({
+        price_goal: band,
+        price_goal_kind: 'band',
+        submitted_at: '2026-12-01T00:00:00.000Z',
+      });
+      expect(result?.price_goal).toMatchObject({ answer: band, kind: 'band', amount: null });
+    }
   });
 
   it('drops an answer that is neither "Not sure yet", a valid typed amount, nor a known band string', () => {

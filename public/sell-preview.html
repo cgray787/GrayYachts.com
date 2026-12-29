@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>What is my boat worth? — Gray Yachts</title>
+<meta name="description" content="Tell Gray Yachts about your boat and get a market range from a working broker. Preview of a simpler valuation quiz.">
+<meta name="robots" content="noindex, nofollow">
+<!--
+  Simplified valuation quiz, served at /sell-preview.
+  Google Ads and Meta do not run here. adsEnabled() is true only when this
+  file is what the site serves at /sell. Test submissions on /sell-preview
+  still POST /api/valuation, and they do not call gtag or fbq. There is no
+  query flag that turns tracking on.
+  Cutover is one edit to public/sell.html: replace it with this file, and in
+  that same edit remove this noindex meta and set
+  <link rel="canonical" href="https://grayyachts.com/sell">.
+  Ads turn on by themselves once the file is served at /sell.
+  Do not edit public/sell.html until then. This file is not a Next.js route
+  on purpose: the root layout loads /gymeasure/ on every Next page.
+-->
+<link rel="preload" as="image" href="/sell/img/hero.jpg?v=2">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#060a12; --card:#111b2b; --card-2:#16223a;
+    --gold:#C9A96E; --gold-soft:#e0c894;
+    --text:#eef2f8; --muted:#93a3ba; --line:rgba(201,169,110,.22);
+    --err:#f87171;
+    --serif:"Cormorant Garamond",Georgia,"Times New Roman",serif;
+    --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  /* Author display:flex would otherwise beat the hidden attribute. */
+  [hidden]{display:none !important}
+  html{-webkit-text-size-adjust:100%}
+  body{background:var(--navy);color:var(--text);font-family:var(--sans);line-height:1.55;
+    overflow-x:hidden;-webkit-font-smoothing:antialiased;min-height:100vh}
+  img{display:block;max-width:100%}
+  .wrap{max-width:700px;margin:0 auto;padding:0 20px}
+  .home-link{position:fixed;top:22px;left:26px;z-index:20;display:block;line-height:0;
+    opacity:0;animation:rise .9s .05s cubic-bezier(.2,.7,.3,1) forwards;
+    transition:transform .2s,filter .2s}
+  .home-link img{width:72px;height:72px;display:block;
+    filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.45))}
+  .home-link:hover,.home-link:focus-visible{transform:translateY(-1px);
+    filter:drop-shadow(0 0 10px rgba(255,255,255,.6));outline:none}
+  @media (max-width:640px){.home-link{top:12px;left:12px}
+    .home-link img{width:56px;height:56px}}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  .hero{position:relative;min-height:100vh;display:flex;flex-direction:column;justify-content:center;
+    padding:88px 0 48px;overflow:hidden}
+  .hero-bg{position:absolute;inset:0;background:url('/sell/img/hero.jpg?v=2') center 40%/cover no-repeat;z-index:0}
+  .hero-bg::after{content:"";position:absolute;inset:0;
+    background:linear-gradient(180deg,rgba(6,10,18,.72) 0%,rgba(6,10,18,.80) 45%,rgba(6,10,18,.97) 100%)}
+  .hero-in{position:relative;z-index:1}
+  .masthead{display:flex;flex-direction:column;align-items:center;gap:13px;padding-top:8px;margin-bottom:38px}
+  .mark{width:88px;height:88px;opacity:0;animation:rise .9s .05s cubic-bezier(.2,.7,.3,1) forwards}
+  .hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{
+    opacity:0;animation:rise .9s cubic-bezier(.2,.7,.3,1) forwards}
+  .hero-in>h1{animation-delay:.34s} .hero-in>.hero-q{animation-delay:.42s}
+  .hero-in>.sub{animation-delay:.5s}
+  .hero-in>.btn{animation-delay:.54s} .hero-in>.meta{animation-delay:.64s}
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+    .mark,.home-link,.hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{opacity:1!important}
+  }
+  h1.lead b{display:block;font-weight:700;font-size:clamp(38px,9.2vw,64px);line-height:1.02;letter-spacing:-.01em}
+  h1.lead .lead-sub{display:block;margin-top:12px;font-family:var(--sans);font-weight:500;
+    font-size:clamp(14px,3.2vw,20px);letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+  .hero-q{font-family:var(--serif);font-size:clamp(19px,4.2vw,27px);line-height:1.3;
+    color:#dbe4f0;margin:22px 0 16px;max-width:34ch}
+  .hero-q em{color:var(--gold-soft);font-style:normal}
+  .sub{color:#c3cede;font-size:clamp(15.5px,3.7vw,18px);margin-bottom:26px;max-width:54ch}
+  .meta{display:flex;gap:16px;flex-wrap:wrap;margin-top:20px;font-size:13.5px;color:var(--muted)}
+  .meta i{color:var(--gold);font-style:normal;margin-right:6px}
+  #quizWrap{padding:44px 0 56px;min-height:100vh;display:flex;flex-direction:column;justify-content:center}
+  #quizWrap > .wrap{width:100%;align-self:stretch}
+  .progress{height:3px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden;opacity:0;transition:opacity .3s}
+  .progress.on{opacity:1}
+  .progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--gold),var(--gold-soft));
+    border-radius:3px;transition:width .45s cubic-bezier(.4,0,.2,1)}
+  .step{font-size:12px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-top:10px;height:15px;text-align:center}
+  .screen{display:none;animation:in .38s cubic-bezier(.2,.7,.3,1)}
+  .screen.on{display:block}
+  @keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  .q{font-family:var(--serif);font-size:clamp(25px,5.6vw,33px);font-weight:500;line-height:1.24;margin:20px 0 20px}
+  .qsmall{font-family:var(--sans);font-size:15px;color:#c3cede;margin:-10px 0 18px}
+  .opts{display:flex;flex-direction:column;gap:10px}
+  .opt{display:flex;align-items:center;gap:13px;width:100%;text-align:left;background:var(--card);
+    border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:16px 17px;min-height:58px;
+    color:var(--text);font:inherit;font-size:16px;cursor:pointer;transition:border-color .18s,background .18s,transform .12s}
+  .opt:hover{border-color:var(--gold);background:var(--card-2)}
+  .opt:active{transform:scale(.988)}
+  .opt:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .opt.sel{border-color:var(--gold);background:var(--card-2)}
+  .dot{flex:0 0 20px;height:20px;border:1.5px solid rgba(255,255,255,.3);border-radius:50%;display:grid;place-items:center}
+  .opt:hover .dot,.opt.sel .dot{border-color:var(--gold)}
+  .opt.sel .dot::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--gold)}
+  .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:9px}
+  .chip{background:var(--card);border:1px solid rgba(255,255,255,.09);border-radius:11px;padding:14px 12px;
+    min-height:52px;color:var(--text);font:inherit;font-size:15px;cursor:pointer;text-align:center;
+    transition:border-color .18s,background .18s}
+  .chip:hover{border-color:var(--gold);background:var(--card-2)}
+  .chip.sel{border-color:var(--gold);background:var(--card-2);color:var(--gold-soft)}
+  .chip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  #yearChips{grid-template-columns:repeat(4,1fr);margin-top:14px}
+  @media(max-width:380px){#yearChips{grid-template-columns:repeat(3,1fr)}}
+  .field{margin-bottom:15px}
+  .orline{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+  .orline::before,.orline::after{content:"";flex:1;height:1px;background:var(--line)}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:7px;font-weight:500}
+  label .req{color:var(--gold)}
+  input,textarea{width:100%;background:var(--card);border:1px solid rgba(255,255,255,.11);border-radius:11px;
+    padding:15px 16px;color:var(--text);font:inherit;font-size:16px;transition:border-color .18s}
+  textarea{height:104px;resize:none}
+  input:focus,textarea:focus{outline:none;border-color:var(--gold)}
+  input::placeholder,textarea::placeholder{color:#5d6d84}
+  input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--err)}
+  #brandIn{font-size:15px}
+  @media (min-width:420px){#brandIn{font-size:16px}}
+  .err{display:none;color:var(--err);font-size:13px;margin-top:6px}
+  .err.on{display:block}
+  .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
+  .count{font-size:12px;color:var(--muted);text-align:right;margin-top:5px}
+  .consent{display:flex;gap:11px;align-items:flex-start;margin:16px 0;padding:13px 14px;border-radius:12px;
+    background:rgba(201,169,110,.07);border:1px solid rgba(201,169,110,.45);font-size:13.5px;color:var(--text)}
+  .consent input{width:20px;height:20px;flex:none;margin-top:1px}
+  .drop{background:var(--card);border:1px dashed rgba(201,169,110,.38);border-radius:12px;
+    padding:18px 16px;text-align:center;cursor:pointer;transition:border-color .18s,background .18s}
+  .drop:hover,.drop.over{border-color:var(--gold);background:var(--card-2)}
+  .drop:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+  .drop .dropTitle{font-size:15px;color:var(--text);font-weight:500}
+  .drop .dropHint{font-size:12.5px;color:var(--muted);margin-top:5px;line-height:1.5}
+  .shots{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:11px}
+  .shot{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;
+    border:1px solid rgba(255,255,255,.12);background:var(--card-2)}
+  .shot img{width:100%;height:100%;object-fit:cover}
+  .shot button{position:absolute;top:5px;right:5px;width:24px;height:24px;border-radius:50%;
+    border:0;background:rgba(6,10,18,.72);color:#fff;cursor:pointer;font-size:16px;line-height:1}
+  .shot button:hover{background:var(--err)}
+  .shotBusy{font-size:12.5px;color:var(--muted);margin-top:9px}
+  .btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;
+    background:linear-gradient(180deg,var(--gold-soft),var(--gold));color:#10131a;border:0;border-radius:12px;
+    padding:18px 22px;font:inherit;font-size:17px;font-weight:600;cursor:pointer;
+    transition:filter .18s,transform .12s;-webkit-appearance:none;text-decoration:none}
+  .btn:hover{filter:brightness(1.07)} .btn:active{transform:scale(.99)}
+  .btn:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .btn.ghost{background:transparent;color:var(--gold);border:1px solid var(--line);font-weight:500;font-size:15px;padding:14px}
+  .btn.ghost:hover{background:rgba(201,169,110,.08)}
+  .mt{margin-top:18px}
+  .back{background:none;border:0;color:var(--muted);font:inherit;font-size:14px;cursor:pointer;
+    padding:10px 2px;margin-top:18px;display:none;align-items:center;gap:7px}
+  .back.on{display:inline-flex} .back:hover{color:var(--gold)}
+  .skip{display:block;margin:14px auto 0;background:none;border:0;color:var(--muted);font:inherit;font-size:14px;cursor:pointer;padding:8px;text-decoration:underline;text-underline-offset:3px}
+  .skip:hover{color:var(--gold)}
+  .trust{font-size:13px;color:var(--muted);text-align:center;margin-top:16px}
+  .trust b{color:var(--gold-soft);font-weight:500}
+  .trust a{color:#7b8ba3}
+  .recap{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:15px 17px;margin-bottom:22px}
+  .recap dt{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .recap dd{font-size:16px;margin:3px 0 11px} .recap dd:last-child{margin-bottom:0}
+  .tick{width:58px;height:58px;border-radius:50%;border:1.5px solid var(--gold);display:grid;place-items:center;
+    margin-bottom:20px;color:var(--gold);font-size:26px}
+  @media(max-width:640px){
+    #quizWrap{min-height:50vh;padding:84px 0 36px;justify-content:flex-start}
+    .hero{padding-top:96px}
+  }
+  @media(min-width:641px){
+    #quizWrap{padding-top:110px}
+  }
+</style>
+</head>
+<body>
+<a class="home-link" href="/" aria-label="Gray Yachts home" title="Back to grayyachts.com">
+  <img src="/sell/img/logo-gy.png?v=3" alt="" width="72" height="72">
+</a>
+
+<header class="hero" id="entry">
+  <div class="hero-bg"></div>
+  <div class="hero-in wrap">
+    <div class="masthead">
+      <img class="mark" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="88" height="88">
+    </div>
+    <h1 class="lead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
+    <p class="hero-q">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
+    <p class="sub">Tell me about her. I’ll check current asking-price comparables and send a range a broker has actually looked at.</p>
+    <button class="btn" id="startTop" type="button">Get my valuation <span aria-hidden="true">→</span></button>
+    <div class="meta">
+      <span><i>✓</i>No obligation</span>
+      <span><i>✓</i>Comparable listings + broker review</span>
+    </div>
+  </div>
+</header>
+
+<div id="quizWrap" hidden>
+  <div class="wrap">
+    <div class="progress" id="bar"><i id="fill"></i></div>
+    <div class="step" id="stepTxt"></div>
+    <main id="main"></main>
+  </div>
+</div>
+
+<script>
+/* Ads stay off on /sell-preview. They run only after this file replaces
+   public/sell.html and is served at /sell. Do not add a query flag. */
+function adsEnabled(){
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  return path === '/sell';
+}
+function loadAds(){
+  if(!adsEnabled() || window.__gyAdsLoaded) return;
+  window.__gyAdsLoaded = true;
+  const s = document.createElement('script');
+  s.async = true;
+  s.src = '/gymeasure/';
+  document.head.appendChild(s);
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function(){ dataLayer.push(arguments); };
+  gtag('js', new Date());
+  gtag('config', 'AW-18507545875');
+}
+loadAds();
+let googleLeadReported = false;
+function reportAcceptedValuation(){
+  if(!adsEnabled() || googleLeadReported || typeof gtag !== 'function') return;
+  try{
+    gtag('event', 'conversion', {send_to:'AW-18507545875/g7QOCIjdrZ4dEJP6ivlE'});
+    googleLeadReported = true;
+  }catch(e){ /* analytics must not fail a saved lead */ }
+}
+function pixel(ev, p){
+  if(!adsEnabled() || !window.fbq) return;
+  fbq('track', ev, p || {});
+}
+
+const CONFIG = { LEAD_ENDPOINT: '/api/valuation', LISTINGS_URL: 'https://grayyachts.com' };
+const STEPS = [
+  {key:'brand', type:'brand', q:'What brand is your boat?', sub:'Just type it in.'},
+  {key:'model', type:'text', q:'Which model?', sub:'The name or length is fine, like “42 Heritage” or “Sundancer 350”.', ph:'e.g. 42 Heritage', min:1, err:'Please enter the model.', dyn:()=>'Which model of '+(A.brand||'boat')+'?'},
+  {key:'year', type:'year', q:'What year is she?', sub:'Model year, as best you know.'},
+  {key:'price_goal', type:'price', q:'What price are you hoping to get?', sub:'A rough idea is fine. This stays between us.',
+    opts:['Under $25,000','$25,000 – $50,000','$50,000 – $100,000','$100,000 – $200,000','$200,000 and up']},
+  {key:'length', type:'opts', q:'How big is she?', opts:["Under 20'","20 – 25'","26 – 30'","31 – 35'","36 – 40'","Over 40'"]},
+  {key:'location', type:'text', q:'Where is she kept?', sub:'City and state. This helps me pick the right comparables.', ph:'e.g. Seattle, WA', optional:true},
+  {key:'engine_hours', type:'opts', q:'How many engine hours?', opts:['Under 500','500 – 1,000','1,000 – 2,000','2,000 – 3,500','Over 3,500','Not sure']},
+  {key:'condition', type:'opts', q:'What condition is she in?', opts:['New','Like new','Used','Needs a lot of work']},
+  {key:'intent', type:'opts', q:'Where are you in the process?', opts:['Ready to list now','Seriously considering','Curious what she\u2019s worth']},
+  {key:'timeframe', type:'opts', q:'When are you looking to sell?', opts:['As soon as possible','Within 3 months','Within 6 months','Within 12 months']},
+  {key:'extras', type:'extras', q:'Anything that helps me sharpen the number?', sub:'All optional. Photos let me build a full comp instead of just a range.', optional:true},
+  {key:'contact', type:'contact', q:'Last step \u2014 where should I send it?', sub:'I\u2019ll check current U.S. asking-price comparables, prioritizing the Northwest. If there are enough relevant listings, your reply will include a preliminary range and report.'}
+];
+const NQ = STEPS.length - 1;
+const N = STEPS.length;
+const A = {};
+let i = 0, done = false;
+const photos = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function ymm(){ return [A.year, A.brand, A.model].filter(Boolean).join(' '); }
+function syncYMM(){ if(A.year || A.model) A.year_make_model = ymm(); }
+
+function setProgress(){
+  const total = NQ + 1;
+  if(done){ $('fill').style.width = '100%'; $('bar').classList.add('on'); $('stepTxt').textContent = ''; return; }
+  const n = i + 1;
+  $('fill').style.width = Math.round((n / total) * 100) + '%';
+  $('bar').classList.add('on');
+  $('stepTxt').textContent = i < NQ ? 'Question ' + n + ' of ' + NQ : 'Last step';
+}
+function go(n){ i = n; render(); window.scrollTo(0, 0); }
+function next(){ if(i < N - 1) go(i + 1); }
+function back(){ if(i > 0) go(i - 1); }
+function backBtn(force){
+  return '<button class="back' + (i > 0 || force ? ' on' : '') + '" id="back" type="button"><span aria-hidden="true">\u2190</span> Back</button>';
+}
+function head(s){
+  return '<h2 class="q">' + esc(s.dyn ? s.dyn() : s.q) + '</h2>' + (s.sub ? '<p class="qsmall">' + esc(s.sub) + '</p>' : '');
+}
+function optionsHTML(s){
+  return '<div class="opts">' + s.opts.map(t =>
+    '<button type="button" class="opt' + (A[s.key] === t ? ' sel' : '') + '" data-v="' + esc(t) + '"><span class="dot"></span><span>' + esc(t) + '</span></button>'
+  ).join('') + '</div>';
+}
+function wireOpts(s){
+  document.querySelectorAll('.opt').forEach(b => b.onclick = () => {
+    A[s.key] = b.dataset.v;
+    if(s.type === 'price'){ A.price_goal_kind = 'band'; A.price_goal_amount = null; }
+    document.querySelectorAll('.opt').forEach(x => x.classList.remove('sel'));
+    b.classList.add('sel');
+    setTimeout(next, 190);
+  });
+}
+function parsePrice(raw){
+  let s = String(raw || '').trim().replace(/[$,\s]/g, '');
+  if(!s) return null;
+  let m = 1;
+  if(/m$/i.test(s)){ m = 1e6; s = s.slice(0, -1); }
+  else if(/k$/i.test(s)){ m = 1e3; s = s.slice(0, -1); }
+  if(!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Math.round(parseFloat(s) * m);
+  return (n < 1000 || n > 1e9) ? null : n;
+}
+
+const MAX_SHOTS = 10, MAX_EDGE = 1600, JPEG_Q = 0.82;
+function isHeic(file){
+  const t = (file.type || '').toLowerCase();
+  return t === 'image/heic' || t === 'image/heif' || /\.(heic|heif)$/i.test(file.name || '');
+}
+function shrink(file){
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, MAX_EDGE / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', JPEG_Q);
+      resolve({ preview: dataUrl, content: dataUrl.split(',')[1] || '' });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
+    img.src = url;
+  });
+}
+function drawShots(){
+  const wrap = $('shots');
+  if(!wrap) return;
+  wrap.innerHTML = '';
+  photos.forEach((sh, n) => {
+    const cell = document.createElement('div');
+    cell.className = 'shot';
+    const img = document.createElement('img');
+    img.src = sh.preview;
+    img.alt = 'Photo ' + (n + 1) + ' of your boat';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.setAttribute('aria-label', 'Remove photo ' + (n + 1));
+    del.textContent = '\u00d7';
+    del.onclick = ev => { ev.stopPropagation(); photos.splice(n, 1); drawShots(); };
+    cell.append(img, del);
+    wrap.appendChild(cell);
+  });
+  const drop = $('drop');
+  if(drop) drop.style.display = photos.length >= MAX_SHOTS ? 'none' : '';
+}
+async function addFiles(list){
+  const files = Array.from(list || []);
+  const err = $('e-photos');
+  const problems = [];
+  const busy = $('shotBusy');
+  if(busy) busy.hidden = false;
+  for(const f of files){
+    if(photos.length >= MAX_SHOTS){ problems.push(MAX_SHOTS + ' photos maximum.'); break; }
+    const heic = isHeic(f);
+    if(!/^image\//.test(f.type) && !heic){ problems.push('\u201c' + f.name + '\u201d is not an image.'); continue; }
+    try{
+      const out = await shrink(f);
+      if(!out.content || !out.content.startsWith('/9j/')) throw new Error('encode');
+      photos.push({ filename: 'yacht-' + (photos.length + 1) + '.jpg', ...out });
+    }catch(e){
+      problems.push(heic
+        ? 'This browser can\u2019t read HEIC photos. A JPEG or PNG works best.'
+        : 'Could not read \u201c' + f.name + '\u201d. A JPEG or PNG works best.');
+    }
+  }
+  if(busy) busy.hidden = true;
+  if(err){
+    err.textContent = problems.join(' ');
+    err.classList.toggle('on', problems.length > 0);
+  }
+  drawShots();
+}
+
+function render(){
+  done = false;
+  const s = STEPS[i], m = $('main');
+  setProgress();
+  if(s.type === 'brand'){
+    m.innerHTML = '<section class="screen on">' + head(s) +
+      '<div class="field"><input id="brandIn" type="text" maxlength="200" autocomplete="off" autocapitalize="words" placeholder="e.g. Sea Ray, Bayliner, Boston Whaler" value="' + esc(A.brand || '') + '" aria-label="Boat brand"><div class="err" id="e">Please enter the brand.</div></div>' +
+      '<button class="btn" id="go" type="button" disabled>Continue <span aria-hidden="true">\u2192</span></button>' + backBtn() + '</section>';
+    const inp = $('brandIn'), btn = $('go');
+    const sync = () => { btn.disabled = !inp.value.trim(); };
+    inp.oninput = () => { A.brand = inp.value.trim(); sync(); };
+    const ok = () => {
+      const v = inp.value.trim();
+      if(!v){ btn.disabled = true; return; }
+      A.brand = v; syncYMM(); next();
+    };
+    btn.onclick = ok;
+    inp.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); ok(); } };
+    sync();
+    setTimeout(() => inp.focus(), 80);
+  } else if(s.type === 'text'){
+    m.innerHTML = '<section class="screen on">' + head(s) +
+      '<div class="field"><input id="t" type="text" maxlength="200" autocomplete="off" placeholder="' + esc(s.ph || '') + '" value="' + esc(A[s.key] || '') + '" aria-label="' + esc(s.q) + '"><div class="err" id="e">' + esc(s.err || 'Please fill this in.') + '</div></div>' +
+      '<button class="btn" id="go" type="button">Continue <span aria-hidden="true">\u2192</span></button>' +
+      (s.optional ? '<button class="skip" id="skip" type="button">Skip this one</button>' : '') +
+      backBtn() + '</section>';
+    const t = $('t');
+    const ok = () => {
+      const v = t.value.trim();
+      if(!s.optional && v.length < (s.min || 1)){
+        $('e').classList.add('on'); t.setAttribute('aria-invalid', 'true'); return;
+      }
+      A[s.key] = v;
+      if(s.key === 'model') syncYMM();
+      next();
+    };
+    t.oninput = () => { $('e').classList.remove('on'); t.removeAttribute('aria-invalid'); };
+    $('go').onclick = ok;
+    t.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); ok(); } };
+    if($('skip')) $('skip').onclick = () => { A[s.key] = ''; next(); };
+    setTimeout(() => t.focus(), 80);
+  } else if(s.type === 'year'){
+    const start = new Date().getFullYear();
+    const yrs = Array.from({length: 12}, (_, n) => start - n);
+    m.innerHTML = '<section class="screen on">' + head(s) +
+      '<div class="field" style="margin-bottom:0"><input id="t" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="e.g. 2018" value="' + esc(A.year || '') + '" aria-label="Model year"><div class="err" id="e">Please enter a four-digit year, like 2018.</div></div>' +
+      '<div class="chips" id="yearChips">' + yrs.map(y => '<button type="button" class="chip' + (String(A.year) === String(y) ? ' sel' : '') + '" data-v="' + y + '">' + y + '</button>').join('') + '</div>' +
+      '<button class="btn mt" id="go" type="button">Continue <span aria-hidden="true">\u2192</span></button>' + backBtn() + '</section>';
+    const t = $('t');
+    const ok = () => {
+      const v = t.value.trim();
+      if(!/^(19|20)\d\d$/.test(v)){ $('e').classList.add('on'); t.setAttribute('aria-invalid', 'true'); return; }
+      A.year = v; A.year_make_model = ymm(); next();
+    };
+    t.oninput = () => { t.value = t.value.replace(/\D/g, ''); $('e').classList.remove('on'); t.removeAttribute('aria-invalid'); };
+    $('go').onclick = ok;
+    t.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); ok(); } };
+    document.querySelectorAll('#yearChips .chip').forEach(c => c.onclick = () => {
+      t.value = c.dataset.v;
+      document.querySelectorAll('#yearChips .chip').forEach(x => x.classList.toggle('sel', x === c));
+      setTimeout(ok, 190);
+    });
+  } else if(s.type === 'price'){
+    const typed = A.price_goal_kind === 'typed' ? String(A.price_goal || '').replace(/^\$/, '') : '';
+    m.innerHTML = '<section class="screen on">' + head(s) + optionsHTML(s) +
+      '<div style="margin-top:18px"><div class="orline"><span>or</span></div>' +
+      '<div class="field" style="margin-top:14px"><label for="priceInput">Enter a specific price <span style="font-weight:400">(optional)</span></label>' +
+      '<input id="priceInput" type="text" inputmode="numeric" autocomplete="off" placeholder="$ e.g. 85,000" value="' + esc(typed) + '"><div class="err" id="e">Enter a price, or choose a range above.</div></div>' +
+      '<button class="btn" id="go" type="button">Continue <span aria-hidden="true">\u2192</span></button></div>' + backBtn() + '</section>';
+    wireOpts(s);
+    const pi = $('priceInput');
+    pi.oninput = () => { $('e').classList.remove('on'); pi.removeAttribute('aria-invalid'); };
+    const ok = () => {
+      if(!pi.value.trim() && A.price_goal && A.price_goal_kind !== 'typed'){ next(); return; }
+      const n = parsePrice(pi.value);
+      if(n == null){ $('e').classList.add('on'); pi.setAttribute('aria-invalid', 'true'); return; }
+      A.price_goal = '$' + n.toLocaleString('en-US');
+      A.price_goal_kind = 'typed';
+      A.price_goal_amount = n;
+      next();
+    };
+    $('go').onclick = ok;
+    pi.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); ok(); } };
+  } else if(s.type === 'opts'){
+    m.innerHTML = '<section class="screen on">' + head(s) + optionsHTML(s) + backBtn() + '</section>';
+    wireOpts(s);
+  } else if(s.type === 'extras'){
+    m.innerHTML = '<section class="screen on">' + head(s) +
+      '<div class="field"><label for="photos">Photos of your boat <span style="font-weight:400">(optional, up to 10)</span></label>' +
+      '<div class="drop" id="drop" role="button" tabindex="0"><div class="dropTitle">Add photos</div><div class="dropHint">Send up to 10 photos and I\u2019ll put together a full market comp rather than just a range. Exterior profile, helm and salon tell me the most.</div></div>' +
+      '<input id="photos" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple class="hp" tabindex="-1">' +
+      '<div class="shots" id="shots"></div><div class="shotBusy" id="shotBusy" hidden>Preparing photos\u2026</div><div class="err" id="e-photos"></div></div>' +
+      '<div class="field"><label for="existing_listing_url">Already listed? Paste the listing link <span style="font-weight:400">(optional)</span></label>' +
+      '<input id="existing_listing_url" type="url" maxlength="2000" autocomplete="off" placeholder="Paste the listing link"><div class="err" id="e-listing">Enter a public listing link, or leave this blank.</div></div>' +
+      '<div class="field"><label for="faq_question">Anything you\u2019d like to ask us? <span style="font-weight:400">(optional)</span></label>' +
+      '<textarea id="faq_question" maxlength="1000" placeholder="Ask away">' + esc(A.faq_question || '') + '</textarea><div class="count" id="faqCount">0 / 1,000</div></div>' +
+      '<label class="consent" for="faq-consent"><input id="faq-consent" type="checkbox"' + (A.faq_consent ? ' checked' : '') + '><span>Yes, you may use my question to help future clients.<small style="display:block;color:var(--muted);font-size:12px;margin-top:4px">Optional. Your name and details are never shown.</small></span></label>' +
+      '<button class="btn" id="go" type="button">Continue <span aria-hidden="true">\u2192</span></button><button class="skip" id="skip" type="button">Skip this one</button>' +
+      backBtn() + '</section>';
+    $('existing_listing_url').value = A.existing_listing_url || '';
+    drawShots();
+    const openPicker = () => $('photos').click();
+    $('drop').onclick = openPicker;
+    $('drop').onkeydown = e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openPicker(); } };
+    $('photos').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+    ['dragenter','dragover'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+    ['dragleave','drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+    $('drop').addEventListener('drop', e => { addFiles(e.dataTransfer && e.dataTransfer.files); });
+    const faq = $('faq_question');
+    const count = () => { $('faqCount').textContent = faq.value.length.toLocaleString('en-US') + ' / 1,000'; };
+    faq.oninput = count; count();
+    const save = () => {
+      const lv = $('existing_listing_url').value.trim();
+      if(lv){
+        try{
+          const u = new URL(/^https?:\/\//i.test(lv) ? lv : 'https://' + lv);
+          if(!['https:','http:'].includes(u.protocol) || u.username || u.password || !u.hostname.includes('.')) throw new Error('bad');
+        }catch(e){
+          $('e-listing').classList.add('on');
+          return false;
+        }
+      }
+      A.existing_listing_url = lv;
+      A.faq_question = faq.value.trim().slice(0, 1000);
+      A.faq_consent = Boolean($('faq-consent').checked && A.faq_question);
+      return true;
+    };
+    $('go').onclick = () => { if(save()) next(); };
+    $('skip').onclick = () => next();
+  } else if(s.type === 'contact'){
+    m.innerHTML = '<section class="screen on" id="s-gate"><div class="tick" aria-hidden="true">\u2713</div>' +
+      '<h2>' + esc(s.q) + '</h2><p class="sub">' + esc(s.sub) + '</p>' +
+      '<dl class="recap" id="recap"></dl>' +
+      '<form id="form" novalidate>' +
+      '<div class="field"><label for="fname">Name <span class="req">*</span></label><input id="fname" type="text" autocomplete="name" placeholder="Connor Gray"><div class="err" id="e-fname">Please enter your name.</div></div>' +
+      '<div class="field"><label for="email">Email <span class="req">*</span></label><input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com"><div class="err" id="e-email">Please enter a valid email address.</div></div>' +
+      '<div class="field"><label for="phone">Phone <span class="req">*</span></label><input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134"><div class="err" id="e-phone">Please enter a phone number.</div></div>' +
+      '<label class="trust" style="display:flex;gap:10px;align-items:flex-start;text-align:left;margin:16px 0"><input id="sms-opt-in" type="checkbox" style="width:18px;height:18px;flex:none;margin-top:3px"><span>Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.</span></label>' +
+      '<input class="hp" id="hp" name="hp" tabindex="-1" autocomplete="off" aria-hidden="true">' +
+      '<button class="btn" id="submit" type="submit">Send My Valuation <span aria-hidden="true">\u2192</span></button>' +
+      '<div class="err" role="alert" id="e-form" style="text-align:center;margin-top:12px"></div>' +
+      '</form>' +
+      '<p class="trust">Gray Yachts will contact you by email or phone about your valuation. Text messages are optional above. No obligation. See our <a href="/privacy">privacy policy</a>. <b>Your info stays with Gray Yachts.</b></p>' +
+      backBtn(true) + '</section>';
+    const rows = [
+      ['What brand is she', A.brand],
+      ['Year, make & model', A.year_make_model || ymm()],
+      ['What price are you hoping to get', A.price_goal],
+      ['How big is she', A.length],
+      ['Where is she kept', A.location],
+      ['How many engine hours', A.engine_hours],
+      ['What condition is she in', A.condition],
+      ['Where are you in the process', A.intent],
+      ['When are you looking to sell', A.timeframe]
+    ];
+    $('recap').innerHTML = rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>').join('');
+    if(A.name) $('fname').value = A.name;
+    if(A.email) $('email').value = A.email;
+    if(A.phone) $('phone').value = A.phone;
+    $('form').onsubmit = e => { e.preventDefault(); submitLead(); };
+    pixel('ViewContent', {content_name:'valuation_gate'});
+  }
+  const backEl = $('back');
+  if(backEl) backEl.onclick = back;
+}
+
+const ATTR_KEY = 'gy_attr_preview';
+function readAttr(){
+  const p = new URLSearchParams(location.search);
+  const q = k => p.get(k) || '';
+  const cookie = k => (document.cookie.match('(^|; )' + k + '=([^;]*)') || [])[2] || '';
+  return {
+    utm_source:q('utm_source'), utm_medium:q('utm_medium'), utm_campaign:q('utm_campaign'),
+    utm_content:q('utm_content'), utm_term:q('utm_term'), utm_id:q('utm_id'),
+    fbclid:q('fbclid'), ad_id:q('ad_id'), adset_id:q('adset_id'), campaign_id:q('campaign_id'),
+    gclid:q('gclid'), gbraid:q('gbraid'), wbraid:q('wbraid'),
+    placement:q('placement'), fbp:cookie('_fbp'), fbc:cookie('_fbc'),
+    landing_page:location.href.split('#')[0], referrer:document.referrer || ''
+  };
+}
+let attribution;
+try{
+  const saved = sessionStorage.getItem(ATTR_KEY);
+  const fresh = readAttr();
+  const hasNew = fresh.utm_source || fresh.fbclid || fresh.ad_id || fresh.gclid;
+  if(saved && !hasNew) attribution = JSON.parse(saved);
+  else { attribution = fresh; sessionStorage.setItem(ATTR_KEY, JSON.stringify(attribution)); }
+}catch(e){ attribution = readAttr(); }
+
+function buildPayload(name, email, phone, sms){
+  const answers = {};
+  ['intent','timeframe','length','brand','year_make_model','engine_hours','condition','price_goal','price_goal_kind','price_goal_amount'].forEach(k => {
+    if(A[k] !== undefined) answers[k] = A[k];
+  });
+  answers.location = A.location || '';
+  answers.existing_listing_url = A.existing_listing_url || '';
+  const faq = A.faq_question || '';
+  return {
+    _subject:'New Gray Yachts valuation lead \u2014 ' + name + ' (' + (answers.year_make_model || answers.brand || 'vessel') + ')',
+    name, email, phone,
+    ...answers,
+    ...attribution,
+    submitted_at:new Date().toISOString(),
+    sms_opt_in:sms,
+    sms_consent_version:'valuation-inquiry-sms-2026-10-18',
+    faq_question:faq,
+    faq_consent:Boolean(A.faq_consent && faq),
+    faq_consent_version:'faq-question-2026-12-09',
+    photos:photos.map(p => ({ filename:p.filename, content:p.content }))
+  };
+}
+
+async function submitLead(){
+  const name = $('fname').value.trim(), email = $('email').value.trim(), phone = $('phone').value.trim();
+  const okEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+  const digits = phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  const okPhone = digits.length === 10
+    && !/^(\d)\1{9}$/.test(digits)
+    && digits !== '1234567890'
+    && !/^[01]/.test(digits)
+    && !/^\d{3}[01]/.test(digits);
+  $('e-fname').classList.toggle('on', !name); $('fname').setAttribute('aria-invalid', String(!name));
+  $('e-email').classList.toggle('on', !okEmail); $('email').setAttribute('aria-invalid', String(!okEmail));
+  $('e-phone').classList.toggle('on', !okPhone); $('phone').setAttribute('aria-invalid', String(!okPhone));
+  if(!name || !okEmail || !okPhone){
+    const first = !name ? 'fname' : (!okEmail ? 'email' : 'phone');
+    $(first).focus();
+    return;
+  }
+  if($('hp').value) return;
+  A.name = name; A.email = email; A.phone = phone;
+  const btn = $('submit');
+  btn.disabled = true;
+  btn.textContent = photos.length ? 'Uploading photos\u2026' : 'Sending\u2026';
+  $('e-form').classList.remove('on');
+  const payload = buildPayload(name, email, phone, $('sms-opt-in').checked);
+  try{
+    const r = await fetch(CONFIG.LEAD_ENDPOINT, {
+      method:'POST',
+      headers:{'Content-Type':'application/json', Accept:'application/json'},
+      body:JSON.stringify(payload)
+    });
+    if(!r.ok) throw new Error('http ' + r.status);
+    reportAcceptedValuation();
+    finish(name);
+  }catch(err){
+    btn.disabled = false;
+    btn.innerHTML = 'Send My Valuation <span aria-hidden="true">\u2192</span>';
+    $('e-form').textContent = 'Something went wrong. Please try again, or email connor@grayyachts.com.';
+    $('e-form').classList.add('on');
+  }
+}
+
+function finish(name){
+  done = true;
+  setProgress();
+  const first = (name || '').split(' ')[0] || 'there';
+  const what = A.year_make_model || A.brand || 'vessel';
+  $('main').innerHTML = '<section class="screen on" id="s-done"><div class="tick" aria-hidden="true">\u2713</div>' +
+    '<h2>Thanks, ' + esc(first) + ' \u2014 it\u2019s on the way.</h2>' +
+    '<p class="sub">Your request for your ' + esc(what) + ' is in. We\u2019ll check current U.S. asking-price comparables, using your boat\u2019s region when provided. Where enough comparable listings are available, your email will include a preliminary asking-price range and report; otherwise, I\u2019ll follow up personally. If you\u2019d rather talk it through, just reply to that email or pick up when I call.</p>' +
+    '<a class="btn ghost" href="' + esc(CONFIG.LISTINGS_URL) + '">View current listings \u2192</a>' +
+    '<p class="trust mt">\u2014 Connor Gray<br><span style="opacity:.75">Gray Yachts</span></p></section>';
+  window.scrollTo(0, 0);
+  pixel('Lead', {content_name:'yacht_valuation', content_category:A.timeframe || ''});
+}
+
+function beginQuiz(){
+  $('entry').hidden = true;
+  $('quizWrap').hidden = false;
+  i = 0;
+  render();
+  window.scrollTo(0, 0);
+  pixel('ViewContent', {content_name:'valuation_quiz_start'});
+}
+$('startTop').onclick = beginQuiz;
+
+const qs = new URLSearchParams(location.search);
+if(qs.get('step')){
+  const n = Math.max(1, +qs.get('step') || 1);
+  const demo = {
+    brand:'Boston Whaler', model:'270 Vantage', year:'2019',
+    year_make_model:'2019 Boston Whaler 270 Vantage',
+    price_goal:'$100,000 \u2013 $200,000', price_goal_kind:'band', price_goal_amount:null,
+    length:"26 \u2013 30'", location:'Anacortes, WA',
+    engine_hours:'500 \u2013 1,000', condition:'Used',
+    intent:'Seriously considering', timeframe:'Within 3 months'
+  };
+  if(n > 1) Object.assign(A, demo);
+  $('entry').hidden = true;
+  $('quizWrap').hidden = false;
+  i = Math.min(n - 1, N - 1);
+  if(n > N) finish('Connor Gray');
+  else render();
+}
+</script>
+</body>
+</html>
