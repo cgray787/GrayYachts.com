@@ -40,8 +40,9 @@ routes answer 404, and no request is made to GraySign.
 - The signing token travels only in the URL fragment of the redirect. A link from GraySign that has a
   query string, or is not `https`, is refused (plain `http` is accepted only for a GraySign running
   on the same machine during development). Nothing is logged.
-- If GraySign is unreachable the Contracts page says so in one sentence and the dashboard card is
-  simply not shown.
+- If GraySign is unreachable, or answers without a list, the Contracts page says so in one sentence and
+  the dashboard card is simply not shown. A download that fails says it failed (502); "Not found" is
+  only for a document that is not the client's or not completed.
 
 ## The GraySign API it uses
 
@@ -51,8 +52,10 @@ Service sign-in on every call:
     X-GraySign-Acting-User-Id: <the signed-in client's auth user id>
     X-GraySign-Acting-User-Email: <the signed-in client's auth email>
 
-GraySign matches a recipient only when both its `profileId` and its email (case-insensitive) are the
-client's; anything else answers 404. Staff set `profileId` when they add the recipient.
+GraySign matches a recipient only when its email (case-insensitive) is the client's and its
+`profileId` is the client's or not set; anything else answers 404. The Command Center sets `profileId`
+when the client already has an account. A document sent, or signed from the emailed invitation, before
+the account existed has no `profileId` and is matched on the confirmed email alone.
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -76,13 +79,15 @@ interface PortalEnvelope {
 ```
 
 "Waiting for your signature" = envelope status `sent`, `delivered`, `viewed` or `partially_signed`
-and recipient status `invited` or `viewed`. "Completed" = envelope status `completed`.
+and recipient status `invited` or `viewed`. "Signed by you" = the same envelope statuses with recipient
+status `signed`. "Completed" = envelope status `completed`. A document that is not yet the client's turn
+(`pending`) is not shown.
 
 ## Turning it on
 
 1. Deploy GraySign.
-2. Give each client recipient their portal account id (`profileId`) when preparing an envelope, and
-   send to the same email address the client signs in to the portal with.
+2. Send to the same email address the client signs in to the portal with. (`profileId` is set by the
+   Command Center when the account already exists; it is not required.)
 3. Add `GRAYSIGN_API_URL` and the secret `GRAYSIGN_API_TOKEN` to the site's Worker settings.
 4. Deploy this branch the normal way (`npm run deploy` from the up-to-date production branch).
 5. Sign in as a test client: check the nav entry, the two lists, signing and both downloads; then

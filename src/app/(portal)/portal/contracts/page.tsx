@@ -31,7 +31,7 @@ export default async function ContractsPage() {
   } catch {
     // GraySign unreachable: say so below rather than failing the page.
   }
-  const { waiting, completed } = splitEnvelopes(envelopes ?? []);
+  const { waiting, signed, completed } = splitEnvelopes(envelopes ?? []);
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -42,8 +42,8 @@ export default async function ContractsPage() {
         <p className={`${card} text-sm text-text-secondary`}>
           Your contracts can&apos;t be loaded right now. Please try again in a few minutes.
         </p>
-      ) : waiting.length + completed.length === 0 ? (
-        <p className={`${card} text-sm text-text-secondary`}>You have no contracts yet.</p>
+      ) : waiting.length + signed.length + completed.length === 0 ? (
+        <p className={`${card} text-sm text-text-secondary`}>You have nothing to sign and no signed contracts right now.</p>
       ) : (
         <div className="space-y-10">
           {waiting.length > 0 && (
@@ -64,6 +64,22 @@ export default async function ContractsPage() {
                         Review &amp; Sign
                       </button>
                     </form>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {signed.length > 0 && (
+            <section>
+              <h2 className={`${heading} mb-4 text-xl`}>Signed by you</h2>
+              <ul className="space-y-3">
+                {signed.map((e) => (
+                  <li key={e.id} className={card}>
+                    <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      Waiting for the other signatures. The signed copy will appear here when everyone has signed.
+                    </p>
                   </li>
                 ))}
               </ul>
