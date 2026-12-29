@@ -4,9 +4,11 @@
 type Row = object;
 
 export class FakeDb {
+  /** Rows the server returns at most for a list, as Supabase does. The count still says how many there are. */
+  maxRows = 1000;
   constructor(public tables: Record<string, Row[]>) {}
   from(table: string) {
-    return new FakeQuery(this.tables[table] ?? []);
+    return new FakeQuery(this.tables[table] ?? [], this.maxRows);
   }
 }
 
@@ -14,8 +16,9 @@ class FakeQuery {
   private filters: ((r: Row) => boolean)[] = [];
   private orderBy: { col: string; asc: boolean } | null = null;
   private mode: "many" | "single" = "many";
-  constructor(private rows: Row[]) {}
-  select() { return this; }
+  private counted = false;
+  constructor(private rows: Row[], private maxRows: number) {}
+  select(_columns?: string, opts?: { count?: string }) { this.counted = opts?.count === "exact"; return this; }
   eq(col: string, val: unknown) { this.filters.push((r) => ((r as Record<string, unknown>)[col]) === val); return this; }
   is(col: string, val: unknown) { this.filters.push((r) => (val === null ? ((r as Record<string, unknown>)[col]) === null || ((r as Record<string, unknown>)[col]) === undefined : ((r as Record<string, unknown>)[col]) === val)); return this; }
   in(col: string, vals: unknown[]) { this.filters.push((r) => vals.includes(((r as Record<string, unknown>)[col]))); return this; }
@@ -29,9 +32,9 @@ class FakeQuery {
     }
     return out;
   }
-  then(resolve: (v: { data: unknown; error: null }) => unknown, reject?: (e: unknown) => unknown) {
+  then(resolve: (v: { data: unknown; error: null; count: number | null }) => unknown, reject?: (e: unknown) => unknown) {
     const out = this.run();
-    const data = this.mode === "single" ? (out[0] ?? null) : out;
-    return Promise.resolve({ data, error: null }).then(resolve, reject);
+    const data = this.mode === "single" ? (out[0] ?? null) : out.slice(0, this.maxRows);
+    return Promise.resolve({ data, error: null, count: this.counted ? out.length : null }).then(resolve, reject);
   }
 }

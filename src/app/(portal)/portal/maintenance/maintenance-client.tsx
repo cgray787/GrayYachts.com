@@ -183,7 +183,7 @@ export default function MaintenanceClient({
               ? "Your maintenance records can't be loaded right now."
               : all.length > 0
                 ? "No records match this filter."
-                : "No maintenance records on file yet."}
+                : "No maintenance records under your login."}
           </p>
         </div>
       )}

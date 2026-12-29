@@ -13,19 +13,19 @@ const services = [
     icon: Ship,
     title: "Yacht Delivery",
     description:
-      "Professional delivery of your vessel anywhere in the Pacific Northwest and beyond. Safe, insured, and on schedule.",
+      "Moving your vessel within the Pacific Northwest or beyond.",
   },
   {
     icon: GraduationCap,
     title: "Owner Training",
     description:
-      "Hands-on training aboard your own vessel. Learn docking, navigation, systems management, and emergency procedures at your pace.",
+      "Time aboard your own vessel to practice docking, navigation, systems management, and emergency procedures.",
   },
   {
     icon: Users,
     title: "Charter Captain",
     description:
-      "Experienced charter captain available for day cruises, corporate events, and extended voyages throughout the San Juan Islands and Puget Sound.",
+      "A captain for day cruises, corporate events, or extended voyages.",
   },
 ];
 
@@ -52,18 +52,18 @@ export default function CaptainCrewPage() {
           Captain & Crew Services
         </h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Professional captain and crew services for yacht delivery, training,
-          and charter operations in the Pacific Northwest.
+          Ask Gray Yachts for a captain or crew referral for yacht delivery,
+          training, or charters.
         </p>
       </div>
 
       {/* The captain profile returns here once a captain is confirmed */}
       <NoneOnFile what="captain" subject="A captain for my yacht" />
 
-      {/* Services Offered */}
+      {/* Services to Ask About */}
       <div className="mb-8">
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
-          Services Offered
+          Services to Ask About
         </h2>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
           {services.map((service) => {
@@ -88,10 +88,10 @@ export default function CaptainCrewPage() {
         </div>
       </div>
 
-      {/* Crew Available */}
+      {/* Crew */}
       <div className="mb-8">
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
-          Crew Available
+          Crew
         </h2>
         <NoneOnFile what="crew" subject="Crew for my yacht" />
       </div>

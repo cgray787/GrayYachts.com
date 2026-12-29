@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { missingDetails, yachtCard } from "@/lib/portal/records";
+import { missingDetails, yachtCard, type AgreementLine } from "@/lib/portal/records";
 import { agreementLines, loadAgreementBoats, loadAgreements, loadDocuments, loadMaintenance, loadVessels } from "@/lib/portal/records-data";
 import { portalSession } from "@/lib/portal/server";
 import YachtDetailClient from "./yacht-detail-client";
@@ -30,6 +30,12 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
     loadAgreementBoats(session.db, [vessel]),
   ]);
 
+  let lines: AgreementLine[] | null | "off" = null;
+  if (agreements === "off") lines = "off";
+  else if (agreements?.length === 0) lines = [];
+  // Without the boat links it is not known which agreements are this boat's.
+  else if (agreements && boats) lines = agreementLines(agreements.filter((e) => boats[e.id] === vessel.id));
+
   return (
     <YachtDetailClient
       yacht={yachtCard(vessel, documents, index)}
@@ -37,7 +43,7 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
       location={vessel.location}
       documents={documents}
       maintenance={maintenance && maintenance.filter((r) => r.vesselId === vessel.id)}
-      agreements={agreements === "off" ? "off" : agreements && agreementLines(agreements.filter((e) => boats[e.id] === vessel.id))}
+      agreements={lines}
     />
   );
 }

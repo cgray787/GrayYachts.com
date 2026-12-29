@@ -134,6 +134,8 @@ describe("every page", () => {
     expect(source).not.toMatch(/Serenity|Windchaser|Aegean|Monaco|"James"|DEMO_|\) 555-|Torres|Lindgren|Nakamura|Swenson|Rogers|Morrison|Lisa Chen|Medina|Reeves|\$\d/);
     // Marina claims nobody has confirmed.
     expect(source).not.toMatch(/priority access|priority placement|preferred rates|"Total Slips", value: "\d/i);
+    // Nobody is on file, so nothing may say that someone is vetted, insured or available.
+    expect(source).not.toMatch(/trusted|recommended by|partners|expert|professional|experienced c|insured|on schedule|service available|captain available|crew available|services offered|we help with|curated|eco-friendly/i);
   });
 });
 
@@ -200,8 +202,20 @@ describe("the yacht page", () => {
     envelopes = { [A.id]: [envelope("one", { status: "completed", recipientStatus: "signed" })] };
     page = await yacht();
     expect(page).toContain("/portal/contracts/one/signed-pdf?doc=doc-one");
+    envelopes = { [A.id]: [envelope("unlinked")] };
+    expect(await yacht()).toContain("You have no contracts to show for this yacht.");
+  });
+
+  it("never says there are no contracts when the boat links could not be read", async () => {
+    // Also the state before the links table exists.
     broken.add("portal_profile_builds");
-    expect(await yacht()).toContain("No contracts are linked to this yacht yet.");
+    envelopes = { [A.id]: [envelope("one", SIGNED)] };
+    const page = await yacht();
+    expect(page).toContain("contracts can&#x27;t be shown here right now.");
+    expect(page).toContain("See all your contracts");
+    expect(page).not.toMatch(/no contracts/i);
+    envelopes = { [A.id]: [] };
+    expect(await yacht()).toContain("You have no contracts to show for this yacht.");
   });
 
   it("says which part could not load", async () => {
@@ -211,7 +225,7 @@ describe("the yacht page", () => {
     const page = await yacht();
     expect(page).toContain("Maintenance records can&#x27;t be loaded");
     expect(page).toContain("documents can&#x27;t be loaded");
-    expect(page).toContain("contracts can&#x27;t be loaded");
+    expect(page).toContain("contracts can&#x27;t be shown here right now.");
   });
 });
 
@@ -234,20 +248,50 @@ describe("Maintenance", () => {
 
   it("keeps the page with an honest empty state, or says it cannot load", async () => {
     db.tables.maintenance_records = [];
-    expect(await html(MaintenancePage)).toContain("No maintenance records on file yet.");
+    expect(await html(MaintenancePage)).toContain("No maintenance records under your login.");
     broken.add("maintenance_records");
     const page = await html(MaintenancePage);
     expect(page).toContain("Your maintenance records can&#x27;t be loaded right now.");
-    expect(page).not.toContain("on file yet.");
+    expect(page).not.toContain("under your login");
+  });
+});
+
+describe("a list the server cut short", () => {
+  it.each([
+    ["maintenance_records", "Maintenance records can&#x27;t be loaded", (i: number) => job(`${i}`)],
+    ["portal_vessel_documents", "documents can&#x27;t be loaded", (i: number) => doc(`${i}`, BOAT_A)],
+    ["portal_profile_builds", "contracts can&#x27;t be shown here", (i: number) => ({ envelope_id: `e${i}`, yacht_id: BOAT_A })],
+  ])("is never shown as the whole of %s", async (table, message, row) => {
+    envelopes = { [A.id]: [envelope("one", SIGNED)] };
+    db.tables[table] = Array.from({ length: 1000 }, (_, i) => row(i));
+    expect(await yacht()).not.toContain(message);
+    db.tables[table] = Array.from({ length: 1200 }, (_, i) => row(i));
+    expect(await yacht()).toContain(message);
   });
 
-  it("keeps the recorded day whatever the time zone", () => {
-    const at = (day: string, now: string) => toMaintenanceRecord(job("x", { service_date: day }), [], new Date(now));
-    expect(at("2026-03-01", "2026-03-01T12:00:00Z")).toMatchObject({ date: "Mar 1, 2026", month: "March 2026", upcoming: true });
-    // 11 PM in Seattle on Mar 1 is already Mar 2 in UTC.
-    expect(at("2026-03-01", "2026-03-02T07:00:00Z").upcoming).toBe(true);
-    expect(at("2026-03-01", "2026-03-02T09:00:00Z").upcoming).toBe(false);
+  it("is never shown as the whole list of boats", async () => {
+    db.maxRows = 0;
+    expect(await html(MyYachtsPage)).toContain("Your yachts can&#x27;t be loaded right now.");
+    currentUser = { ...REVOKED };
+    Object.assign(db.tables.portal_vessel_members[0], { revoked_at: null });
+    expect(await html(MyYachtsPage)).toContain("Your yachts can&#x27;t be loaded right now.");
   });
+});
+
+it("tells a person who is not the boat's owner only about their own maintenance records", async () => {
+  Object.assign(db.tables.portal_vessel_members[0], { revoked_at: null });
+  currentUser = REVOKED;
+  const page = await yacht();
+  expect(page).toContain("No maintenance records under your login.");
+  expect(page).not.toMatch(/No maintenance records on file|Job past/);
+});
+
+it("keeps the recorded day whatever the time zone", () => {
+  const at = (day: string, now: string) => toMaintenanceRecord(job("x", { service_date: day }), [], new Date(now));
+  expect(at("2026-03-01", "2026-03-01T12:00:00Z")).toMatchObject({ date: "Mar 1, 2026", month: "March 2026", upcoming: true });
+  // 11 PM in Seattle on Mar 1 is already Mar 2 in UTC.
+  expect(at("2026-03-01", "2026-03-02T07:00:00Z").upcoming).toBe(true);
+  expect(at("2026-03-01", "2026-03-02T09:00:00Z").upcoming).toBe(false);
 });
 
 it("the shared helpers bring no server code into the browser", () => {

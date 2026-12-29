@@ -180,8 +180,8 @@ function AgreementsSection({ agreements }: Pick<YachtDetailProps, "agreements">)
       ) : (
         <p className="rounded-lg border border-border bg-bg-card p-5 text-sm text-text-secondary">
           {agreements === null
-            ? "This yacht's contracts can't be loaded right now. "
-            : "No contracts are linked to this yacht yet. "}
+            ? "This yacht's contracts can't be shown here right now. "
+            : "You have no contracts to show for this yacht. "}
           <Link href="/portal/contracts" className="text-gold transition-colors hover:text-gold-hover">
             See all your contracts
           </Link>
@@ -250,7 +250,7 @@ function MaintenanceSection({ records }: { records: MaintenanceRecord[] | null }
                 <td colSpan={4} className="px-5 py-8 text-center text-text-secondary">
                   {records === null
                     ? "Maintenance records can't be loaded right now."
-                    : "No maintenance records on file yet."}
+                    : "No maintenance records under your login."}
                 </td>
               </tr>
             )}

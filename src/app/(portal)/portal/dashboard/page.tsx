@@ -59,7 +59,7 @@ export default async function DashboardPage() {
             </Link>
           )}
           {signed.map((line) => (
-            <Link key={line.id} href={boats[line.id] ? `/portal/my-yachts/${boats[line.id]}` : "/portal/contracts"} className={`${bar} border-border`}>
+            <Link key={line.id} href={boats?.[line.id] ? `/portal/my-yachts/${boats[line.id]}` : "/portal/contracts"} className={`${bar} border-border`}>
               <span className="min-w-0">
                 {line.title}: signed by you. Waiting for the other signatures
               </span>
