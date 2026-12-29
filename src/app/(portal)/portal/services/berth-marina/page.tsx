@@ -9,6 +9,7 @@ import {
   Shield,
   Car,
 } from "lucide-react";
+import { mailBroker } from "@/lib/portal/records";
 
 const marinas = [
   {
@@ -20,7 +21,6 @@ const marinas = [
       { label: "Total Slips", value: "1,200+" },
       { label: "Vessel Size", value: "30-130ft" },
     ],
-    available: true,
     gradient: "from-slate-700 via-blue-900 to-slate-800",
   },
   {
@@ -32,7 +32,6 @@ const marinas = [
       { label: "Total Slips", value: "140+" },
       { label: "Vessel Size", value: "20-80ft" },
     ],
-    available: true,
     gradient: "from-slate-800 via-teal-900 to-slate-700",
   },
 ];
@@ -117,12 +116,6 @@ export default function BerthMarinaPage() {
                     <p className="text-xs text-text-secondary">{stat.label}</p>
                   </div>
                 ))}
-                {marina.available && (
-                  <div className="ml-auto flex items-center gap-1.5 text-sm text-emerald-400">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    Slips Available
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -152,10 +145,10 @@ export default function BerthMarinaPage() {
 
       {/* CTA */}
       <div className="flex justify-center">
-        <button className="flex items-center gap-2 rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover">
+        <a href={mailBroker("A slip for my yacht")} className="flex items-center gap-2 rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover">
           <Anchor className="h-4 w-4" />
           Inquire About Slips
-        </button>
+        </a>
       </div>
     </div>
   );

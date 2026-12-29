@@ -33,6 +33,9 @@ const KNOWN_MISSING_TABLES = new Set([
   "boats",
   "customers",
   "marinas",
+  // Created by claude-os 2026-12-29_portal_profile_builds.sql. Until it is applied
+  // the read fails and agreements simply show no boat link.
+  "portal_profile_builds",
 ]);
 
 const tables: Record<string, string[]> = liveSchema.tables;
