@@ -24,14 +24,15 @@ function formHarness(ok = true, tag: unknown = vi.fn()) {
     return fields.get(id)!;
   };
   const done = vi.fn();
+  const stat = vi.fn();
   const fetch = vi.fn().mockResolvedValue({ok, status: ok ? 200 : 500});
   runInNewContext(submitScript, {
-    $: get, gtag: tag, done, fetch, CONFIG: {LEAD_ENDPOINT: '/api/valuation'},
+    $: get, gtag: tag, done, stat, fetch, CONFIG: {LEAD_ENDPOINT: '/api/valuation'},
     answers: {}, attribution: {}, shots: [], console: {error: vi.fn()}, reduceMotion: () => true,
     matchMedia: () => ({matches: true}), sessionStorage: {getItem: () => null, setItem: vi.fn(), removeItem: vi.fn()},
     document: {body: {classList: {add: vi.fn(), remove: vi.fn()}}}, window: {scrollTo: vi.fn()},
   });
-  return {get, done, fetch, tag: tag as ReturnType<typeof vi.fn>, submit: () => submit({preventDefault() {}})};
+  return {get, done, stat, fetch, tag: tag as ReturnType<typeof vi.fn>, submit: () => submit({preventDefault() {}})};
 }
 
 describe('accepted valuation conversion', () => {
@@ -46,6 +47,7 @@ describe('accepted valuation conversion', () => {
   it('does not count rejected requests as leads', async () => {
     const form = formHarness(false);
     await form.submit();
+    expect(form.stat).toHaveBeenCalledExactlyOnceWith('valuation_failed');
     expect(form.tag).not.toHaveBeenCalled();
     expect(form.done).not.toHaveBeenCalled();
     expect(form.get('submit').disabled).toBe(false);
