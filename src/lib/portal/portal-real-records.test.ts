@@ -1,15 +1,177 @@
+// The real portal pages over a fake database without row-level security and a
+// fake GrayYachts Sign, so the checks in code are what is tested. Synthetic data.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PortalEnvelope } from "@/lib/graysign/server";
+import { FakeDb } from "./fake-db.test-helper";
+
+let currentUser: { id: string; email?: string; email_confirmed_at?: string } | null = null;
+let db: FakeDb;
+const broken = new Set<string>();
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({
+    auth: { getUser: async () => ({ data: { user: currentUser } }) },
+    from: (table: string) => {
+      const query = db.from(table);
+      if (broken.has(table)) Object.assign(query, { then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "57014" } }).then(ok) });
+      return query;
+    },
+  }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`REDIRECT ${to}`);
+  },
+  notFound: () => {
+    throw new Error("NOT_FOUND");
+  },
+  usePathname: () => "/portal/dashboard",
+}));
+
+import YachtPage from "@/app/(portal)/portal/my-yachts/[id]/page";
+import MyYachtsPage from "@/app/(portal)/portal/my-yachts/page";
+import { Sidebar } from "@/components/portal/sidebar";
 import { toMaintenanceRecord } from "./records";
 
-it("keeps no invented person, boat, price or contact in the portal's client pages", () => {
-  const root = path.resolve(__dirname, "../../app/(portal)/portal");
-  const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => (statSync(path.join(dir, n)).isDirectory() ? files(path.join(dir, n)) : [path.join(dir, n)]));
-  const source = ["services"].flatMap((d) => files(path.join(root, d))).map((f) => readFileSync(f, "utf8")).join("\n");
-  expect(source).not.toMatch(/Serenity|Windchaser|Aegean|Monaco|"James"|DEMO_|\) 555-|Torres|Lindgren|Nakamura|Swenson|Rogers|Morrison|Lisa Chen|Medina|Reeves|\$\d/);
-  // Marina claims nobody has confirmed.
-  expect(source).not.toMatch(/priority access|priority placement|preferred rates|"Total Slips", value: "\d/i);
+const user = (n: number, email: string) => ({ id: `${n}`.repeat(8) + "-1111-4111-8111-111111111111", email, email_confirmed_at: "2026-11-01T00:00:00Z" });
+const A = user(1, "client.a@example.test");
+const B = user(2, "client.b@example.test");
+const REVOKED = user(3, "client.c@example.test");
+const BOAT_A = "10000000-0000-4000-8000-000000000001";
+const BOAT_B = "10000000-0000-4000-8000-000000000002";
+
+const doc = (id: string, yacht_id: string, over: object = {}) => ({
+  id, yacht_id, folder: "listing_agreement", client_visible: true, internal_kind: null, status: "active", title: `File ${id}`, description: null, file_name: "f.pdf",
+  file_type: "application/pdf", file_size: 2048, storage_bucket: "portal-vessel-documents", storage_path: `secret-path/${id}`, source: "graysign", created_at: "2026-12-10T20:00:00Z", ...over,
+});
+const photo = { folder: "marketing_assets", file_type: "image/jpeg", source: "broker_upload" };
+const envelope = (id: string, over: Partial<PortalEnvelope> = {}): PortalEnvelope => ({
+  id, title: `Agreement ${id}`, status: "sent", recipientStatus: "invited", certificateAvailable: false, sentAt: "2026-12-11T20:00:00Z", documents: [{ id: `doc-${id}`, name: "a.pdf" }], ...over,
+});
+const SIGNED = { status: "partially_signed", recipientStatus: "signed" };
+const job = (id: string, over: object = {}) => ({ id, user_id: A.id, yacht_id: BOAT_A, service_date: "2020-03-01", category: "engine", title: `Job ${id}`, description: null, technician: null, cost: "120.50", ...over });
+let envelopes: Record<string, PortalEnvelope[]> | null;
+
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.stubEnv("GRAYSIGN_API_URL", "https://api.example.test");
+  vi.stubEnv("GRAYSIGN_API_TOKEN", "service-token-synthetic");
+  vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit = {}) =>
+    envelopes === null
+      ? new Response("{}", { status: 503 })
+      : Response.json({ envelopes: envelopes[new Headers(init.headers).get("X-GraySign-Acting-User-Id") ?? ""] ?? [] }),
+  );
+  currentUser = A;
+  envelopes = { [A.id]: [], [B.id]: [envelope("private-to-b")] };
+  db = new FakeDb({
+    profiles: [{ id: A.id, full_name: "Sample Client" }, { id: B.id, full_name: "Other Person" }],
+    yachts: [
+      { id: BOAT_A, user_id: A.id, name: "Example One", builder: "Example", model: "40", year: 2020, length_m: "12.2", type: null, status: "active", location: "Seattle", notes: "INTERNAL NOTE" },
+      { id: BOAT_B, user_id: B.id, name: "Private Boat B", builder: null, model: null, year: null, length_m: null, type: null, status: null, location: null },
+    ],
+    portal_vessel_members: [{ yacht_id: BOAT_A, profile_id: REVOKED.id, role: "spouse", revoked_at: "2026-12-01T00:00:00Z" }],
+    portal_vessel_documents: [
+      doc("contract", BOAT_A), doc("photo", BOAT_A, photo), doc("comps", BOAT_A, { internal_kind: "comps" }), doc("not-shared", BOAT_A, { client_visible: false }), doc("theirs", BOAT_B),
+    ],
+    maintenance_records: [job("past"), job("next", { service_date: "2099-05-15", cost: null }), job("b-job", { user_id: B.id, yacht_id: BOAT_B }), job("lost-boat", { yacht_id: BOAT_B })],
+    activity_log: [
+      { id: "1", user_id: A.id, yacht_id: BOAT_A, action: "Survey booked", created_at: "2026-12-12T20:00:00Z" },
+      { id: "2", user_id: B.id, yacht_id: BOAT_B, action: "B activity", created_at: "2026-12-12T20:00:00Z" },
+    ],
+    portal_profile_builds: [{ envelope_id: "one", yacht_id: BOAT_A }, { envelope_id: "private-to-b", yacht_id: BOAT_B }],
+  });
+});
+afterEach(() => {
+  broken.clear();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const html = async (page: () => Promise<unknown>) => renderToStaticMarkup(createElement("div", null, (await page()) as ReactElement));
+const yacht = (id = BOAT_A) => html(() => YachtPage({ params: Promise.resolve({ id }) }));
+const PAGES: [string, () => Promise<string>][] = [
+  ["My Yachts", () => html(MyYachtsPage)],
+  ["yacht page", () => yacht()],
+];
+const NOT_THEIRS = /Private Boat B|theirs|private-to-b|Other Person|b-job|lost-boat|B activity/;
+const INTERNAL = /comps|not-shared|INTERNAL NOTE|secret-path|service-token/;
+
+describe("every page", () => {
+  it.each(PAGES)("%s shows only the client's own records", async (_name, show) => {
+    const page = await show();
+    expect(page).not.toMatch(NOT_THEIRS);
+    expect(page).not.toMatch(INTERNAL);
+  });
+
+  it.each(PAGES)("%s sends a signed-out visitor to login", async (_name, show) => {
+    currentUser = null;
+    await expect(show()).rejects.toThrow("REDIRECT /login");
+  });
+
+  it("a removed person sees no boat, and another client's boat is not found", async () => {
+    await expect(yacht(BOAT_B)).rejects.toThrow("NOT_FOUND");
+    await expect(yacht("serenity-ii")).rejects.toThrow("NOT_FOUND");
+    currentUser = REVOKED;
+    await expect(yacht()).rejects.toThrow("NOT_FOUND");
+    expect(await html(MyYachtsPage)).toContain("No yachts on file yet.");
+  });
+
+  it("keeps no invented person, boat, price or contact in the portal's client pages", () => {
+    const root = path.resolve(__dirname, "../../app/(portal)/portal");
+    const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => (statSync(path.join(dir, n)).isDirectory() ? files(path.join(dir, n)) : [path.join(dir, n)]));
+    const source = ["my-yachts", "services"].flatMap((d) => files(path.join(root, d))).map((f) => readFileSync(f, "utf8")).join("\n");
+    expect(source).not.toMatch(/Serenity|Windchaser|Aegean|Monaco|"James"|DEMO_|\) 555-|Torres|Lindgren|Nakamura|Swenson|Rogers|Morrison|Lisa Chen|Medina|Reeves|\$\d/);
+    // Marina claims nobody has confirmed.
+    expect(source).not.toMatch(/priority access|priority placement|preferred rates|"Total Slips", value: "\d/i);
+  });
+});
+
+describe("the yacht page", () => {
+  it("shows the boat's own details, records and documents", async () => {
+    const page = await yacht();
+    for (const text of ["Example One", "2020 Example 40 · 40 ft", "Job past", "$120.50", "File contract", "Signed contract", "Nothing on file for this yacht yet."]) expect(page).toContain(text);
+    expect(page).not.toContain("Missing:");
+  });
+
+  it("lists missing details", async () => {
+    currentUser = B;
+    expect(await yacht(BOAT_B)).toContain("Missing: year, builder, model, length, location");
+  });
+
+  it("shows only agreements recorded for this boat, in each state", async () => {
+    envelopes = { [A.id]: [envelope("one", SIGNED), envelope("unlinked")] };
+    let page = await yacht();
+    expect(page).toContain("Agreement one");
+    expect(page).toContain("Signed by you. Waiting for the other signatures");
+    expect(page).not.toContain("Agreement unlinked");
+    envelopes = { [A.id]: [envelope("one", { status: "completed", recipientStatus: "signed" })] };
+    page = await yacht();
+    expect(page).toContain("/portal/contracts/one/signed-pdf?doc=doc-one");
+    broken.add("portal_profile_builds");
+    expect(await yacht()).toContain("No contracts are linked to this yacht yet.");
+  });
+
+  it("says which part could not load", async () => {
+    envelopes = null;
+    broken.add("maintenance_records");
+    broken.add("portal_vessel_documents");
+    const page = await yacht();
+    expect(page).toContain("Maintenance records can&#x27;t be loaded");
+    expect(page).toContain("documents can&#x27;t be loaded");
+    expect(page).toContain("contracts can&#x27;t be loaded");
+  });
+});
+
+it("keeps the recorded day whatever the time zone", () => {
+  const at = (day: string, now: string) => toMaintenanceRecord(job("x", { service_date: day }), [], new Date(now));
+  expect(at("2026-03-01", "2026-03-01T12:00:00Z")).toMatchObject({ date: "Mar 1, 2026", month: "March 2026", upcoming: true });
+  // 11 PM in Seattle on Mar 1 is already Mar 2 in UTC.
+  expect(at("2026-03-01", "2026-03-02T07:00:00Z").upcoming).toBe(true);
+  expect(at("2026-03-01", "2026-03-02T09:00:00Z").upcoming).toBe(false);
 });
 
 it("the shared helpers bring no server code into the browser", () => {
@@ -17,10 +179,8 @@ it("the shared helpers bring no server code into the browser", () => {
   expect(source).not.toMatch(/^import (?!type)[^;]*(graysign\/server|\.\/server|records-data)"/m);
 });
 
-it("keeps the recorded day whatever the time zone", () => {
-  const at = (day: string, now: string) => toMaintenanceRecord({ id: "x", yacht_id: null, service_date: day, category: "engine", title: "Job", description: null, technician: null, cost: null }, [], new Date(now));
-  expect(at("2026-03-01", "2026-03-01T12:00:00Z")).toMatchObject({ date: "Mar 1, 2026", month: "March 2026", upcoming: true });
-  // 11 PM in Seattle on Mar 1 is already Mar 2 in UTC.
-  expect(at("2026-03-01", "2026-03-02T07:00:00Z").upcoming).toBe(true);
-  expect(at("2026-03-01", "2026-03-02T09:00:00Z").upcoming).toBe(false);
+it("the client menu keeps every page it had and adds My Yachts", () => {
+  const page = renderToStaticMarkup(createElement(Sidebar, { contractsEnabled: true }));
+  for (const label of ["Dashboard", "My Yachts", "Yacht Catalog", "Compare Yachts", "Documents", "Contracts", "Maintenance", "Services"]) expect(page).toContain(label);
+  expect(page).not.toMatch(/FB CRM|Marine Tech|Content Review/);
 });

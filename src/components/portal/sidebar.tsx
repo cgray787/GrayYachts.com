@@ -6,6 +6,7 @@ import {
   Anchor,
   LayoutDashboard,
   Ship,
+  Sailboat,
   Columns2,
   FileText,
   FileSignature,
@@ -29,6 +30,11 @@ const navItems = [
     label: "Dashboard",
     href: "/portal/dashboard",
     icon: LayoutDashboard,
+  },
+  {
+    label: "My Yachts",
+    href: "/portal/my-yachts",
+    icon: Sailboat,
   },
   {
     label: "Yacht Catalog",
