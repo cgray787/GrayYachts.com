@@ -78,11 +78,11 @@ function subjectOf(spy: { mock: { calls: unknown[][] } }, index = 0) {
   const headers = mimeOf(spy, index).split("\r\n\r\n")[0].replace(/\r\n[ \t]+/g, "");
   const header = headers
     .split("\r\n")
-    .find((l) => l.startsWith("Subject:"))!
+    .find((l: string) => l.startsWith("Subject:"))!
     .slice("Subject: ".length);
   const words = header.match(/=\?UTF-8\?B\?[^?]*\?=/g);
   return words
-    ? words.map((w) => Buffer.from(w.slice(10, -2), "base64").toString("utf8")).join("")
+    ? words.map((w: string) => Buffer.from(w.slice(10, -2), "base64").toString("utf8")).join("")
     : header;
 }
 
