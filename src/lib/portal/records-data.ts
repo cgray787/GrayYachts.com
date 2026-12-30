@@ -49,15 +49,15 @@ export function loadMaintenance(session: PortalSession, vessels: ClientVessel[])
   });
 }
 
-export function loadActivity(session: PortalSession): Promise<ActivityRow[] | null> {
+/** The client's activity log, for boats they can still open. The page takes the newest of these. */
+export function loadActivity(session: PortalSession, vessels: ClientVessel[]): Promise<ActivityRow[] | null> {
   return orNull("activity", async () => {
-    const { data, error } = await session.db
+    const result = await session.db
       .from("activity_log")
-      .select("id, yacht_id, action, created_at")
+      .select("id, yacht_id, action, created_at", COUNTED)
       .eq("user_id", session.userId)
       .order("created_at", { ascending: false });
-    if (error) throw new Error("query failed");
-    return ((data ?? []) as ActivityRow[]).slice(0, 5);
+    return wholeList<ActivityRow>(result, "activity").filter((row) => vessels.some((v) => v.id === row.yacht_id));
   });
 }
 

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
   graySignSession,
@@ -5,6 +6,8 @@ import {
   splitEnvelopes,
   type PortalEnvelope,
 } from "@/lib/graysign/server";
+import { loadAgreementBoats, loadVessels } from "@/lib/portal/records-data";
+import { portalSession } from "@/lib/portal/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +23,22 @@ function day(value?: string) {
   return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** From an agreement to its boat and that boat's documents, when the link is on record. */
+function BoatLinks({ vesselId }: { vesselId: string | undefined }) {
+  if (!vesselId) return null;
+  const link = "text-xs text-gold transition-colors hover:text-gold-hover";
+  return (
+    <p className="mt-2 flex gap-4">
+      <Link href={`/portal/my-yachts/${vesselId}`} className={link}>
+        View yacht
+      </Link>
+      <Link href={`/portal/documents?vessel=${vesselId}`} className={link}>
+        Documents
+      </Link>
+    </p>
+  );
+}
+
 export default async function ContractsPage() {
   if (!isGraySignEnabled()) notFound();
   const session = await graySignSession();
@@ -31,6 +50,8 @@ export default async function ContractsPage() {
   } catch {
     // GraySign unreachable: say so below rather than failing the page.
   }
+  const portal = await portalSession();
+  const boats = portal && envelopes?.length ? await loadAgreementBoats(portal.db, (await loadVessels(portal)) ?? []) : {};
   const { waiting, signed, completed } = splitEnvelopes(envelopes ?? []);
 
   return (
@@ -58,6 +79,7 @@ export default async function ContractsPage() {
                         Sent by {e.senderName ?? "Gray Yachts"}
                         {e.sentAt ? ` · ${day(e.sentAt)}` : ""}
                       </p>
+                      <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
                     <form method="post" action={`/portal/contracts/${e.id}/sign`} target="_blank">
                       <button type="submit" className={goldButton}>
@@ -80,6 +102,7 @@ export default async function ContractsPage() {
                     <p className="mt-1 text-xs text-text-secondary">
                       Waiting for the other signatures. The signed copy will appear here when everyone has signed.
                     </p>
+                    <BoatLinks vesselId={boats?.[e.id]} />
                   </li>
                 ))}
               </ul>
@@ -97,6 +120,7 @@ export default async function ContractsPage() {
                       <p className="mt-1 text-xs text-text-secondary">
                         Completed{e.completedAt ? ` ${day(e.completedAt)}` : ""}
                       </p>
+                      <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {e.documents.map((d) => (

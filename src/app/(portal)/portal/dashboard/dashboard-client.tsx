@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import {
   Search,
   Bell,
@@ -9,34 +10,27 @@ import {
   FileText,
   Calendar,
 } from "lucide-react";
+import { YachtPhoto } from "@/components/portal/yacht-photo";
+import type { Activity, YachtCard } from "@/lib/portal/records";
 
 /* ───── Types ───── */
 
-export interface DashboardYacht {
-  name: string;
-  spec: string;
-  badge: string;
-  badgeColor: string;
-  gradient: string;
-}
-
-export interface DashboardActivity {
-  title: string;
-  detail: string;
-  dotColor: string;
-}
-
+/** Null values could not be loaded. */
 export interface DashboardStats {
-  yachtCount: number;
-  pendingServices: number;
-  documentCount: number;
+  yachtCount: number | null;
+  pendingServices: number | null;
+  documentCount: number | null;
   nextAppointment: string | null;
 }
 
 interface DashboardClientProps {
-  firstName: string;
-  yachts: DashboardYacht[];
-  activities: DashboardActivity[];
+  firstName: string | null;
+  /** Null when the boats could not be loaded. */
+  yachts: YachtCard[] | null;
+  activities: Activity[];
+  /** False when part of the activity could not be loaded. */
+  activityComplete: boolean;
+  toSign: number;
   stats: DashboardStats;
 }
 
@@ -46,33 +40,39 @@ export default function DashboardClient({
   firstName,
   yachts,
   activities,
+  activityComplete,
+  toSign,
   stats: dashboardStats,
 }: DashboardClientProps) {
+  const [search, setSearch] = useState("");
+  const matches = (...text: string[]) => text.join(" ").toLowerCase().includes(search.trim().toLowerCase());
+  const shownYachts = (yachts ?? []).filter((y) => matches(y.name, y.spec));
+  const shownActivities = activities.filter((a) => matches(a.title, a.detail));
   const stats = [
     {
       icon: Ship,
-      value: String(dashboardStats.yachtCount),
+      value: dashboardStats.yachtCount,
       label: "Active Vessels",
       iconColor: "text-emerald-400",
       iconBg: "bg-emerald-400/10",
     },
     {
       icon: Wrench,
-      value: String(dashboardStats.pendingServices),
+      value: dashboardStats.pendingServices,
       label: "Pending Services",
       iconColor: "text-gold",
       iconBg: "bg-gold-muted",
     },
     {
       icon: FileText,
-      value: String(dashboardStats.documentCount),
+      value: dashboardStats.documentCount,
       label: "Documents",
       iconColor: "text-blue-400",
       iconBg: "bg-blue-400/10",
     },
     {
       icon: Calendar,
-      value: dashboardStats.nextAppointment ?? "None",
+      value: dashboardStats.nextAppointment,
       label: "Next Appointment",
       iconColor: "text-purple-400",
       iconBg: "bg-purple-400/10",
@@ -82,10 +82,10 @@ export default function DashboardClient({
   return (
     <div className="mx-auto max-w-7xl">
       {/* Header */}
-      <div className="mb-8 flex items-start justify-between">
+      <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-[family-name:var(--font-cormorant)] text-3xl font-semibold text-text-primary">
-            Welcome back, {firstName}
+            Welcome back{firstName ? `, ${firstName}` : ""}
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
             Here&apos;s an overview of your fleet and services
@@ -95,17 +95,25 @@ export default function DashboardClient({
           <div className="relative">
             <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
             <input
-              type="text"
+              type="search"
+              aria-label="Search your fleet and activity"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder="Search..."
               className="h-10 w-56 rounded-lg border border-border bg-bg-card pl-10 pr-4 text-sm text-text-primary placeholder:text-text-secondary focus:border-gold focus:outline-none"
             />
           </div>
-          <button className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-bg-card transition-colors hover:bg-bg-card-hover">
+          <Link
+            href="/portal/contracts"
+            aria-label={toSign === 1 ? "1 document to sign" : `${toSign} documents to sign`}
+            className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-bg-card transition-colors hover:bg-bg-card-hover">
             <Bell className="h-[18px] w-[18px] text-text-secondary" />
-            <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-gold text-[10px] font-bold text-bg-primary">
-              3
-            </span>
-          </button>
+            {toSign > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-gold text-[10px] font-bold text-bg-primary">
+                {toSign}
+              </span>
+            )}
+          </Link>
         </div>
       </div>
 
@@ -125,8 +133,8 @@ export default function DashboardClient({
                   <Icon className={`h-5 w-5 ${stat.iconColor}`} />
                 </div>
               </div>
-              <p className="text-2xl font-semibold text-text-primary">
-                {stat.value}
+              <p className={stat.value === null ? "py-1.5 text-sm text-text-secondary" : "text-2xl font-semibold text-text-primary"}>
+                {stat.value ?? "Can't load right now"}
               </p>
               <p className="mt-0.5 text-sm text-text-secondary">{stat.label}</p>
             </div>
@@ -150,29 +158,31 @@ export default function DashboardClient({
             </Link>
           </div>
           <div className="space-y-4">
-            {yachts.length === 0 ? (
+            {shownYachts.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border bg-bg-card/50 px-6 py-12 text-center">
                 <p className="text-sm text-text-primary">
-                  No yachts on file yet.
+                  {yachts === null
+                    ? "Your yachts can't be loaded right now."
+                    : yachts.length > 0
+                      ? "No yachts match your search."
+                      : "No yachts on file yet."}
                 </p>
-                <p className="mt-1 text-xs text-text-secondary">
-                  Add a vessel to your account to see it here.
-                </p>
-                <Link
-                  href="/portal/my-yachts"
-                  className="mt-4 inline-block text-sm font-medium text-gold transition-colors hover:text-gold-hover"
-                >
-                  Add a yacht →
-                </Link>
+                {!yachts?.length && (
+                  <p className="mt-1 text-xs text-text-secondary">
+                    {yachts === null
+                      ? "Please try again in a few minutes."
+                      : "Your yacht appears here once Gray Yachts links it to this login."}
+                  </p>
+                )}
               </div>
             ) : (
-              yachts.map((yacht) => (
-                <div
-                  key={yacht.name}
-                  className="overflow-hidden rounded-xl border border-border bg-bg-card"
+              shownYachts.map((yacht) => (
+                <Link
+                  key={yacht.id}
+                  href={`/portal/my-yachts/${yacht.id}`}
+                  className="block transition-colors hover:border-border-light overflow-hidden rounded-xl border border-border bg-bg-card"
                 >
-                  {/* Image placeholder */}
-                  <div className={`h-36 bg-gradient-to-br ${yacht.gradient}`} />
+                  <YachtPhoto url={yacht.photoUrl} gradient={yacht.gradient} className="h-36" />
                   <div className="p-4">
                     <div className="flex items-center justify-between">
                       <div>
@@ -183,14 +193,16 @@ export default function DashboardClient({
                           {yacht.spec}
                         </p>
                       </div>
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-medium ${yacht.badgeColor}`}
-                      >
-                        {yacht.badge}
-                      </span>
+                      {yacht.badge && (
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${yacht.badgeColor}`}
+                        >
+                          {yacht.badge}
+                        </span>
+                      )}
                     </div>
                   </div>
-                </div>
+                </Link>
               ))
             )}
           </div>
@@ -202,15 +214,29 @@ export default function DashboardClient({
             Recent Activity
           </h2>
           <div className="rounded-xl border border-border bg-bg-card p-5">
+            {!activityComplete && (
+              <p className="mb-5 text-sm text-text-secondary">Some activity can&apos;t be loaded right now.</p>
+            )}
+            {activityComplete && shownActivities.length === 0 && (
+              <p className="text-sm text-text-secondary">
+                {activities.length > 0 ? "No activity matches your search." : "No activity yet."}
+              </p>
+            )}
             <ul className="space-y-5">
-              {activities.map((activity, i) => (
+              {shownActivities.map((activity, i) => (
                 <li key={i} className="flex items-start gap-3">
                   <span
                     className={`mt-1.5 block h-2.5 w-2.5 flex-shrink-0 rounded-full ${activity.dotColor}`}
                   />
                   <div>
                     <p className="text-sm font-medium text-text-primary">
-                      {activity.title}
+                      {activity.href ? (
+                        <Link href={activity.href} className="transition-colors hover:text-gold">
+                          {activity.title}
+                        </Link>
+                      ) : (
+                        activity.title
+                      )}
                     </p>
                     <p className="mt-0.5 text-xs text-text-secondary">
                       {activity.detail}
