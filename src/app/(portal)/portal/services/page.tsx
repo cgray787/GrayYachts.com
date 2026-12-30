@@ -9,11 +9,11 @@ import {
 
 const serviceCategories = [
   {
-    title: "Insurance",
+    title: "Insurance & Financing",
     href: "/portal/services/insurance",
     icon: Shield,
     description:
-      "Ask Gray Yachts for a marine insurance referral: hull coverage, P&I liability, crew protection, and more.",
+      "Ask Gray Yachts for a referral for marine insurance, a survey, or boat financing.",
     badge: "Referrals",
     badgeColor: "bg-emerald-400/15 text-emerald-400",
   },
@@ -31,7 +31,7 @@ const serviceCategories = [
     href: "/portal/services/berth-marina",
     icon: Anchor,
     description:
-      "Premium moorage options in the Seattle area. Ask Gray Yachts about slips at local marinas.",
+      "Moorage in the Seattle area. Ask Gray Yachts about slips at local marinas.",
     badge: "On Request",
     badgeColor: "bg-blue-400/15 text-blue-400",
   },
