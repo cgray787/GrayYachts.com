@@ -5,12 +5,13 @@ import { NextRequest } from "next/server";
 
 type User = Record<string, unknown> & { id: string; email: string };
 let currentUser: User | null = null;
+let currentClaims: Record<string, unknown> = {};
 const updatePassword = vi.fn();
 
 const supabase = {
   auth: {
     getUser: async () => ({ data: { user: currentUser } }),
-    getClaims: async () => ({ data: { claims: {} }, error: null }),
+    getClaims: async () => ({ data: { claims: currentClaims }, error: null }),
     updateUser: updatePassword,
   },
 };
@@ -43,6 +44,9 @@ import { GET as pdfRoute } from "@/app/(portal)/portal/contracts/[id]/signed-pdf
 import { GET as certificateRoute } from "@/app/(portal)/portal/contracts/[id]/certificate/route";
 import { POST as passwordRoute } from "@/app/api/portal/auth/password-update/route";
 import { middleware } from "@/middleware";
+import ResetPasswordPage from "@/app/(auth)/reset-password/page";
+import { ExpiredLink } from "@/app/(auth)/reset-password/expired-link";
+import { SetPasswordForm } from "@/app/(auth)/reset-password/set-password-form";
 import { requireMarineTechAdmin } from "@/lib/marine-tech/guard";
 import { setStage } from "@/app/(portal)/portal/leads/actions";
 import { addFacebookLead } from "@/app/(portal)/portal/leads/new/actions";
@@ -123,7 +127,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   currentUser = null;
+  currentClaims = {};
 });
+
+// A session fresh from a recovery link, which would otherwise get the form.
+const linkClaims = () => ({ sub: ACTIVE.id, amr: [{ method: "otp", timestamp: Math.floor(Date.now() / 1000) }] });
+const resetPage = () => ResetPasswordPage({ searchParams: params({}) });
 
 describe("isPortalUserRemoved", () => {
   it.each(REMOVED)("%s", (_label, change) => {
@@ -166,6 +175,11 @@ describe.each(REMOVED)("a %s login with a live session", (_label, change) => {
     expect((await middleware(portalRequest())).headers.get("location")).toContain("/login");
   });
 
+  it("is not shown the set-password form, even from a fresh link session", async () => {
+    currentClaims = linkClaims();
+    expect((await resetPage()).type).toBe(ExpiredLink);
+  });
+
   it("is refused by every admin gate before any privileged client is made", async () => {
     expect(await requireMarineTechAdmin()).toEqual({ ok: false, status: 403 });
     for (const [name, run, refusal] of actions) await expect(run(), name).rejects.toThrow(refusal);
@@ -183,6 +197,11 @@ describe("an active login", () => {
     expect((await portalSession())?.userId).toBe(ACTIVE.id);
     expect((await graySignSession())?.client).toEqual({ id: ACTIVE.id, email: ACTIVE.email });
     expect((await middleware(portalRequest())).headers.get("location")).toBeNull();
+  });
+
+  it("is shown the set-password form from a fresh link session", async () => {
+    currentClaims = linkClaims();
+    expect((await resetPage()).type).toBe(SetPasswordForm);
   });
 
   it("reaches GraySign from each envelope route", async () => {

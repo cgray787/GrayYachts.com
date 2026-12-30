@@ -149,6 +149,70 @@ begin
   end if;
 end $$;
 
+drop policy if exists "Admin full access to prospects" on public.prospects;
+create policy "Admin full access to prospects" on public.prospects
+  for all to authenticated
+  using (
+    exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  );
+
+drop policy if exists "Admin full access to content_drafts" on public.content_drafts;
+create policy "Admin full access to content_drafts" on public.content_drafts
+  for all to authenticated
+  using (
+    exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  );
+
+do $$
+begin
+  if to_regclass('public.qa_reviews') is not null then
+    execute 'drop policy if exists "qa_reviews_authenticated_select" on public.qa_reviews';
+    execute $pol$
+      create policy "qa_reviews_authenticated_select" on public.qa_reviews
+        for select to authenticated
+        using (true)
+    $pol$;
+  end if;
+
+  if to_regclass('public.fb_leads') is not null then
+    execute 'drop policy if exists "fb_leads_admin_all" on public.fb_leads';
+    execute $pol$
+      create policy "fb_leads_admin_all" on public.fb_leads
+        for all to authenticated
+        using (((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com')
+        with check (((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com')
+    $pol$;
+  end if;
+
+  if to_regclass('public.fb_lead_messages') is not null then
+    execute 'drop policy if exists "fb_lead_messages_admin_all" on public.fb_lead_messages';
+    execute $pol$
+      create policy "fb_lead_messages_admin_all" on public.fb_lead_messages
+        for all to authenticated
+        using (((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com')
+        with check (((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com')
+    $pol$;
+  end if;
+end $$;
+
 drop policy if exists "documents_select_own" on storage.objects;
 create policy "documents_select_own" on storage.objects
   for select to authenticated

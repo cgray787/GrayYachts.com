@@ -203,6 +203,91 @@ begin
   end if;
 end $$;
 
+-- public.prospects, content_drafts: the profile role alone is not enough. The
+-- profiles lookup is already filtered by its own policy above; the direct check
+-- keeps these closed if that policy changes.
+drop policy if exists "Admin full access to prospects" on public.prospects;
+create policy "Admin full access to prospects" on public.prospects
+  for all to authenticated
+  using (
+    (select public.portal_user_is_active())
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  )
+  with check (
+    (select public.portal_user_is_active())
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  );
+
+drop policy if exists "Admin full access to content_drafts" on public.content_drafts;
+create policy "Admin full access to content_drafts" on public.content_drafts
+  for all to authenticated
+  using (
+    (select public.portal_user_is_active())
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  )
+  with check (
+    (select public.portal_user_is_active())
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and profiles.role = 'admin'
+    )
+  );
+
+-- public.qa_reviews, fb_leads, fb_lead_messages: made outside these migrations,
+-- so only where they exist. The fb_* policies trust the email in the token.
+do $$
+begin
+  if to_regclass('public.qa_reviews') is not null then
+    execute 'drop policy if exists "qa_reviews_authenticated_select" on public.qa_reviews';
+    execute $pol$
+      create policy "qa_reviews_authenticated_select" on public.qa_reviews
+        for select to authenticated
+        using ((select public.portal_user_is_active()))
+    $pol$;
+  end if;
+
+  if to_regclass('public.fb_leads') is not null then
+    execute 'drop policy if exists "fb_leads_admin_all" on public.fb_leads';
+    execute $pol$
+      create policy "fb_leads_admin_all" on public.fb_leads
+        for all to authenticated
+        using (
+          (select public.portal_user_is_active())
+          and ((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com'
+        )
+        with check (
+          (select public.portal_user_is_active())
+          and ((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com'
+        )
+    $pol$;
+  end if;
+
+  if to_regclass('public.fb_lead_messages') is not null then
+    execute 'drop policy if exists "fb_lead_messages_admin_all" on public.fb_lead_messages';
+    execute $pol$
+      create policy "fb_lead_messages_admin_all" on public.fb_lead_messages
+        for all to authenticated
+        using (
+          (select public.portal_user_is_active())
+          and ((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com'
+        )
+        with check (
+          (select public.portal_user_is_active())
+          and ((select auth.jwt()) ->> 'email') = 'connorgray41@gmail.com'
+        )
+    $pol$;
+  end if;
+end $$;
+
 -- storage.objects: own folder in the documents bucket. portal-vessel-documents
 -- has no client policies; the site reads it server-side.
 drop policy if exists "documents_select_own" on storage.objects;
