@@ -12,7 +12,7 @@ export type PriceGoalParsed = {
   price_goal: { answer: string; kind: PriceGoalKind; amount: number | null; asked_at: string };
 } | null;
 
-/** The 6 selectable bands from the quiz's QUESTIONS entry (public/sell.html). "Not sure yet" is handled separately. */
+/** The selectable bands from the quiz's QUESTIONS entry (public/sell.html). "Not sure yet" is handled separately. */
 const BANDS: readonly string[] = [
   "Under $100,000",
   "$100,000 – $250,000",
@@ -20,6 +20,12 @@ const BANDS: readonly string[] = [
   "$500,000 – $1 million",
   "$1 million – $2.5 million",
   "$2.5 million and up",
+  // The /sell page since Dec 2026. The older ones above stay for saved leads and open pages.
+  "$50,000 to $100,000",
+  "$100,000 to $250,000",
+  "$250,000 to $500,000",
+  "$500,000 to $1 million",
+  "Over $1 million",
 ];
 
 export function buildPriceGoal(body: Record<string, unknown>): PriceGoalParsed {

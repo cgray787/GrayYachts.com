@@ -1,3 +1,5 @@
+import { buildPriceGoal } from '@/lib/price-goal';
+import { SMS_CONSENT_VERSION } from '@/lib/lead-consent';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
@@ -35,52 +37,56 @@ const ORDER: readonly [string, string][] = new Function(
   `return (${extractArrayLiteral(routeSrc, 'const ORDER = [')})`,
 )();
 
-const STEP_IDS = ['s-boat', 's-hours', 's-photos', 's-gate'];
+const STEP_IDS = ['s-boat', 's-price', 's-when', 's-hours', 's-photos', 's-gate'];
+const choices = (id: string) => [...sectionById(id).matchAll(/data-v="([^"]+)"/g)].map(m => m[1]);
 
 describe('/sell form is 4 steps', () => {
-  it('has exactly the four approved step screens, in order, plus the thank you screen', () => {
+  it('has exactly the approved screens, in order, counted as four steps', () => {
     const ids = [...html.matchAll(/<section class="screen[^"]*" id="([^"]+)"/g)].map(m => m[1]);
     expect(ids).toEqual([...STEP_IDS, 's-done']);
-    expect(html).toContain("const STEPS = ['s-boat', 's-hours', 's-photos', 's-gate'];");
+    expect(html).toContain(`const STEPS = [${STEP_IDS.map(i => `'${i}'`).join(', ')}];`);
+    expect(html).toContain('const STEP_NO = [1, 2, 2, 2, 3, 4];');
+  });
+
+  it('has a Back button on every screen', () => {
+    for (const id of [...STEP_IDS, 's-done']) expect(sectionById(id), id).toMatch(/class="back on"/);
   });
 
   it('no longer has the intro screen, brand chips or the old question list', () => {
-    for (const gone of ['id="s-intro"', 'id="s-quiz"', 'const QUESTIONS', 'class="chip', 'id="qChips"', 'Not sure']) {
+    for (const gone of ['id="s-intro"', 'id="s-quiz"', 'const QUESTIONS', 'class="chip', 'id="qChips"', 'listing_status']) {
       expect(html, `${gone} should be gone`).not.toContain(gone);
     }
   });
 
-  it('step 1 asks for typed Brand, Model and Year, with Model labeled "Model"', () => {
+  it('step 1 has only make and model typed, and the year picked', () => {
     const s = sectionById('s-boat');
-    expect(s).toContain('<label for="boatBrand">Brand</label>');
+    expect(s).toContain('<label for="boatBrand">Make</label>');
     expect(s).toContain('<label for="boatModel">Model</label>');
-    expect(s).toMatch(/<label for="boatYear">Year <span class="optional">\(optional\)<\/span><\/label>/);
-    expect(s).not.toContain('Make and model');
-    // only the Continue submit button
-    expect([...s.matchAll(/<button/g)]).toHaveLength(1);
+    expect([...s.matchAll(/<input/g)]).toHaveLength(2);
+    expect(s).toContain('<select id="boatYear">');
   });
 
-  it('step 2 is one typed engine hours box with a numeric keypad and no "Not sure"', () => {
-    const s = sectionById('s-hours');
-    expect([...s.matchAll(/<input/g)]).toHaveLength(1);
-    expect(s).toContain('id="hoursInput" type="text" inputmode="numeric"');
-    expect(s).toContain('<h2 class="q" id="hoursTitle" tabindex="-1">Engine hours</h2>');
-    expect(s).toContain('About how many hours are on the engine?');
-    expect(s).not.toMatch(/not sure/i);
-    expect(s).not.toContain('orline');
+  it('step 2 is one tap per question, with the ranges Connor chose', () => {
+    expect(choices('s-price')).toEqual(['$50,000 to $100,000', '$100,000 to $250,000', '$250,000 to $500,000', '$500,000 to $1 million', 'Over $1 million', 'Not sure yet']);
+    expect(choices('s-hours')).toEqual(['Under 500', '500 to 2,000', '2,000 to 5,000', '5,000 to 10,000', 'Not sure']);
+    expect(choices('s-when')).toHaveLength(5);
+  });
+
+  it('every price choice is one the server stores', () => {
+    for (const price_goal of choices('s-price')) expect(buildPriceGoal({ price_goal }), price_goal).not.toBeNull();
   });
 
   it('step 3 has the exact approved photo line and can be skipped', () => {
     const s = sectionById('s-photos');
-    expect(s).toContain('<span>Highly recommend uploading pictures to get accurate quotes and comps</span>');
+    expect(s).toContain('Highly recommend for actual pricing');
     expect(s).toContain('id="photosSkip"');
     expect(s).toContain('Skip for now');
     expect(s).toContain('Up to 10 photos. Exterior, helm and salon help the most.');
   });
 
-  it('step 4 keeps name, email, phone, optional location and the SMS consent, and drops listing link and FAQ box', () => {
+  it('step 4 keeps the contact fields, the promise, and states the consent under Send with no checkbox', () => {
     const s = sectionById('s-gate');
-    const ids = ['f-name', 'f-email', 'f-phone', 'f-location', 'f-sms'];
+    const ids = ['f-name', 'f-email', 'promise', 'f-phone', 'f-location', 'submit', 'consent'];
     let last = -1;
     for (const id of ids) {
       const i = s.indexOf(`id="${id}"`);
@@ -88,15 +94,20 @@ describe('/sell form is 4 steps', () => {
       expect(i, `${id} out of order`).toBeGreaterThan(last);
       last = i;
     }
-    expect(s).toContain('<input id="sms-opt-in" type="checkbox">');
-    expect(s).toContain(
-      'Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.',
-    );
-    expect(s).toContain('Gray Yachts will contact you by email or phone about your valuation. Text messages are optional above. No obligation.');
+    expect(s).not.toContain('type="checkbox"');
+    expect(s).toContain('We promise not to spam you or add you to an endless newsletter.');
+    expect(s).toContain('By tapping Send My Valuation, you give Gray Yachts consent to text, call and email you about your valuation and selling your boat. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of any purchase.');
     for (const gone of ['existing_listing_url', 'faq_question', 'faq-consent', 'f-photos', 'id="drop"']) {
       expect(s, `${gone} should be gone from contact`).not.toContain(gone);
     }
-    expect(html).toContain("sms_opt_in:$('sms-opt-in').checked, sms_consent_version:'valuation-inquiry-sms-2026-10-18',");
+    expect(html).toContain(`sms_opt_in:true, sms_consent_version:'${SMS_CONSENT_VERSION}',`);
+  });
+
+  it('the thank you page asks for the reply and shows no price', () => {
+    const s = sectionById('s-done');
+    expect(s).toContain('Someone will be in contact shortly!');
+    expect(html).toContain('<b>Reply "yes"</b> so I know it');
+    expect(s).not.toMatch(/\$\d/);
   });
 
   it('sends every answer key the route lists that the new form still collects, plus the ad tags', () => {

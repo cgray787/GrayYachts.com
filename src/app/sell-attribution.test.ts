@@ -93,6 +93,7 @@ function submitWith(attribution: Attr) {
   runInNewContext(submitScript, {
     $: get,
     gtag: () => {},
+    readAsks() {},
     done() {},
     fetch: (url: string, init: { body: string }) => {
       calls.push(JSON.parse(init.body));
