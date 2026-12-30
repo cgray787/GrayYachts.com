@@ -7,6 +7,11 @@ describe('recorded text consent', () => {
       expect(contactConsent(body).sms_consent).toBe('false');
     }
   });
+  it('keeps the wording a seller really saw when an older page was still open', () => {
+    const old = 'valuation-inquiry-sms-2026-10-18';
+    expect(contactConsent({sms_opt_in:true,sms_consent_version:old})).toMatchObject({sms_consent:'true',sms_consent_version:old});
+    expect(contactConsent({sms_opt_in:false,sms_consent_version:old}).sms_consent).toBe('false');
+  });
   it('uses server time rather than a client supplied timestamp', () => {
     const now=new Date('2026-10-18T22:00:00Z');
     expect(contactConsent({sms_opt_in:true,sms_consent_version:SMS_CONSENT_VERSION,sms_consent_at:'2030-01-01'},now))
