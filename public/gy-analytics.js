@@ -10,7 +10,7 @@
  */
 (function () {
   "use strict";
-  var PROJECT_KEY = "";
+  var PROJECT_KEY = "phc_vBtsgWE93VjPsDes9vCxLX5PkfCtJAPipN56JaxQmqXo";
   var API_HOST = "https://us.i.posthog.com";
   // Session replay films visits. Off until Connor decides (privacy page first).
   var RECORD_SESSIONS = false;
