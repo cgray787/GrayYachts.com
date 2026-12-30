@@ -13,8 +13,8 @@ const serviceCategories = [
     href: "/portal/services/insurance",
     icon: Shield,
     description:
-      "Trusted marine insurance partners recommended by Gray Yachts. Hull coverage, P&I liability, crew protection, and more.",
-    badge: "3 Preferred Partners",
+      "Ask Gray Yachts for a marine insurance referral: hull coverage, P&I liability, crew protection, and more.",
+    badge: "Referrals",
     badgeColor: "bg-emerald-400/15 text-emerald-400",
   },
   {
@@ -22,8 +22,8 @@ const serviceCategories = [
     href: "/portal/services/captain-crew",
     icon: Users,
     description:
-      "Professional captain and crew services for yacht delivery, training, and charter operations in the Pacific Northwest.",
-    badge: "Available Now",
+      "Ask Gray Yachts for a captain or crew referral: yacht delivery, training, and charters.",
+    badge: "On Request",
     badgeColor: "bg-emerald-400/15 text-emerald-400",
   },
   {
@@ -31,8 +31,8 @@ const serviceCategories = [
     href: "/portal/services/berth-marina",
     icon: Anchor,
     description:
-      "Premium moorage options in the Seattle area with priority access and preferred rates at designated marina locations.",
-    badge: "Slips Available",
+      "Premium moorage options in the Seattle area. Ask Gray Yachts about slips at local marinas.",
+    badge: "On Request",
     badgeColor: "bg-blue-400/15 text-blue-400",
   },
   {
@@ -40,8 +40,8 @@ const serviceCategories = [
     href: "/portal/services/engine-boat",
     icon: Wrench,
     description:
-      "Expert marine technicians and specialists for all vessel maintenance and repair needs. Mobile service available throughout Puget Sound.",
-    badge: "Mobile Service",
+      "Ask Gray Yachts for a referral for maintenance, repairs, and cleaning.",
+    badge: "Referrals",
     badgeColor: "bg-gold-muted text-gold",
   },
 ];
@@ -56,8 +56,7 @@ export default function ServicesPage() {
           Services
         </h1>
         <p className="mt-1 text-sm text-text-secondary">
-          Comprehensive yacht services curated by Gray Yachts for our
-          valued clients.
+          Tell Gray Yachts what your yacht needs and ask for a referral.
         </p>
       </div>
 
