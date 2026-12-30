@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { STAGES, type LeadStage } from "@/lib/fb-leads";
 import { triageReply } from "@/lib/reply-triage-run";
 
@@ -15,7 +16,7 @@ async function requireAdmin() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user || !isAdmin(user.email)) throw new Error("forbidden");
+  if (!user || isPortalUserRemoved(user) || !isAdmin(user.email)) throw new Error("forbidden");
   return user;
 }
 

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { createMarineTechClient } from "@/lib/marine-tech/supabase";
 import { JobsList, type Job } from "./jobs-list";
 
@@ -17,7 +18,7 @@ export default async function JobsPage({
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/login?redirect=/portal/marine-tech/jobs");
+  if (!user || isPortalUserRemoved(user)) redirect("/login?redirect=/portal/marine-tech/jobs");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   const { status } = await searchParams;

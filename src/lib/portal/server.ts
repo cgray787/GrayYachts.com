@@ -10,6 +10,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isPortalUserRemoved } from "./removed-login";
 import {
   canSeeAgreements,
   canSeeDocument,
@@ -226,7 +227,7 @@ export async function portalSession(): Promise<PortalSession | null> {
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    if (!user) return null;
+    if (!user || isPortalUserRemoved(user)) return null;
     return { userId: user.id, db: supabase as unknown as PortalDb };
   } catch {
     return null;

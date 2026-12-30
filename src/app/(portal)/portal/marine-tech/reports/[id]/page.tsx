@@ -4,6 +4,7 @@ import Image from "next/image";
 import { ChevronLeft, CheckCircle2, XCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { createMarineTechClient } from "@/lib/marine-tech/supabase";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +54,7 @@ export default async function ReportDetailPage({
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  if (!user || isPortalUserRemoved(user)) redirect("/login");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   const { id } = await params;

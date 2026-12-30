@@ -136,6 +136,19 @@ create policy "Admins and members can view vessel memberships" on public.portal_
     )
   );
 
+do $$
+begin
+  if to_regclass('public.lead_jobs') is not null then
+    execute 'drop policy if exists "lead_jobs_operator" on public.lead_jobs';
+    execute $pol$
+      create policy "lead_jobs_operator" on public.lead_jobs
+        for all to authenticated
+        using (created_by = (select auth.uid()))
+        with check (created_by = (select auth.uid()))
+    $pol$;
+  end if;
+end $$;
+
 drop policy if exists "documents_select_own" on storage.objects;
 create policy "documents_select_own" on storage.objects
   for select to authenticated

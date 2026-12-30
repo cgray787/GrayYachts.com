@@ -20,6 +20,7 @@ const BOAT = id(100);
 const LIVE_POLICY_NAMES = [
   "activity_log: Users can view own activity",
   "documents: Users can view own documents",
+  "lead_jobs: lead_jobs_operator",
   "maintenance_records: Users can view own maintenance",
   "objects: documents_delete_own",
   "objects: documents_insert_own",
@@ -70,6 +71,7 @@ const READS: Record<string, string> = {
   activity: "select 1 from public.activity_log",
   providers: "select 1 from public.service_providers",
   storage: "select 1 from storage.objects",
+  leadJobs: "select 1 from public.lead_jobs",
 };
 
 async function visible(user: string) {
@@ -113,6 +115,9 @@ async function writes(user: string) {
     fileInsert: await run("insert into storage.objects(bucket_id, name) values ('documents', $1)", [user + "/new.pdf"]),
     fileUpdate: await run("update storage.objects set name = name"),
     fileDelete: await run("delete from storage.objects"),
+    jobInsert: await run("insert into public.lead_jobs(created_by) values ($1)", [user]),
+    jobUpdate: await run("update public.lead_jobs set status = 'done'"),
+    jobDelete: await run("delete from public.lead_jobs"),
   };
 }
 
@@ -179,7 +184,16 @@ beforeAll(async () => {
   for (const p of old) await db.exec(`drop policy "${p.policyname}" on public.${p.tablename}`);
   await db.exec(file("migrations/010_portal_phase1_foundation.sql"));
   await db.exec(file("migrations/011_portal_phase1_grants_hardening.sql"));
+  // lead_jobs was made outside these migrations; only what 014 and 016 use.
+  await db.exec(`
+    create table public.lead_jobs(id uuid default gen_random_uuid() primary key, created_by uuid,
+      status text default 'queued', created_at timestamptz default now());
+    alter table public.lead_jobs enable row level security;
+    grant select, insert, update, delete on public.lead_jobs to authenticated;
+  `);
   const perf = file("migrations/014_perf_indexes_and_rls_cleanup.sql");
+  // 014's guarded block, which creates lead_jobs_operator.
+  await db.exec(perf.slice(perf.indexOf("do $$"), perf.indexOf("-- public.profiles")));
   await db.exec(perf.slice(perf.indexOf("-- public.profiles"), perf.indexOf("-- public.prospects")));
   await db.exec(perf.slice(perf.indexOf("-- public.portal_vessel_documents (")));
   await db.exec(file("migrations/015_portal_agreements_owners_only.sql"));
@@ -208,6 +222,7 @@ beforeAll(async () => {
     await db.query("insert into public.documents(user_id, title, category, file_name, storage_path) values ($1, 't', 'insurance', 'f', 'p')", [user]);
     await db.query("insert into public.maintenance_records(user_id, title, category, service_date) values ($1, 't', 'engine', now())", [user]);
     await db.query("insert into public.activity_log(user_id, action) values ($1, 'a')", [user]);
+    await db.query("insert into public.lead_jobs(created_by) values ($1)", [user]);
     await db.query("insert into storage.objects(bucket_id, name) values ('documents', $1)", [user + "/a.pdf"]);
   }
 }, 60000);
@@ -216,11 +231,11 @@ afterAll(async () => {
   await db?.close();
 });
 
-const OWN = { profiles: 1, documents: 1, maintenance: 1, activity: 1, providers: 1, storage: 1 };
+const OWN = { profiles: 1, documents: 1, maintenance: 1, activity: 1, providers: 1, storage: 1, leadJobs: 1 };
 const NOTHING = Object.fromEntries(Object.keys(READS).map((k) => [k, 0]));
-const NO_WRITES = { profileUpdate: 0, yachtInsert: 0, yachtUpdate: 0, yachtDelete: 0, fileInsert: 0, fileUpdate: 0, fileDelete: 0 };
+const NO_WRITES = { profileUpdate: 0, yachtInsert: 0, yachtUpdate: 0, yachtDelete: 0, fileInsert: 0, fileUpdate: 0, fileDelete: 0, jobInsert: 0, jobUpdate: 0, jobDelete: 0 };
 const ALL_FALSE = { active: false, admin: false, member: false, access: false, owner: false };
-const FILE_WRITES = { profileUpdate: 1, yachtInsert: 1, fileInsert: 1, fileUpdate: 1, fileDelete: 1 };
+const FILE_WRITES = { profileUpdate: 1, yachtInsert: 1, fileInsert: 1, fileUpdate: 1, fileDelete: 1, jobInsert: 1, jobUpdate: 1, jobDelete: 1 };
 
 async function expectFullAccess() {
   expect(await visible(OWNER)).toEqual({ ...OWN, yachts: 1, members: 0, vesselDocuments: 1 });
@@ -307,7 +322,7 @@ describe("016 portal immediate revoke", () => {
         await expect(db.query(`select * from public.${table}`)).rejects.toThrow(/permission denied/);
       }
       // Tables with an anon table grant still return no rows.
-      for (const table of ["public.profiles", "public.yachts", "public.documents", "public.service_providers", "storage.objects"]) {
+      for (const table of ["public.profiles", "public.yachts", "public.documents", "public.service_providers", "public.lead_jobs", "storage.objects"]) {
         try {
           expect(await rows(`select * from ${table}`)).toEqual([]);
         } catch (e) {
@@ -336,5 +351,12 @@ describe("016 portal immediate revoke", () => {
     await db.exec(DOWN);
     expect(await catalog()).toEqual(before);
     await expectFullAccess();
+  });
+
+  it("applies and rolls back where lead_jobs does not exist", async () => {
+    await db.exec("reset role");
+    await db.exec("drop table public.lead_jobs");
+    await db.exec(UP);
+    await db.exec(DOWN);
   });
 });

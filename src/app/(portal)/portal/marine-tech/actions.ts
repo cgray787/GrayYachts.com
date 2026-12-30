@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { createMarineTechClient } from "@/lib/marine-tech/supabase";
 import { drawerSchedule } from "@/lib/marine-tech/drawer-schedule";
 
@@ -12,7 +13,7 @@ async function requireAdmin() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user || !isAdmin(user.email)) {
+  if (!user || isPortalUserRemoved(user) || !isAdmin(user.email)) {
     throw new Error("Not authorized");
   }
 }

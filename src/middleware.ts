@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { isSupabaseConfigured, getSupabaseConfig } from "@/lib/supabase/config";
 import { isPasswordFlowPath } from "@/lib/portal/password-screens";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 
 function toLogin(request: NextRequest, reason?: string) {
   const url = request.nextUrl.clone();
@@ -83,7 +84,7 @@ export async function middleware(request: NextRequest) {
   let user = null;
   try {
     const { data } = await supabase.auth.getUser();
-    user = data.user;
+    user = data.user && !isPortalUserRemoved(data.user) ? data.user : null;
   } catch {
     // Supabase unreachable / transient network fault. Treat as unauthenticated
     // rather than crashing the request — the user lands on login and can retry.

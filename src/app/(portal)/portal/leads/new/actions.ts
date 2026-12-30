@@ -1,6 +1,7 @@
 "use server";
 
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { facebookListingId, scrapeFacebookListing } from "@/lib/facebook-marketplace";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -10,7 +11,7 @@ const BUCKET = "fb-lead-images";
 async function requireAdmin() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !isAdmin(user.email)) throw new Error("forbidden");
+  if (!user || isPortalUserRemoved(user) || !isAdmin(user.email)) throw new Error("forbidden");
 }
 
 const imageExtension = (contentType: string) =>

@@ -189,6 +189,20 @@ create policy "Admins and members can view vessel memberships" on public.portal_
     )
   );
 
+-- public.lead_jobs: made outside these migrations, so only where it exists.
+do $$
+begin
+  if to_regclass('public.lead_jobs') is not null then
+    execute 'drop policy if exists "lead_jobs_operator" on public.lead_jobs';
+    execute $pol$
+      create policy "lead_jobs_operator" on public.lead_jobs
+        for all to authenticated
+        using (created_by = (select auth.uid()) and (select public.portal_user_is_active()))
+        with check (created_by = (select auth.uid()) and (select public.portal_user_is_active()))
+    $pol$;
+  end if;
+end $$;
+
 -- storage.objects: own folder in the documents bucket. portal-vessel-documents
 -- has no client policies; the site reads it server-side.
 drop policy if exists "documents_select_own" on storage.objects;

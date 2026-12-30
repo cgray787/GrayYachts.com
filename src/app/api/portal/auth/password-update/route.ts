@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { validatePasswordSetup, claimsAllowPasswordSetup, isSameSitePost } from "@/lib/portal/password-setup";
 import { json, unauthorized } from "@/lib/portal/http";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    if (!user) return unauthorized();
+    if (!user || isPortalUserRemoved(user)) return unauthorized();
 
     const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
     if (claimsError || !claimsAllowPasswordSetup(claimsData?.claims)) {

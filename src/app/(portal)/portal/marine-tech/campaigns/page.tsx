@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { createMarineTechClient } from "@/lib/marine-tech/supabase";
 import {
   type Manufacturer,
@@ -32,7 +33,7 @@ export default async function CampaignsPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/login?redirect=/portal/marine-tech/campaigns");
+  if (!user || isPortalUserRemoved(user)) redirect("/login?redirect=/portal/marine-tech/campaigns");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   let campaigns: PortalCampaign[] = [];

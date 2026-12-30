@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { triageReply } from "@/lib/reply-triage-run";
@@ -9,7 +10,7 @@ import { triageReply } from "@/lib/reply-triage-run";
 async function requireAdmin() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !isAdmin(user.email)) throw new Error("forbidden");
+  if (!user || isPortalUserRemoved(user) || !isAdmin(user.email)) throw new Error("forbidden");
 }
 
 const FLEXIBILITY = ["firm", "open", "motivated"];
