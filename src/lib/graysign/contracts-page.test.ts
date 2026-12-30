@@ -86,7 +86,8 @@ describe("Contracts page", () => {
     expect(html).toContain("Signed by you");
     expect(html).toContain("Agreement i-signed");
     expect(html).not.toContain("/portal/contracts/i-signed/");
-    expect(html).toContain("/portal/contracts/done/signed-pdf?doc=doc-done");
+    expect(html).toContain('/portal/contracts/done/signed-pdf?doc=doc-done"');
+    expect(html).toContain("/portal/contracts/done/signed-pdf?doc=doc-done&amp;view=1");
     expect(html).toContain("/portal/contracts/done/certificate");
     // Not their turn yet, and another client's.
     expect(html).not.toContain("not-my-turn");
