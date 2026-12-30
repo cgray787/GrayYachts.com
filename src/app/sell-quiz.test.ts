@@ -137,7 +137,7 @@ describe('/sell form is 4 steps', () => {
 
   it('every step heading can take focus, and inputs are at least 16px so iPhone does not zoom', () => {
     for (const id of ['boatTitle', 'hoursTitle', 'photosTitle', 'gateTitle', 'doneTitle']) {
-      expect(html).toMatch(new RegExp(`<h2 class="q" id="${id}" tabindex="-1"`));
+      expect(html).toMatch(new RegExp(`<h2 class="q(?: ph-no-capture)?" id="${id}" tabindex="-1"`));
     }
     expect(html).toMatch(/#quizWrap input\[type=text\][^}]*font-size:18px/);
   });

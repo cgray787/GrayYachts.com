@@ -12,6 +12,7 @@
 
   gtag('config', 'AW-18507545875');
 </script>
+<script async src="/gy-analytics.js"></script>
 <title>What Is My Boat Worth? Pacific Northwest Valuation | Gray Yachts</title>
 <meta name="description" content="Tell me about your boat in 4 short steps and get a real Pacific Northwest market valuation for your yacht — with current asking-price comparables — from a working broker.">
 <meta name="robots" content="index, follow">
@@ -742,7 +743,7 @@ source: Client
         <div class="dropHint" id="dropHint">Up to 10 photos. Exterior, helm and salon help the most.</div>
       </div>
       <input id="photos" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple class="hp" tabindex="-1" aria-hidden="true">
-      <div class="shots" id="shots"></div>
+      <div class="shots ph-no-capture" id="shots"></div>
       <div class="shotBusy" id="shotBusy" role="status" hidden>Preparing photos&#8230;</div>
       <div class="err" role="alert" id="e-photos"></div>
       <div class="count" id="shotCount" role="status" hidden></div>
@@ -756,8 +757,8 @@ source: Client
     <!-- step 4: contact -->
     <section class="screen" id="s-gate" aria-labelledby="gateTitle">
       <h2 class="q" id="gateTitle" tabindex="-1">Where should I send it?</h2>
-      <div class="summary" id="summary"></div>
-      <form id="form" novalidate>
+      <div class="summary ph-no-capture" id="summary"></div>
+      <form id="form" class="ph-no-capture" novalidate>
         <div class="field" id="f-name">
           <label for="fname">Name <span class="req">*</span></label>
           <input id="fname" type="text" autocomplete="name" placeholder="Full name" required aria-describedby="e-fname">
@@ -792,8 +793,8 @@ source: Client
     <!-- done -->
     <section class="screen" id="s-done" aria-labelledby="doneTitle">
       <div class="tick" aria-hidden="true">✓</div>
-      <h2 class="q" id="doneTitle" tabindex="-1">Thank you.</h2>
-      <p class="hint" id="doneBody"></p>
+      <h2 class="q ph-no-capture" id="doneTitle" tabindex="-1">Thank you.</h2>
+      <p class="ph-no-capture hint" id="doneBody"></p>
       <a class="btn ghost" id="listings" href="https://grayyachts.com" target="_blank" rel="noopener">View current listings <span aria-hidden="true">→</span></a>
       <p class="trust" style="margin-top:22px">Connor Gray<br><span style="opacity:.75">Gray Yachts</span></p>
     </section>
@@ -864,6 +865,8 @@ let gateViewReported = false;
 
 /* ---------- pixel ---------- */
 function pixel(ev,p){ if(window.fbq) fbq('track',ev,p||{}); }
+/* Site statistics (gy-analytics.js). Step names only: never an answer or a contact detail. */
+function stat(ev,p){ try{ if(window.posthog && posthog.capture) posthog.capture(ev,p||{}); }catch(e){ /* never blocks the form */ } }
 (function(){
   if(!CONFIG.META_PIXEL_ID) return;
   !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
@@ -1125,6 +1128,7 @@ function renderStep(focus){
     /* Same event the old contact step fired when it opened, once per page. */
     if(!gateViewReported && focus!==false){ gateViewReported=true; pixel('ViewContent',{content_name:'valuation_gate'}); }
   }
+  if(focus!==false) stat('valuation_step_viewed',{step:step+1, name:id.slice(2)});
   if(focus){ scrollQuiz(); focusHeading(id); }
   saveDraft();
 }
@@ -1136,6 +1140,7 @@ function goTo(n){
 function beginQuiz(){
   started=true;
   step=0;
+  stat('valuation_started');
   renderStep(true);
   pixel('ViewContent',{content_name:'valuation_quiz_start'});
 }
@@ -1457,6 +1462,7 @@ $('form').addEventListener('submit', async e=>{
       ? 'Something went wrong. Please try again, or email connor@grayyachts.com.'
       : 'This page isn’t connected yet (setup incomplete).';
     $('e-form').classList.add('on');
+    stat('valuation_failed');
   }
 });
 function done(name){
@@ -1470,6 +1476,7 @@ function done(name){
   document.body.classList.add('inSteps');
   show('s-done'); scrollQuiz(); setProgress(0); $('bar').classList.remove('on'); $('stepTxt').textContent='';
   focusHeading('s-done');
+  stat('valuation_submitted',{photos:shots.length});
   pixel('Lead',{content_name:'yacht_valuation',content_category:answers.timeframe||''});
 }
 
