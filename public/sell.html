@@ -412,8 +412,9 @@
   .steptop{display:none}
   #quizWrap [hidden]{display:none!important}
   body.inSteps > header.hero, body.inSteps > section.blk, body.inSteps > #how-to-use{display:none}
-  body.inSteps .steptop .logo{position:absolute;top:14px;left:22px;width:66px;height:66px;
-    filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.35))}
+  body.inSteps .steptop .logo{position:absolute;top:14px;left:22px;width:66px;height:66px;line-height:0;border-radius:50%}
+  .steptop .logo img{width:100%;height:100%;display:block;filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.35))}
+  .steptop .logo:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
   body.inSteps .home-link{display:none}
   body.inSteps .steptop{display:block;position:relative;height:96px;border-bottom:1px solid rgba(255,255,255,.06);
     background:linear-gradient(180deg,rgba(17,27,43,.55),rgba(6,10,18,0))}
@@ -583,7 +584,7 @@
   .line:hover{border-color:var(--gold)} .line:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   .line.sel{background:var(--gold);border-color:var(--gold);color:#0b1322;font-weight:600} .line.sel i{color:#0b1322}
   .pick .q{margin-bottom:16px} .pick .hint{margin:-10px 0 16px}
-  #quizWrap .promise{margin:-6px 0 24px;font-size:15px;line-height:1.5;color:var(--gold-soft)}
+  #quizWrap .promise{margin:8px 0 18px;font-size:15px;line-height:1.5;color:var(--gold-soft)}
   .mail{display:block;width:72px;height:54px;color:var(--gold);margin:26px 0 0}
   #s-done .say{font-size:20px;line-height:1.5;margin:0 0 14px} #s-done .say b{color:var(--gold-soft)}
   #s-done .soon{font-size:18px;font-weight:600;margin:22px 0;padding:16px 18px;border-radius:16px;background:#111a2b;border:1px solid rgba(255,255,255,.2)}
@@ -780,7 +781,7 @@ source: Client
 </section>
 
 <!-- ══════════ STEP TOP (4 step form) ══════════ -->
-<div class="steptop"><img class="logo" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="66" height="66"></div>
+<div class="steptop"><a class="logo" href="/" aria-label="Gray Yachts home"><img src="/sell/img/logo-gy.png?v=3" alt="" width="66" height="66"></a></div>
 
 <!-- ══════════ 4 STEP FORM ══════════ -->
 <div id="quizWrap">
@@ -878,6 +879,7 @@ source: Client
     <section class="screen" id="s-gate" aria-labelledby="gateTitle">
       <button class="back on" type="button" id="back2"><span aria-hidden="true">←</span> Back</button>
       <h2 class="q" id="gateTitle" tabindex="-1">Where should I send it?</h2>
+      <p class="promise" id="promise">We promise not to spam you or add you to an endless newsletter.</p>
       <div class="summary ph-no-capture" id="summary"></div>
       <form id="form" class="ph-no-capture" novalidate>
         <div class="field" id="f-name">
@@ -890,7 +892,6 @@ source: Client
           <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required aria-describedby="e-email">
           <div class="err" role="alert" id="e-email">Please enter a valid email address.</div>
         </div>
-      <p class="promise" id="promise">We promise not to spam you or add you to an endless newsletter.</p>
         <div class="field" id="f-phone">
           <label for="phone">Phone <span class="req">*</span></label>
           <input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134" required aria-describedby="e-phone">

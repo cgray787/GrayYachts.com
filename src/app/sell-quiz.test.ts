@@ -58,6 +58,13 @@ describe('/sell form is 4 steps', () => {
     }
   });
 
+  it('the logo links to the home page on the first view and on every step', () => {
+    for (const cls of ['home-link', 'logo']) {
+      expect(html, cls).toMatch(new RegExp(`<a class="${cls}" href="/" aria-label="Gray Yachts home"[^>]*>\\s*<img [^>]*alt=""`));
+      expect(html, cls).toMatch(new RegExp(`\\.${cls}:focus-visible\\{outline:2px solid`));
+    }
+  });
+
   it('step 1 has only make and model typed, and the year picked', () => {
     const s = sectionById('s-boat');
     expect(s).toContain('<label for="boatBrand">Make</label>');
@@ -86,7 +93,7 @@ describe('/sell form is 4 steps', () => {
 
   it('step 4 keeps the contact fields, the promise, and states the consent under Send with no checkbox', () => {
     const s = sectionById('s-gate');
-    const ids = ['f-name', 'f-email', 'promise', 'f-phone', 'f-location', 'submit', 'consent'];
+    const ids = ['gateTitle', 'promise', 'summary', 'f-name', 'f-email', 'f-phone', 'f-location', 'submit', 'consent'];
     let last = -1;
     for (const id of ids) {
       const i = s.indexOf(`id="${id}"`);
@@ -95,7 +102,7 @@ describe('/sell form is 4 steps', () => {
       last = i;
     }
     expect(s).not.toContain('type="checkbox"');
-    expect(s).toContain('We promise not to spam you or add you to an endless newsletter.');
+    expect(html.split('We promise not to spam you or add you to an endless newsletter.')).toHaveLength(2);
     expect(s).toContain('By tapping Send My Valuation, you give Gray Yachts consent to text, call and email you about your valuation and selling your boat. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of any purchase.');
     for (const gone of ['existing_listing_url', 'faq_question', 'faq-consent', 'f-photos', 'id="drop"']) {
       expect(s, `${gone} should be gone from contact`).not.toContain(gone);
