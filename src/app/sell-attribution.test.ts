@@ -112,6 +112,8 @@ function submitWith(attribution: Attr) {
     },
     attribution,
     shots: [],
+    photosPending: false,
+    photosReady: Promise.resolve(),
     console: { error() {} },
   });
   return {
