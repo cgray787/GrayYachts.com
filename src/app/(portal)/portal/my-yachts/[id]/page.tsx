@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { canSeeAgreements } from "@/lib/portal/access";
 import { missingDetails, yachtCard, type AgreementLine } from "@/lib/portal/records";
 import { agreementLines, loadAgreementBoats, loadAgreements, loadDocuments, loadMaintenance, loadVessels } from "@/lib/portal/records-data";
 import { portalSession } from "@/lib/portal/server";
@@ -31,7 +32,7 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
   ]);
 
   let lines: AgreementLine[] | null | "off" = null;
-  if (agreements === "off") lines = "off";
+  if (agreements === "off" || !canSeeAgreements(vessel.role)) lines = "off";
   else if (agreements?.length === 0) lines = [];
   // Without the boat links it is not known which agreements are this boat's.
   else if (agreements && boats) lines = agreementLines(agreements.filter((e) => boats[e.id] === vessel.id));

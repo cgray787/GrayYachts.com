@@ -2,7 +2,7 @@
 // Reads run through the client's session and are checked again in ./server.ts.
 // Each part loads on its own; `null` always means "could not load".
 import { graySignSession, isGraySignEnabled, splitEnvelopes, type PortalEnvelope } from "@/lib/graysign/server";
-import type { ClientDocument, ClientVessel } from "./access";
+import { canSeeAgreements, type ClientDocument, type ClientVessel } from "./access";
 import {
   allDocuments,
   toMaintenanceRecord,
@@ -49,7 +49,10 @@ export function loadMaintenance(session: PortalSession, vessels: ClientVessel[])
   });
 }
 
-/** The client's activity log, for boats they can still open. The page takes the newest of these. */
+/**
+ * The client's activity log. An entry is free text and could name an agreement
+ * or an offer, so only entries on boats where they may see those are kept.
+ */
 export function loadActivity(session: PortalSession, vessels: ClientVessel[]): Promise<ActivityRow[] | null> {
   return orNull("activity", async () => {
     const result = await session.db
@@ -57,7 +60,7 @@ export function loadActivity(session: PortalSession, vessels: ClientVessel[]): P
       .select("id, yacht_id, action, created_at", COUNTED)
       .eq("user_id", session.userId)
       .order("created_at", { ascending: false });
-    return wholeList<ActivityRow>(result, "activity").filter((row) => vessels.some((v) => v.id === row.yacht_id));
+    return wholeList<ActivityRow>(result, "activity").filter((row) => vessels.some((v) => v.id === row.yacht_id && canSeeAgreements(v.role)));
   });
 }
 
@@ -90,11 +93,12 @@ export function agreementLines(envelopes: PortalEnvelope[]): AgreementLine[] {
 /**
  * Which of these boats each agreement belongs to. The Command Center records it
  * when it builds the profile. Without a record an agreement is never guessed
- * onto a boat; it still shows on the Dashboard and Contracts. Null when the
- * links could not be read, as before the Command Center's table exists.
+ * onto a boat; it still shows on the Dashboard and Contracts. Boats whose
+ * agreements this person may not see are left out. Null when the links could
+ * not be read, as before the Command Center's table exists.
  */
 export async function loadAgreementBoats(db: PortalDb, vessels: ClientVessel[]): Promise<AgreementBoats | null> {
-  const ids = vessels.map((v) => v.id);
+  const ids = vessels.filter((v) => canSeeAgreements(v.role)).map((v) => v.id);
   if (ids.length === 0) return {};
   const rows = await orNull("agreement links", async () => {
     const result = await db.from("portal_profile_builds").select("envelope_id, yacht_id", COUNTED).in("yacht_id", ids);
