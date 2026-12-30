@@ -8,6 +8,7 @@ import {
 } from "@/lib/graysign/server";
 import { loadAgreementBoats, loadVessels } from "@/lib/portal/records-data";
 import { portalSession } from "@/lib/portal/server";
+import { shortDate } from "@/lib/portal/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +18,6 @@ const goldButton =
   "rounded-lg bg-gold px-5 py-2.5 text-sm font-medium text-bg-primary transition-colors hover:bg-gold-hover";
 const quietButton =
   "rounded-lg border border-border px-4 py-2 text-sm font-medium text-text-primary transition-colors hover:border-gold hover:text-gold";
-
-function day(value?: string) {
-  if (!value) return "";
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
 
 /** From an agreement to its boat and that boat's documents, when the link is on record. */
 function BoatLinks({ vesselId }: { vesselId: string | undefined }) {
@@ -77,7 +73,7 @@ export default async function ContractsPage() {
                       <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
                       <p className="mt-1 text-xs text-text-secondary">
                         Sent by {e.senderName ?? "Gray Yachts"}
-                        {e.sentAt ? ` · ${day(e.sentAt)}` : ""}
+                        {e.sentAt ? ` · ${shortDate(e.sentAt)}` : ""}
                       </p>
                       <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
@@ -118,7 +114,7 @@ export default async function ContractsPage() {
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
                       <p className="mt-1 text-xs text-text-secondary">
-                        Completed{e.completedAt ? ` ${day(e.completedAt)}` : ""}
+                        Completed{e.completedAt ? ` ${shortDate(e.completedAt)}` : ""}
                       </p>
                       <BoatLinks vesselId={boats?.[e.id]} />
                     </div>

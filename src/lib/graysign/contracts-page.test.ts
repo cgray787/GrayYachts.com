@@ -94,6 +94,17 @@ describe("Contracts page", () => {
     expect(html).not.toContain("service-token-synthetic");
   });
 
+  it("shows the Pacific date for an agreement completed in the evening", async () => {
+    currentUser = { ...CLIENT, email_confirmed_at: CONFIRMED };
+    // 9:30 PM on December 29 in Seattle is already December 30 in UTC, which is what the server runs in.
+    const done = envelope("done", { status: "completed", recipientStatus: "signed", completedAt: "2026-12-30T05:30:00Z" });
+    answer = async () => Response.json({ envelopes: [done] });
+    vi.stubEnv("TZ", "UTC");
+    const html = await render();
+    expect(html).toContain("Dec 29, 2026");
+    expect(html).not.toContain("Dec 30, 2026");
+  });
+
   it("another client sees only their own", async () => {
     currentUser = { ...OTHER, email_confirmed_at: CONFIRMED };
     const html = await render();
