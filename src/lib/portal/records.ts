@@ -20,6 +20,12 @@ export function vesselPhotos(documents: ClientDocument[]): ClientDocument[] {
   return documents.filter((doc) => doc.folder === "marketing_assets" && isPhoto(doc));
 }
 
+/** Gray Yachts' own photo first, so a client's upload never replaces the listing photo. */
+export function coverPhoto(documents: ClientDocument[]): ClientDocument | undefined {
+  const photos = vesselPhotos(documents);
+  return photos.find((doc) => doc.source !== "client_upload") ?? photos[0];
+}
+
 export function allDocuments(folders: FolderGroup[]): ClientDocument[] {
   return folders.flatMap((group) => group.documents).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
@@ -66,7 +72,7 @@ export function yachtCard(vessel: ClientVessel, documents: ClientDocument[] | nu
     badge: statusLabel(vessel.status),
     badgeColor: BADGE_COLORS[vessel.status ?? ""] ?? "bg-emerald-400/15 text-emerald-400",
     gradient: GRADIENTS[index % GRADIENTS.length],
-    photoUrl: vesselPhotos(documents ?? [])[0]?.downloadUrl ?? null,
+    photoUrl: coverPhoto(documents ?? [])?.downloadUrl ?? null,
   };
 }
 
