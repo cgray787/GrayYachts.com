@@ -106,7 +106,9 @@ export function listingView(listing: Listing, range: number): ListingView {
     const latest = rows.filter((r) => !isDay(r)).sort((a, b) => b.period_end.localeCompare(a.period_end) || b.period_start.localeCompare(a.period_start))[0];
     if (latest) {
       const { views, saves, clicks, inquiries } = latest;
-      return { ...base, figures: { views, saves, clicks, inquiries }, basis: "period", dates: `${dayText(latest.period_start)} to ${dayText(latest.period_end)}` };
+      // Name the year unless it is all this year, so an old report never looks current.
+      const old = [latest.period_start, latest.period_end].some((d) => d.slice(0, 4) !== end.slice(0, 4));
+      return { ...base, figures: { views, saves, clicks, inquiries }, basis: "period", dates: `${dayText(latest.period_start, old)} to ${dayText(latest.period_end, old)}` };
     }
     return { ...base, figures: NONE, basis: "none", dates: null };
   });

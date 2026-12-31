@@ -39,14 +39,12 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
   // Without the boat links it is not known which agreements are this boat's.
   else if (agreements && boats) lines = agreementLines(agreements.filter((e) => boats[e.id] === vessel.id));
 
-  // Until a photo is filed here, use the one on the boat's public listing.
   const slug = listing && listing !== "off" ? listing.status.listing_slug : null;
-  const card = yachtCard(vessel, documents, index);
-  const photoUrl = card.photoUrl ?? (slug && vesselsForSale.find((v) => v.slug === slug)?.image) ?? null;
+  const listingPhoto = (slug && vesselsForSale.find((v) => v.slug === slug)?.image) || null;
 
   return (
     <YachtDetailClient
-      yacht={{ ...card, photoUrl: photoUrl || null }}
+      yacht={yachtCard(vessel, documents, index, listingPhoto)}
       missing={missingDetails(vessel)}
       location={vessel.location}
       documents={documents}

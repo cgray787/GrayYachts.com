@@ -123,7 +123,9 @@ it("the same file twice is kept once, and a failed record leaves no stray file",
 });
 
 it("a client's photo never replaces the listing photo", () => {
-  const photo = (id: string, source: string, createdAt: string) => ({ id, source, createdAt, folder: "marketing_assets", fileType: "image/jpeg" }) as never;
-  expect(coverPhoto([photo("theirs", "client_upload", "2026-12-31"), photo("ours", "broker_upload", "2026-12-01")])?.id).toBe("ours");
-  expect(coverPhoto([photo("theirs", "client_upload", "2026-12-31")])?.id).toBe("theirs");
+  const photo = (id: string, source: string, createdAt: string) => ({ downloadUrl: id, source, createdAt, folder: "marketing_assets", fileType: "image/jpeg" }) as never;
+  expect(coverPhoto([photo("theirs", "client_upload", "2026-12-31"), photo("ours", "broker_upload", "2026-12-01")], "listing")).toBe("ours");
+  expect(coverPhoto([photo("theirs", "client_upload", "2026-12-31")], "listing")).toBe("listing");
+  expect(coverPhoto([photo("theirs", "client_upload", "2026-12-31")])).toBe("theirs");
+  expect(coverPhoto([])).toBeNull();
 });

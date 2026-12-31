@@ -29,6 +29,10 @@ describe("listing figures", () => {
     expect(mixed.totals).toEqual({ views: null, inquiries: { value: 3, note: "From BoatWizard, Dec 1 to Dec 30" } });
     expect(listingView(listing(["boatwizard", "meta"], [dec, row("meta", "2026-12-01", "2026-12-15", { views: 5 })]), 30).totals.views).toBeNull();
   });
+  it("names the year on a report from another year", () => {
+    const l = listing(["meta"], [row("meta", "2025-12-01", "2025-12-30", { views: 9 })]);
+    expect(listingView(l, 30).boxes[0].dates).toBe("Dec 1, 2025 to Dec 30, 2025");
+  });
   it("shows nothing it was not given, and names new places", () => {
     const v = listingView(listing(["boatwizard", "boat_international"], []), 30);
     expect([v.totals.views, v.lines.length, v.boxes[1].label]).toEqual([null, 0, "Boat International"]);
