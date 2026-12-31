@@ -11,8 +11,19 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 const file = (name: string) => readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), "utf8");
-const perf = file("014_perf_indexes_and_rls_cleanup.sql");
-const DOCUMENT_POLICIES = perf.slice(perf.indexOf("-- public.portal_vessel_documents ("), perf.indexOf("-- public.portal_vessel_members ("));
+
+/** The document policies out of migration 014. Fails if its section comments ever move or change. */
+function documentPolicies() {
+  const sql = file("014_perf_indexes_and_rls_cleanup.sql");
+  const start = sql.indexOf("-- public.portal_vessel_documents (");
+  const end = sql.indexOf("-- public.portal_vessel_members (");
+  expect(start, "start marker in migration 014").toBeGreaterThanOrEqual(0);
+  expect(end, "end marker in migration 014").toBeGreaterThanOrEqual(0);
+  expect(end, "end marker comes after the start marker").toBeGreaterThan(start);
+  const section = sql.slice(start, end);
+  expect(section).toMatch(/^create policy "[^"]+" on public\.portal_vessel_documents\b/im);
+  return section;
+}
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const BOAT = { a: id(101), b: id(102) };
@@ -65,7 +76,7 @@ beforeAll(async () => {
   `);
   await db.exec(file("010_portal_phase1_foundation.sql"));
   await db.exec(file("011_portal_phase1_grants_hardening.sql"));
-  await db.exec(DOCUMENT_POLICIES);
+  await db.exec(documentPolicies());
   await db.exec(file("015_portal_agreements_owners_only.sql"));
   for (const p of PEOPLE) await db.query("insert into public.profiles values ($1, 'client')", [personId(p)]);
   await db.query("insert into public.yachts values ($1, $2, 'Example Alpha'), ($3, $4, 'Example Bravo')", [BOAT.a, personId("ownerA"), BOAT.b, personId("ownerB")]);

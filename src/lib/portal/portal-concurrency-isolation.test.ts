@@ -97,6 +97,25 @@ const maySee = (p: Person, d: Doc) => {
 };
 const visibleTitles = (p: Person, boat: string) => DOCS.filter((d) => d.boat === boat && maySee(p, d)).map((d) => d.title).sort();
 
+/**
+ * Everyone has written an activity note on BOTH boats, including boats they are
+ * not on. The dashboard shows a person their own notes, and only on boats they
+ * own or co-own, because a note could name an agreement. The yacht page shows none.
+ */
+const ACTIVITY = PEOPLE.flatMap((by) =>
+  ([["A", BOAT_A], ["B", BOAT_B]] as const).map(([letter, boat]) => ({ by, boat, note: `Note by ${by} on boat ${letter}` })),
+);
+const NOTES_SHOWN: Record<Person, string[]> = {
+  ownerA: ["Note by ownerA on boat A"],
+  coOwnerA: ["Note by coOwnerA on boat A"],
+  ownerB: ["Note by ownerB on boat B"],
+  captainA: [],
+  spouseA: [],
+  mixed: ["Note by mixed on boat B"],
+  removedA: [],
+};
+const notesIn = (page: string) => ACTIVITY.map((a) => a.note).filter((note) => page.includes(note));
+
 const envelope = (id: string, over: Partial<PortalEnvelope> = {}): PortalEnvelope => ({
   id, title: `Contract ${id}`, status: "sent", recipientStatus: "invited", certificateAvailable: false,
   documents: [{ id: `file-${id}`, name: `${id}.pdf` }], ...over,
@@ -235,7 +254,12 @@ beforeEach(() => {
       source: d.source, created_at: "2026-12-10T20:00:00Z",
     })),
     maintenance_records: [],
-    activity_log: PEOPLE.map((p) => ({ id: uuid(4, PEOPLE.indexOf(p)), user_id: idOf(p), yacht_id: Object.keys(ROLES[p])[0] ?? BOAT_A, action: `Note for ${p}`, created_at: "2026-12-12T20:00:00Z" })),
+    // The dashboard lists only the newest five items, so the notes that must stay
+    // hidden are the newest: a leaked one cannot go unseen by falling off the list.
+    activity_log: ACTIVITY.map((a, n) => ({
+      id: uuid(4, n), user_id: idOf(a.by), yacht_id: a.boat, action: a.note,
+      created_at: NOTES_SHOWN[a.by].includes(a.note) ? "2026-12-12T20:00:00Z" : "2026-12-14T20:00:00Z",
+    })),
     portal_profile_builds: [
       { envelope_id: doneId("ownerA"), yacht_id: BOAT_A },
       { envelope_id: doneId("coOwnerA"), yacht_id: BOAT_A },
@@ -262,15 +286,40 @@ const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const html = async (page: () => Promise<unknown>) => renderToStaticMarkup(createElement("div", null, (await page()) as ReactElement));
 const yachtPage = (id: string) => html(() => YachtPage({ params: Promise.resolve({ id }) }));
 
-/** Runs all of these at once. None is answered by Auth until every one has asked. */
+const GATE_TIMEOUT_MS = 3000;
+
+/**
+ * Runs all of these at once. None is answered by Auth until every one has asked.
+ *
+ * Invariant: the gate opens only after every request has called /auth/v1/user.
+ * It counts calls, so each request must be signed in and must wait for its first
+ * Auth answer before asking again. A request that never asks (a signed-out
+ * visitor, say) would hold up all the others, so that fails after a few seconds.
+ */
 async function together<T extends readonly (() => Promise<unknown>)[]>(...work: T) {
-  let open = () => {};
-  const opened = new Promise<void>((r) => (open = r));
-  gate = { need: work.length, arrived: 0, open, opened };
-  const results = await Promise.all(work.map((w) => w()));
-  expect(gate.arrived).toBeGreaterThanOrEqual(work.length);
-  gate = null;
-  return results as { [K in keyof T]: Awaited<ReturnType<T[K]>> };
+  let release = () => {};
+  const opened = new Promise<void>((r) => (release = r));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const open = () => {
+    clearTimeout(timer);
+    release();
+  };
+  const current = { need: work.length, arrived: 0, open, opened };
+  gate = current;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`together(): only ${current.arrived} of ${current.need} requests called /auth/v1/user within ${GATE_TIMEOUT_MS} ms, so the gate never opened`)),
+      GATE_TIMEOUT_MS,
+    );
+  });
+  try {
+    const results = await Promise.race([Promise.all(work.map((w) => w())), stalled]);
+    expect(current.arrived).toBeGreaterThanOrEqual(work.length);
+    return results as { [K in keyof T]: Awaited<ReturnType<T[K]>> };
+  } finally {
+    clearTimeout(timer);
+    gate = null;
+  }
 }
 
 type VesselsBody = { vessels: { id: string; name: string; role: string }[] };
@@ -336,6 +385,17 @@ describe("at the same time", () => {
     crossed = [];
   });
 
+  it("(check on this file) a request that never asks Auth fails with a clear error instead of hanging", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const failure = together(() => as("ownerA", vessels), () => as(null, vessels)).catch((e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(GATE_TIMEOUT_MS);
+      expect(await failure).toContain("only 1 of 2 requests called /auth/v1/user");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("two different clients each get only their own boat, documents, files and contracts", async () => {
     await visitTogether(["ownerA", "ownerB"]);
     // The files read from storage are exactly each owner's own five.
@@ -368,10 +428,11 @@ describe("at the same time", () => {
     three.forEach((p, i) => {
       const [dashboard, yacht] = [pages[i], pages[i + three.length]];
       expect(dashboard).toContain(nameOf(p));
-      expect(dashboard).toContain(`Note for ${p}`);
+      expect(notesIn(dashboard)).toEqual(NOTES_SHOWN[p]);
+      expect(notesIn(yacht)).toEqual([]);
       expect(yacht).toContain(`Contract ${doneId(p)}`);
       for (const q of PEOPLE.filter((other) => other !== p)) {
-        for (const theirs of [nameOf(q), `Note for ${q}`, `Contract ${openId(q)}`, `Contract ${doneId(q)}`]) {
+        for (const theirs of [nameOf(q),`Contract ${openId(q)}`, `Contract ${doneId(q)}`]) {
           expect(dashboard).not.toContain(theirs);
           expect(yacht).not.toContain(theirs);
         }
@@ -382,6 +443,15 @@ describe("at the same time", () => {
         expect(page).not.toMatch(new RegExp(other, "i"));
       }
     });
+  });
+
+  it("everyone's activity: only their own notes, and only on boats they own or co-own", async () => {
+    const dashboards = await together(...PEOPLE.map((p) => () => as(p, () => html(DashboardPage))));
+    PEOPLE.forEach((p, i) => expect([p, notesIn(dashboards[i])]).toEqual([p, NOTES_SHOWN[p]]));
+
+    const visits = PEOPLE.flatMap((p) => Object.keys(ROLES[p]).map((boat) => [p, boat] as const));
+    const yachts = await together(...visits.map(([p, boat]) => () => as(p, () => yachtPage(boat))));
+    visits.forEach(([p, boat], i) => expect([p, boat, notesIn(yachts[i])]).toEqual([p, boat, []]));
   });
 
   it("a visitor who is not signed in gets nothing while an owner is being served", async () => {
@@ -492,7 +562,7 @@ describe("a removed member", () => {
       await expect(as("removedA", () => yachtPage(boat))).rejects.toThrow("NOT_FOUND");
     }
     for (const d of DOCS) expect((await as("removedA", () => download(d.id))).status).toBe(404);
-    expect(await as("removedA", () => html(DashboardPage))).not.toMatch(/Example Alpha|Example Bravo|alpha-|bravo-|Note for/);
+    expect(await as("removedA", () => html(DashboardPage))).not.toMatch(/Example Alpha|Example Bravo|alpha-|bravo-|Note by/);
     expect(storageReads).toEqual([]);
     expect(serviceKeyQueries).toBe(0);
   });
