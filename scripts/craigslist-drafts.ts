@@ -15,7 +15,7 @@ const yw: Record<string, { id: string; price: string }> = {
   "playa-linda": { id: "10202717", price: "$95,000" },
   "yamaha-252se": { id: "10242450", price: "$65,000" },
   "cobalt-343": { id: "10246059", price: "$85,000" },
-  "sau-ping": { id: "10246337", price: "$379,999" },
+  "sau-ping": { id: "10246337", price: "$345,000" },
   jimmie: { id: "10265476", price: "$900,000" },
 };
 
