@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import {
   Shield,
@@ -13,9 +13,11 @@ import {
 } from "lucide-react";
 import { AgreementList } from "@/components/portal/agreement-list";
 import { ListingPerformance } from "@/components/portal/listing-performance";
+import { MARKETING_GLOW, MarketingTab } from "@/components/portal/marketing-tab";
 import { YachtPhoto } from "@/components/portal/yacht-photo";
 import type { ClientDocument } from "@/lib/portal/access";
 import type { Listing } from "@/lib/portal/listing";
+import type { MarketingView } from "@/lib/portal/marketing";
 import { isPhoto, money, type AgreementLine, type MaintenanceRecord, type YachtCard } from "@/lib/portal/records";
 import { fileKindLabel, fileSizeLabel, shortDate } from "@/lib/portal/ui";
 import { cn } from "@/lib/utils";
@@ -42,9 +44,11 @@ interface YachtDetailProps {
   agreements: AgreementLine[] | null | "off";
   /** "off" until Gray Yachts turns it on for this boat, or when it is not this person's to see. */
   listing: Listing | null | "off";
+  /** "off" before the monthly tables exist, or when it is not this person's to see. */
+  marketing: MarketingView | null | "off";
 }
 
-const TABS = ["Listing Performance", "Services", "Maintenance", "Documents", "Location"] as const;
+const TABS = ["Marketing", "Services", "Maintenance", "Documents", "Location"] as const;
 type Tab = (typeof TABS)[number];
 
 /* ------------------------------------------------------------------ */
@@ -53,8 +57,15 @@ type Tab = (typeof TABS)[number];
 
 export default function YachtDetailClient(props: YachtDetailProps) {
   const { yacht, missing } = props;
-  const tabs = props.listing === "off" ? TABS.slice(1) : TABS;
-  const [activeTab, setActiveTab] = useState<Tab>(tabs[0]);
+  const tabs = props.marketing === "off" && props.listing === "off" ? TABS.slice(1) : TABS;
+  // Opens on Marketing once there are numbers to show, and on Services until then.
+  const hasNumbers = props.marketing === "off" ? props.listing !== "off" : Boolean(props.marketing?.month);
+  const [activeTab, setActiveTab] = useState<Tab>(hasNumbers ? "Marketing" : "Services");
+  const tabBar = useRef<HTMLDivElement>(null);
+  const openDocuments = () => {
+    setActiveTab("Documents");
+    tabBar.current?.scrollIntoView({ block: "start" });
+  };
 
   return (
     <div className="min-h-screen bg-bg-primary">
@@ -77,15 +88,15 @@ export default function YachtDetailClient(props: YachtDetailProps) {
       </div>
 
       {/* ── Tab bar ── */}
-      <div className="border-b border-border">
-        <div className="mx-auto max-w-7xl px-6 sm:px-10">
-          <nav className="-mb-px flex gap-8 overflow-x-auto" aria-label="Yacht tabs">
+      <div ref={tabBar} className="scroll-mt-16 border-b border-border">
+        <div className="mx-auto max-w-7xl px-4 sm:px-10">
+          <nav className="-mb-px flex justify-between gap-2 overflow-x-auto sm:justify-start sm:gap-8" aria-label="Yacht tabs">
             {tabs.map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
                 className={cn(
-                  "whitespace-nowrap border-b-2 py-4 text-sm font-medium transition-colors",
+                  "whitespace-nowrap border-b-2 py-4 text-[13px] font-medium sm:text-sm transition-colors",
                   activeTab === tab
                     ? "border-gold text-gold"
                     : "border-transparent text-text-secondary hover:text-text-primary"
@@ -99,12 +110,20 @@ export default function YachtDetailClient(props: YachtDetailProps) {
       </div>
 
       {/* ── Tab content ── */}
-      <div className="mx-auto max-w-7xl px-6 py-10 sm:px-10">
-        {activeTab === "Listing Performance" && props.listing !== "off" && <ListingPerformance listing={props.listing} />}
+      <div className={activeTab === "Marketing" ? MARKETING_GLOW : undefined}>
+      <div className={cn("mx-auto max-w-7xl sm:px-10 sm:py-10", activeTab === "Marketing" ? "px-4 py-6" : "px-6 py-10")}>
+        {activeTab === "Marketing" &&
+          (props.marketing !== "off" ? (
+            <MarketingTab marketing={props.marketing} onOpenDocuments={openDocuments} />
+          ) : (
+            // Until the monthly tables exist, a published listing keeps its earlier view.
+            props.listing !== "off" && <ListingPerformance listing={props.listing} />
+          ))}
         {activeTab === "Services" && <ServicesTab {...props} />}
         {activeTab === "Maintenance" && <MaintenanceSection records={props.maintenance} />}
         {activeTab === "Documents" && <DocumentsSection {...props} />}
         {activeTab === "Location" && <LocationTab location={props.location} />}
+      </div>
       </div>
     </div>
   );

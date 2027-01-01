@@ -1,8 +1,9 @@
 import { notFound, redirect } from "next/navigation";
 import { vessels as vesselsForSale } from "@/lib/fleet";
 import { canSeeAgreements } from "@/lib/portal/access";
+import { marketingView } from "@/lib/portal/marketing";
 import { missingDetails, yachtCard, type AgreementLine } from "@/lib/portal/records";
-import { agreementLines, loadAgreementBoats, loadAgreements, loadDocuments, loadListing, loadMaintenance, loadVessels } from "@/lib/portal/records-data";
+import { agreementLines, loadAgreementBoats, loadAgreements, loadDocuments, loadListing, loadMaintenance, loadMarketing, loadVessels } from "@/lib/portal/records-data";
 import { portalSession } from "@/lib/portal/server";
 import YachtDetailClient from "./yacht-detail-client";
 
@@ -25,12 +26,13 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
   const vessel = vessels[index];
   if (!vessel) notFound();
 
-  const [documents, maintenance, agreements, boats, listing] = await Promise.all([
+  const [documents, maintenance, agreements, boats, listing, marketing] = await Promise.all([
     loadDocuments(session, vessel.id),
     loadMaintenance(session, vessels),
     loadAgreements(),
     loadAgreementBoats(session.db, [vessel]),
     loadListing(session.db, vessel),
+    loadMarketing(session.db, vessel),
   ]);
 
   let lines: AgreementLine[] | null | "off" = null;
@@ -39,7 +41,8 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
   // Without the boat links it is not known which agreements are this boat's.
   else if (agreements && boats) lines = agreementLines(agreements.filter((e) => boats[e.id] === vessel.id));
 
-  const slug = listing && listing !== "off" ? listing.status.listing_slug : null;
+  const listed = listing && listing !== "off" ? listing.status : null;
+  const slug = listed?.listing_slug;
   const listingPhoto = (slug && vesselsForSale.find((v) => v.slug === slug)?.image) || null;
 
   return (
@@ -51,6 +54,7 @@ export default async function YachtDetailPage({ params }: { params: Promise<{ id
       maintenance={maintenance && maintenance.filter((r) => r.vesselId === vessel.id)}
       agreements={lines}
       listing={listing}
+      marketing={marketing && marketing !== "off" ? marketingView(marketing, listed?.asking_price_usd) : marketing}
     />
   );
 }

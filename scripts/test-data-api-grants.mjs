@@ -9,9 +9,9 @@ const source=name=>readFileSync(new URL(name,directory),'utf8');
 const clean=sql=>sql.replace(/--[^\n]*/g,'').replace(/\/\*[\s\S]*?\*\//g,'');
 const publicRead=new Set(['service_providers','seo_keywords','seo_performance']);
 const readOnly=new Set(['seo_keywords','seo_performance']);
-// Client Portal tables (Phase 1 and Listing Performance): clients may only read; writes are broker/service work.
-const readOnlyAuthenticated=new Set(['portal_vessel_members','portal_vessel_documents','portal_listing_status','portal_listing_stats']);
-const serviceOnly=new Set(['seo_strategy_log','valuation_lead_messages','booked_calls']);
+// Client Portal tables (Phase 1, Listing Performance and monthly Marketing): clients may only read; writes are broker/service work.
+const readOnlyAuthenticated=new Set(['portal_vessel_members','portal_vessel_documents','portal_listing_status','portal_listing_stats','portal_marketing_monthly_metrics','portal_marketing_monthly_showings','portal_marketing_monthly_notes']);
+const serviceOnly=new Set(['seo_strategy_log','valuation_lead_messages','booked_calls','portal_marketing_showings_log']);
 const stubs=['blog_posts','valuation_leads'];
 
 // Replay actual table DDL and grants, with no automatic table grants. External
@@ -25,10 +25,13 @@ async function database(includeGrants=true){
  $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
  grant usage on schema auth,public to anon,authenticated,service_role;
  create table public.blog_posts(id uuid primary key);
- create table public.valuation_leads(id uuid primary key);`);
+ create table public.valuation_leads(id uuid primary key);
+ create function public.portal_is_admin() returns boolean language sql as $$ select false $$;
+ create function public.portal_is_vessel_owner(p_yacht_id uuid) returns boolean language sql as $$ select false $$;`);
  for(const file of files){
   const sql=clean(source(file));
   for(const statement of sql.match(/\bcreate\s+table(?:\s+if\s+not\s+exists)?\s+[\w.]+\s*\([\s\S]*?\n\);/gi)||[])await db.exec(statement);
+  for(const statement of sql.match(/\bcreate\s+or\s+replace\s+view\b[^;]+;/gi)||[])await db.exec(statement);
   if(includeGrants)for(const statement of sql.match(/\b(?:grant|revoke)\s+(?:all|select|insert|update|delete)[^;]*\bon\s+(?!function\b)(?:table\s+)?[^;]+;/gi)||[])await db.exec(statement);
  }
  return db;
@@ -39,7 +42,7 @@ test('fresh tables grant exactly the intended role/operation matrix',async()=>{
  try{
   const {rows}=await db.query(`select relname as name from pg_class c join pg_namespace n on n.oid=c.relnamespace
    where n.nspname='public' and c.relkind='r' and relname <> all($1) order by relname`,[stubs]);
-  assert.equal(rows.length,17);
+  assert.equal(rows.length,21);
   for(const {name} of rows){
    for(const role of ['anon','authenticated','service_role'])for(const operation of ['SELECT','INSERT','UPDATE','DELETE']){
     const userAllowed=name==='profiles'?['SELECT','DELETE'].includes(operation):name==='activity_log'?['SELECT','INSERT'].includes(operation):readOnlyAuthenticated.has(name)?operation==='SELECT':!serviceOnly.has(name)&&(!readOnly.has(name)||operation==='SELECT');
@@ -47,6 +50,13 @@ test('fresh tables grant exactly the intended role/operation matrix',async()=>{
     const result=await db.query('select has_table_privilege($1,$2,$3) as allowed',[role,`public.${name}`,operation]);
     assert.equal(result.rows[0].allowed,expected,`${role} ${operation} ${name}`);
    }
+  }
+  // The only view: signed-in owners read monthly showing counts through it, and nobody writes.
+  const views=(await db.query(`select relname as name from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='v'`)).rows;
+  assert.deepEqual(views,[{name:'portal_marketing_monthly_showing_counts'}]);
+  for(const role of ['anon','authenticated','service_role'])for(const operation of ['SELECT','INSERT','UPDATE','DELETE']){
+   const result=await db.query('select has_table_privilege($1,$2,$3) as allowed',[role,`public.${views[0].name}`,operation]);
+   assert.equal(result.rows[0].allowed,role==='authenticated'&&operation==='SELECT',`${role} ${operation} ${views[0].name}`);
   }
   await db.exec('set role authenticated');
   await assert.rejects(db.query('select * from public.seo_strategy_log'),/permission denied/);
