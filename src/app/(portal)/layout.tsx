@@ -2,6 +2,7 @@ import { Sidebar } from "@/components/portal/sidebar";
 import { createClient } from "@/lib/supabase/server";
 import { isGraySignEnabled } from "@/lib/graysign/server";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 
 export default async function PortalLayout({
   children,
@@ -19,8 +20,9 @@ export default async function PortalLayout({
     try {
       const supabase = await createClient();
       const {
-        data: { user },
+        data: { user: signedIn },
       } = await supabase.auth.getUser();
+      const user = signedIn && !isPortalUserRemoved(signedIn) ? signedIn : null;
 
       // Admin nav is decided from the verified auth email, the same check the
       // admin pages use. Clients never receive the admin links.

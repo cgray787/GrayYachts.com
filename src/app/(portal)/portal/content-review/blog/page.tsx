@@ -4,6 +4,7 @@ import { ChevronLeft, CheckCircle2, FileText, AlertCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,7 @@ export default async function BlogQueuePage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/login?redirect=/portal/content-review/blog");
+  if (!user || isPortalUserRemoved(user)) redirect("/login?redirect=/portal/content-review/blog");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   const db = createAdminClient();

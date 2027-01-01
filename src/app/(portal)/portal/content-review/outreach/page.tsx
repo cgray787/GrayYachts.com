@@ -4,6 +4,7 @@ import { ChevronLeft, CheckCircle2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { approveOutreach, rejectOutreach } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ export default async function OutreachQueuePage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/login?redirect=/portal/content-review/outreach");
+  if (!user || isPortalUserRemoved(user)) redirect("/login?redirect=/portal/content-review/outreach");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   const db = createAdminClient();

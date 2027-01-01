@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import type { FbLead, FbLeadMessage } from "@/lib/fb-leads";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -16,7 +17,7 @@ export default async function AllLeadsPage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user) redirect("/login?redirect=/portal/leads/all");
+  if (!user || isPortalUserRemoved(user)) redirect("/login?redirect=/portal/leads/all");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   const db = createAdminClient();

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
 import { claimsAllowPasswordSetup } from "@/lib/portal/password-setup";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { passwordPageMetadata } from "../password-privacy";
 import { ExpiredLink } from "./expired-link";
 import { SetPasswordForm } from "./set-password-form";
@@ -17,7 +18,8 @@ export const metadata: Metadata = {
 //
 // Chooses the screen on the server, so no password form is shown to a session
 // that could not save a password:
-//   - ?link=invalid, or no session: Link Expired (request a new link)
+//   - ?link=invalid, no session, or a removed login: Link Expired (request a
+//     new link)
 //   - signed in, but not through a recent recovery or invite link: Signed In
 //     to Another Account
 //   - recent recovery or invite session: Set Your Password
@@ -37,7 +39,8 @@ export default async function ResetPasswordPage({
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    if (user) {
+    // A removed login is treated as signed out, as the save endpoint does.
+    if (user && !isPortalUserRemoved(user)) {
       const { data: claimsData, error } = await supabase.auth.getClaims();
       const sameUser = !claimsData?.claims?.sub || claimsData.claims.sub === user.id;
       if (!error && sameUser && claimsAllowPasswordSetup(claimsData?.claims)) {

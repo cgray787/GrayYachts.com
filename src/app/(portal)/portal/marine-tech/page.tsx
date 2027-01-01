@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { isAdmin } from "@/lib/admin";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 import { createMarineTechClient } from "@/lib/marine-tech/supabase";
 import { pacificDay } from "@/lib/marine-tech/pacific";
 import {
@@ -257,7 +258,7 @@ export default async function MarineTechPage({
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user) redirect("/login?redirect=/portal/marine-tech");
+  if (!user || isPortalUserRemoved(user)) redirect("/login?redirect=/portal/marine-tech");
   if (!isAdmin(user.email)) redirect("/portal/dashboard");
 
   const [overview, editableJob] = await Promise.all([

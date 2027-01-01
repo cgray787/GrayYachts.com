@@ -16,6 +16,7 @@
 
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createClient } from "@/lib/supabase/server";
+import { isPortalUserRemoved } from "@/lib/portal/removed-login";
 
 export interface PortalEnvelope {
   id: string;
@@ -379,7 +380,7 @@ export async function graySignSession(): Promise<{ api: GraySignPortalApi; clien
     const supabase = await createClient();
     const { data } = await supabase.auth.getUser();
     const user = data.user;
-    if (!user?.email || !user.email_confirmed_at) return null;
+    if (!user?.email || !user.email_confirmed_at || isPortalUserRemoved(user)) return null;
     return { api, client: { id: user.id, email: user.email } };
   } catch {
     return null;
