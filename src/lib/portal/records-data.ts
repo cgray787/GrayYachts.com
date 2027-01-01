@@ -14,6 +14,7 @@ import {
   type MaintenanceRow,
 } from "./records";
 import { LISTING_STATS_COLUMNS, LISTING_STATUS_COLUMNS, LONGEST_RANGE, addDays, type Listing, type ListingStatsRow, type ListingStatusRow } from "./listing";
+import { CLIENT_NOTE_STATUSES, MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWINGS_COLUMNS, type MarketingMetricsRow, type MarketingNoteRow, type MarketingRows, type MarketingShowingsRow } from "./marketing";
 import { shortDate } from "./ui";
 import { COUNTED, listAccessibleVessels, listVesselDocuments, wholeList, type PortalDb, type PortalSession } from "./server";
 
@@ -109,6 +110,9 @@ export async function loadAgreementBoats(db: PortalDb, vessels: ClientVessel[]):
   return rows && Object.fromEntries(rows.filter((row) => ids.includes(row.yacht_id)).map((row) => [row.envelope_id, row.yacht_id]));
 }
 
+/** The table's migration has not been applied yet. */
+const notCreated = (result: { error: { code?: string } | null }) => result.error?.code === "PGRST205" || result.error?.code === "42P01";
+
 /**
  * How the boat's listing is doing. "off" when Gray Yachts has not turned it on
  * for this boat, or this person may not see offers. Null when it could not load.
@@ -118,13 +122,34 @@ export async function loadListing(db: PortalDb, vessel: ClientVessel): Promise<L
   return orNull("listing performance", async () => {
     const status = await db.from("portal_listing_status").select(LISTING_STATUS_COLUMNS, COUNTED).eq("yacht_id", vessel.id);
     // Before the tables exist there is nothing to show, which is not a fault.
-    if (status.error?.code === "PGRST205" || status.error?.code === "42P01") return "off";
+    if (notCreated(status)) return "off";
     const row = wholeList<ListingStatusRow>(status, "listing status")[0];
     if (!row || row.published !== true) return "off";
     const day = today();
     const stats = await db.from("portal_listing_stats").select(LISTING_STATS_COLUMNS, COUNTED)
       .eq("yacht_id", vessel.id).gte("period_end", addDays(day, -366 - LONGEST_RANGE)).order("period_end", { ascending: false });
     return { status: row, stats: wholeList<ListingStatsRow>(stats, "listing figures"), today: day };
+  });
+}
+
+/**
+ * The boat's monthly marketing figures. "off" when this person is not its owner
+ * or co-owner, or before migration 018 is applied. Null when it could not load.
+ */
+export async function loadMarketing(db: PortalDb, vessel: ClientVessel): Promise<MarketingRows | null | "off"> {
+  if (!canSeeAgreements(vessel.role)) return "off";
+  return orNull("monthly marketing", async () => {
+    const [metrics, showings, notes] = await Promise.all([
+      db.from("portal_marketing_monthly_metrics").select(MARKETING_METRICS_COLUMNS, COUNTED).eq("yacht_id", vessel.id),
+      db.from("portal_marketing_monthly_showings").select(MARKETING_SHOWINGS_COLUMNS, COUNTED).eq("yacht_id", vessel.id),
+      db.from("portal_marketing_monthly_notes").select(MARKETING_NOTES_COLUMNS, COUNTED).eq("yacht_id", vessel.id).in("status", [...CLIENT_NOTE_STATUSES]),
+    ]);
+    if ([metrics, showings, notes].some(notCreated)) return "off";
+    return {
+      metrics: wholeList<MarketingMetricsRow>(metrics, "monthly marketing figures"),
+      showings: wholeList<MarketingShowingsRow>(showings, "monthly showings"),
+      notes: wholeList<MarketingNoteRow>(notes, "monthly notes"),
+    };
   });
 }
 

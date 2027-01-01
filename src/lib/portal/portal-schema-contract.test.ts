@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import liveSchema from "./schema/live-public-schema.json";
 import { DOCUMENT_COLUMNS, VESSEL_COLUMNS } from "./server";
 import { LISTING_STATS_COLUMNS, LISTING_STATUS_COLUMNS } from "./listing";
+import { MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWINGS_COLUMNS } from "./marketing";
 
 const SRC = path.resolve(__dirname, "../..");
 const ROOTS = ["app/(portal)", "app/api/portal", "lib/portal", "components/portal", "lib/graysign"];
@@ -37,9 +38,14 @@ const KNOWN_MISSING_TABLES = new Set([
   // Created by claude-os 2026-12-29_portal_profile_builds.sql. Until it is applied
   // the read fails and agreements simply show no boat link.
   "portal_profile_builds",
-  // Migration 017, not applied yet. Without them the Listing Performance tab stays hidden.
+  // Migration 017, not applied yet. Without them there is no listing photo or listed price.
   "portal_listing_status",
   "portal_listing_stats",
+  // Migration 018, not applied yet. Without them the Marketing tab falls back to 017, or stays hidden.
+  // Their columns are checked against the migration itself below.
+  "portal_marketing_monthly_metrics",
+  "portal_marketing_monthly_showings",
+  "portal_marketing_monthly_notes",
 ]);
 
 const tables: Record<string, string[]> = liveSchema.tables;
@@ -118,6 +124,9 @@ function selectText(arg: string, src: string): string | null {
     if (ident[1] === "DOCUMENT_COLUMNS") return DOCUMENT_COLUMNS;
     if (ident[1] === "LISTING_STATUS_COLUMNS") return LISTING_STATUS_COLUMNS;
     if (ident[1] === "LISTING_STATS_COLUMNS") return LISTING_STATS_COLUMNS;
+    if (ident[1] === "MARKETING_METRICS_COLUMNS") return MARKETING_METRICS_COLUMNS;
+    if (ident[1] === "MARKETING_SHOWINGS_COLUMNS") return MARKETING_SHOWINGS_COLUMNS;
+    if (ident[1] === "MARKETING_NOTES_COLUMNS") return MARKETING_NOTES_COLUMNS;
   }
   return null;
 }
@@ -302,6 +311,17 @@ describe("client portal queries match the live database schema", () => {
 
   it("selects, filters and writes only tables and columns that exist live", () => {
     expect(problems(refs)).toEqual([]);
+  });
+
+  it("reads only columns migration 018 creates on the monthly marketing tables", () => {
+    const ddl = readFileSync(path.join(SRC, "..", "supabase/migrations/018_portal_monthly_marketing.sql"), "utf8");
+    for (const table of ["portal_marketing_monthly_metrics", "portal_marketing_monthly_showings", "portal_marketing_monthly_notes"]) {
+      const body = ddl.split(`create table if not exists public.${table} (`)[1].split("\n);")[0];
+      const created = [...body.matchAll(/^ {2}([a-z_]+) (?:uuid|date|text|integer|timestamptz)\b/gm)].map((m) => m[1]);
+      const read = refs.filter((r) => r.table === table).flatMap((r) => r.columns);
+      expect(read).toContain("yacht_id");
+      expect(read.filter((c) => !created.includes(c))).toEqual([]);
+    }
   });
 
   it("uses the live yachts columns for vessels", () => {
