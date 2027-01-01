@@ -415,6 +415,9 @@ describe("downloads", () => {
     expect(pdf.headers.get("Content-Type")).toBe("application/pdf");
     expect(pdf.headers.get("Content-Disposition")).toBe('attachment; filename="agreement - signed.pdf"');
     expect(await pdf.text()).toBe("signed:a-done:doc-a-done");
+    const view = await downloadForUser(api, USER_A, "a-done", "pdf", "doc-a-done", true);
+    expect(view.headers.get("Content-Disposition")).toBe('inline; filename="agreement - signed.pdf"');
+    expect((await downloadForUser(api, USER_A, "b-done", "pdf", null, true)).status).toBe(404);
 
     const cert = await downloadForUser(api, USER_A, "a-done", "certificate");
     expect(await cert.text()).toBe("certificate:a-done");

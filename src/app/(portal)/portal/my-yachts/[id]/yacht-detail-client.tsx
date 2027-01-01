@@ -12,9 +12,11 @@ import {
   Download,
 } from "lucide-react";
 import { AgreementList } from "@/components/portal/agreement-list";
+import { ListingPerformance } from "@/components/portal/listing-performance";
 import { YachtPhoto } from "@/components/portal/yacht-photo";
 import type { ClientDocument } from "@/lib/portal/access";
-import { isPhoto, mailBroker, money, type AgreementLine, type MaintenanceRecord, type YachtCard } from "@/lib/portal/records";
+import type { Listing } from "@/lib/portal/listing";
+import { isPhoto, money, type AgreementLine, type MaintenanceRecord, type YachtCard } from "@/lib/portal/records";
 import { fileKindLabel, fileSizeLabel, shortDate } from "@/lib/portal/ui";
 import { cn } from "@/lib/utils";
 
@@ -38,9 +40,11 @@ interface YachtDetailProps {
   documents: ClientDocument[] | null;
   maintenance: MaintenanceRecord[] | null;
   agreements: AgreementLine[] | null | "off";
+  /** "off" until Gray Yachts turns it on for this boat, or when it is not this person's to see. */
+  listing: Listing | null | "off";
 }
 
-const TABS = ["Services", "Maintenance", "Documents", "Location"] as const;
+const TABS = ["Listing Performance", "Services", "Maintenance", "Documents", "Location"] as const;
 type Tab = (typeof TABS)[number];
 
 /* ------------------------------------------------------------------ */
@@ -49,7 +53,8 @@ type Tab = (typeof TABS)[number];
 
 export default function YachtDetailClient(props: YachtDetailProps) {
   const { yacht, missing } = props;
-  const [activeTab, setActiveTab] = useState<Tab>("Services");
+  const tabs = props.listing === "off" ? TABS.slice(1) : TABS;
+  const [activeTab, setActiveTab] = useState<Tab>(tabs[0]);
 
   return (
     <div className="min-h-screen bg-bg-primary">
@@ -75,7 +80,7 @@ export default function YachtDetailClient(props: YachtDetailProps) {
       <div className="border-b border-border">
         <div className="mx-auto max-w-7xl px-6 sm:px-10">
           <nav className="-mb-px flex gap-8 overflow-x-auto" aria-label="Yacht tabs">
-            {TABS.map((tab) => (
+            {tabs.map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
@@ -95,6 +100,7 @@ export default function YachtDetailClient(props: YachtDetailProps) {
 
       {/* ── Tab content ── */}
       <div className="mx-auto max-w-7xl px-6 py-10 sm:px-10">
+        {activeTab === "Listing Performance" && props.listing !== "off" && <ListingPerformance listing={props.listing} />}
         {activeTab === "Services" && <ServicesTab {...props} />}
         {activeTab === "Maintenance" && <MaintenanceSection records={props.maintenance} />}
         {activeTab === "Documents" && <DocumentsSection {...props} />}
@@ -298,13 +304,13 @@ function DocumentsSection({ yacht, documents, agreements }: YachtDetailProps) {
         <h2 className="font-[family-name:var(--font-cormorant)] text-2xl font-light text-text-primary">
           Documents &amp; Records
         </h2>
-        <a
-          href={mailBroker("Documents for my yacht")}
+        <Link
+          href={`/portal/documents?vessel=${encodeURIComponent(yacht.id)}#send`}
           className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-gold/50 hover:text-gold"
         >
           <Upload className="h-3.5 w-3.5" />
-          Email documents
-        </a>
+          Send documents
+        </Link>
       </div>
 
       {!documents?.length && (

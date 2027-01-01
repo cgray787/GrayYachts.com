@@ -53,6 +53,8 @@ export type RateLimitResult = {
 
 /** Contact form: 5 per minute (unchanged from the original in-route limiter). */
 export const INQUIRY_LIMIT: RateLimitPolicy = { prefix: "iq", limit: 5, windowS: 60, onError: "open", nativeBinding: "INQUIRY_RATE_LIMIT" };
+/** Client portal uploads, per signed-in person: up to 20 MB into private storage per call. */
+export const PORTAL_UPLOAD_LIMIT: RateLimitPolicy = { prefix: "portal-upload", limit: 60, windowS: 3600, onError: "closed" };
 /** Listing scrape: Firecrawl + Claude vision + R2 write per uncached URL. */
 export const SCRAPE_LIMIT: RateLimitPolicy = { prefix: "scrape", limit: 10, windowS: 3600, onError: "closed" };
 /** Screenshot import: up to four 5 MB images through Claude vision per call. */

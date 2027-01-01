@@ -6,12 +6,14 @@ import { canSeeAgreements, type ClientDocument, type ClientVessel } from "./acce
 import {
   allDocuments,
   toMaintenanceRecord,
+  today,
   type ActivityRow,
   type AgreementBoats,
   type AgreementLine,
   type MaintenanceRecord,
   type MaintenanceRow,
 } from "./records";
+import { LISTING_STATS_COLUMNS, LISTING_STATUS_COLUMNS, LONGEST_RANGE, addDays, type Listing, type ListingStatsRow, type ListingStatusRow } from "./listing";
 import { shortDate } from "./ui";
 import { COUNTED, listAccessibleVessels, listVesselDocuments, wholeList, type PortalDb, type PortalSession } from "./server";
 
@@ -105,6 +107,25 @@ export async function loadAgreementBoats(db: PortalDb, vessels: ClientVessel[]):
     return wholeList<{ envelope_id: string; yacht_id: string }>(result, "agreement links");
   });
   return rows && Object.fromEntries(rows.filter((row) => ids.includes(row.yacht_id)).map((row) => [row.envelope_id, row.yacht_id]));
+}
+
+/**
+ * How the boat's listing is doing. "off" when Gray Yachts has not turned it on
+ * for this boat, or this person may not see offers. Null when it could not load.
+ */
+export async function loadListing(db: PortalDb, vessel: ClientVessel): Promise<Listing | null | "off"> {
+  if (!canSeeAgreements(vessel.role)) return "off";
+  return orNull("listing performance", async () => {
+    const status = await db.from("portal_listing_status").select(LISTING_STATUS_COLUMNS, COUNTED).eq("yacht_id", vessel.id);
+    // Before the tables exist there is nothing to show, which is not a fault.
+    if (status.error?.code === "PGRST205" || status.error?.code === "42P01") return "off";
+    const row = wholeList<ListingStatusRow>(status, "listing status")[0];
+    if (!row || row.published !== true) return "off";
+    const day = today();
+    const stats = await db.from("portal_listing_stats").select(LISTING_STATS_COLUMNS, COUNTED)
+      .eq("yacht_id", vessel.id).gte("period_end", addDays(day, -366 - LONGEST_RANGE)).order("period_end", { ascending: false });
+    return { status: row, stats: wholeList<ListingStatsRow>(stats, "listing figures"), today: day };
+  });
 }
 
 export async function loadFirstName(session: PortalSession): Promise<string | null> {

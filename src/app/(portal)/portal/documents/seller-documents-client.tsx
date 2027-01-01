@@ -17,6 +17,7 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
+import { UploadPanel } from "@/components/portal/upload-panel";
 import { cn } from "@/lib/utils";
 import type { ClientFolder, ClientVessel, FolderGroup } from "@/lib/portal/access";
 import {
@@ -100,6 +101,8 @@ export default function SellerDocumentsClient({
   const [folders, setFolders] = useState<FolderGroup[]>([]);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  /** Goes up when a client sends files, so the list is read again in place. */
+  const [sentCount, setSentCount] = useState(0);
 
   const loadVessels = useCallback(async () => {
     setVesselsState("loading");
@@ -127,7 +130,7 @@ export default function SellerDocumentsClient({
   useEffect(() => {
     if (!selected) return;
     let cancelled = false;
-    setDocsState("loading");
+    if (!sentCount) setDocsState("loading");
     setPeople(null);
     setExpanded({});
     (async () => {
@@ -160,9 +163,12 @@ export default function SellerDocumentsClient({
     return () => {
       cancelled = true;
     };
-  }, [selected]);
+  }, [selected, sentCount]);
 
   function chooseVessel(id: string) {
+    setSentCount(0);
+    setFolders([]);
+    setDocsState("loading");
     setSelectedId(id);
     const url = new URL(window.location.href);
     url.searchParams.set("vessel", id);
@@ -312,6 +318,8 @@ export default function SellerDocumentsClient({
           Only documents shared with you appear here
         </span>
       </div>
+
+      <UploadPanel key={selected.id} vesselId={selected.id} role={selected.role} onSent={() => setSentCount((n) => n + 1)} />
 
       <section className="grid gap-4 lg:grid-cols-[2fr_1fr] lg:gap-5">
         <div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { notFound, redirect } from "next/navigation";
 import {
   graySignSession,
@@ -120,14 +121,20 @@ export default async function ContractsPage() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {e.documents.map((d) => (
-                        <a
-                          key={d.id}
-                          href={`/portal/contracts/${e.id}/signed-pdf?doc=${d.id}`}
-                          className={quietButton}
-                          title={d.name}
-                        >
-                          Download signed PDF
-                        </a>
+                        <Fragment key={d.id}>
+                          <a
+                            href={`/portal/contracts/${e.id}/signed-pdf?doc=${d.id}&view=1`}
+                            target="_blank"
+                            rel="noopener"
+                            className={quietButton}
+                            title={d.name}
+                          >
+                            View signed PDF
+                          </a>
+                          <a href={`/portal/contracts/${e.id}/signed-pdf?doc=${d.id}`} className={quietButton} title={d.name}>
+                            Download signed PDF
+                          </a>
+                        </Fragment>
                       ))}
                       {e.certificateAvailable && (
                         <a href={`/portal/contracts/${e.id}/certificate`} className={quietButton}>

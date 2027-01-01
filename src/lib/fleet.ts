@@ -323,6 +323,7 @@ export const allVessels: Vessel[] = [
     // listing agreement; the older Hampton Yacht Group sheet said $409,995.
     // 2026-11-12: Connor approved matching the public price to the live
     // YachtWorld ask (10246337), $379,999.
+    // 2026-12-30: Connor set the price to $345,000 everywhere.
     // Equipment detail comes from the seller's own walkthrough write-up.
     name: "M/Y Sau Ping",
     slug: "sau-ping",
@@ -330,7 +331,7 @@ export const allVessels: Vessel[] = [
     make: "Sea Ray Sundancer 350",
     length: "35'0\"",
     location: "Des Moines, WA",
-    price: "$379,999",
+    price: "$345,000",
     image: "/listings/sau-ping/hero.jpg",
     href: "/listings/sau-ping.pdf",
     gallery: [

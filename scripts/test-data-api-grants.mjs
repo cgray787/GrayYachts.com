@@ -9,8 +9,8 @@ const source=name=>readFileSync(new URL(name,directory),'utf8');
 const clean=sql=>sql.replace(/--[^\n]*/g,'').replace(/\/\*[\s\S]*?\*\//g,'');
 const publicRead=new Set(['service_providers','seo_keywords','seo_performance']);
 const readOnly=new Set(['seo_keywords','seo_performance']);
-// Client Portal Phase 1 tables: clients may only read; writes are broker/service work.
-const readOnlyAuthenticated=new Set(['portal_vessel_members','portal_vessel_documents']);
+// Client Portal tables (Phase 1 and Listing Performance): clients may only read; writes are broker/service work.
+const readOnlyAuthenticated=new Set(['portal_vessel_members','portal_vessel_documents','portal_listing_status','portal_listing_stats']);
 const serviceOnly=new Set(['seo_strategy_log','valuation_lead_messages','booked_calls']);
 const stubs=['blog_posts','valuation_leads'];
 
@@ -39,7 +39,7 @@ test('fresh tables grant exactly the intended role/operation matrix',async()=>{
  try{
   const {rows}=await db.query(`select relname as name from pg_class c join pg_namespace n on n.oid=c.relnamespace
    where n.nspname='public' and c.relkind='r' and relname <> all($1) order by relname`,[stubs]);
-  assert.equal(rows.length,15);
+  assert.equal(rows.length,17);
   for(const {name} of rows){
    for(const role of ['anon','authenticated','service_role'])for(const operation of ['SELECT','INSERT','UPDATE','DELETE']){
     const userAllowed=name==='profiles'?['SELECT','DELETE'].includes(operation):name==='activity_log'?['SELECT','INSERT'].includes(operation):readOnlyAuthenticated.has(name)?operation==='SELECT':!serviceOnly.has(name)&&(!readOnly.has(name)||operation==='SELECT');

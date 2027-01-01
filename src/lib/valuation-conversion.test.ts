@@ -28,7 +28,7 @@ function formHarness(ok = true, tag: unknown = vi.fn(), answers: Record<string, 
   const fetch = vi.fn().mockResolvedValue({ok, status: ok ? 200 : 500});
   runInNewContext(submitScript, {
     $: get, gtag: tag, done, stat, fetch, CONFIG: {LEAD_ENDPOINT: '/api/valuation'},
-    readAsks: vi.fn(), answers, attribution: {}, shots: [], console: {error: vi.fn()}, reduceMotion: () => true,
+    readAsks: vi.fn(), answers, attribution: {}, shots: [], photosPending: false, photosReady: Promise.resolve(), console: {error: vi.fn()}, reduceMotion: () => true,
     matchMedia: () => ({matches: true}), sessionStorage: {getItem: () => null, setItem: vi.fn(), removeItem: vi.fn()},
     document: {body: {classList: {add: vi.fn(), remove: vi.fn()}}}, window: {scrollTo: vi.fn()},
   });

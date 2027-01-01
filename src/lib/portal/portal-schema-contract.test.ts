@@ -16,6 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import liveSchema from "./schema/live-public-schema.json";
 import { DOCUMENT_COLUMNS, VESSEL_COLUMNS } from "./server";
+import { LISTING_STATS_COLUMNS, LISTING_STATUS_COLUMNS } from "./listing";
 
 const SRC = path.resolve(__dirname, "../..");
 const ROOTS = ["app/(portal)", "app/api/portal", "lib/portal", "components/portal", "lib/graysign"];
@@ -36,6 +37,9 @@ const KNOWN_MISSING_TABLES = new Set([
   // Created by claude-os 2026-12-29_portal_profile_builds.sql. Until it is applied
   // the read fails and agreements simply show no boat link.
   "portal_profile_builds",
+  // Migration 017, not applied yet. Without them the Listing Performance tab stays hidden.
+  "portal_listing_status",
+  "portal_listing_stats",
 ]);
 
 const tables: Record<string, string[]> = liveSchema.tables;
@@ -112,6 +116,8 @@ function selectText(arg: string, src: string): string | null {
     // Constant imported from the portal data layer.
     if (ident[1] === "VESSEL_COLUMNS") return VESSEL_COLUMNS;
     if (ident[1] === "DOCUMENT_COLUMNS") return DOCUMENT_COLUMNS;
+    if (ident[1] === "LISTING_STATUS_COLUMNS") return LISTING_STATUS_COLUMNS;
+    if (ident[1] === "LISTING_STATS_COLUMNS") return LISTING_STATS_COLUMNS;
   }
   return null;
 }

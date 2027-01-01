@@ -1,9 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import {
   Upload,
-  Mail,
   FileText,
   CalendarDays,
   AlertTriangle,
@@ -13,7 +13,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { MAINTENANCE_CATEGORIES, mailBroker, money, type MaintenanceRecord, type Spent } from "@/lib/portal/records";
+import { MAINTENANCE_CATEGORIES, money, type MaintenanceRecord, type Spent } from "@/lib/portal/records";
 import { cn } from "@/lib/utils";
 
 const ALL = "All Records";
@@ -97,17 +97,17 @@ export default function MaintenanceClient({
           Send Us Your Maintenance Records
         </p>
         <p className="mt-1 max-w-md text-sm text-text-secondary">
-          Uploading here is not available yet. Email your invoices, receipts,
-          service reports, and photos to Gray Yachts.
+          Send your invoices, receipts, service reports, and photos. A photo of
+          the paper is fine.
         </p>
         <div className="mt-5 flex items-center gap-3">
-          <a
-            href={mailBroker("Maintenance records for my yacht")}
+          <Link
+            href="/portal/documents#send"
             className="flex items-center gap-2 rounded-lg bg-gold px-5 py-2.5 text-sm font-medium text-bg-primary transition-colors hover:bg-gold-hover"
           >
-            <Mail className="h-4 w-4" />
-            Email Records
-          </a>
+            <Upload className="h-4 w-4" />
+            Send Records
+          </Link>
         </div>
       </div>
 
