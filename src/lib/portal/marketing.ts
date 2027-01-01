@@ -17,9 +17,11 @@ export type MarketingSource = (typeof MARKETING_SOURCES)[number]["key"];
 export const INQUIRIES_LABEL = "Inquries";
 
 // Rows of migration 018. The per-source showings column is left out on purpose:
-// showings are counted once per boat, in portal_marketing_monthly_showings.
+// showings are counted once per boat, from the dated log. Clients cannot read the
+// log itself, only the count per month in portal_marketing_monthly_showing_counts.
 export const MARKETING_METRICS_COLUMNS = "month, source, views, saves, inquiries, updated_at";
-export const MARKETING_SHOWINGS_COLUMNS = "month, showings, asking_price_usd, price_change_note, updated_at";
+export const MARKETING_SHOWINGS_COLUMNS = "month, showings_checked, asking_price_usd, price_change_note, updated_at";
+export const MARKETING_SHOWING_COUNTS_COLUMNS = "month, showings";
 export const MARKETING_NOTES_COLUMNS = "month, note, status";
 
 export interface MarketingMetricsRow {
@@ -33,10 +35,16 @@ export interface MarketingMetricsRow {
 }
 export interface MarketingShowingsRow {
   month: string;
-  showings: number;
+  /** Staff looked at this month's showings. With no dated showing, that means 0. */
+  showings_checked: boolean;
   asking_price_usd: number | null;
   price_change_note: string | null;
   updated_at: string;
+}
+/** A month's dated showings, counted. A month without any has no row. */
+export interface MarketingShowingCountRow {
+  month: string;
+  showings: number;
 }
 export interface MarketingNoteRow {
   month: string;
@@ -46,6 +54,7 @@ export interface MarketingNoteRow {
 export interface MarketingRows {
   metrics: MarketingMetricsRow[];
   showings: MarketingShowingsRow[];
+  showingCounts: MarketingShowingCountRow[];
   notes: MarketingNoteRow[];
 }
 
@@ -67,14 +76,20 @@ const known = (row: { source: string }) => MARKETING_SOURCES.some((s) => s.key =
 const sum = (values: (number | null)[]) =>
   values.reduce<number | null>((total, v) => (v === null ? total : (total ?? 0) + v), null);
 
-/** Views, saves and inquries add up across sources. Showings come only from the boat's own row. */
-export function monthTotals(rows: Pick<MarketingRows, "metrics" | "showings">, month: string): MonthTotals {
+/** The month's dated showings. 0 only when staff checked and there were none; otherwise null. */
+function monthShowings(rows: Pick<MarketingRows, "showings" | "showingCounts">, month: string): number | null {
+  const counted = rows.showingCounts.find((r) => r.month === month)?.showings;
+  return counted ?? (rows.showings.some((r) => r.month === month && r.showings_checked) ? 0 : null);
+}
+
+/** Views, saves and inquries add up across sources. Showings come only from the boat's own dated log. */
+export function monthTotals(rows: Pick<MarketingRows, "metrics" | "showings" | "showingCounts">, month: string): MonthTotals {
   const metrics = rows.metrics.filter((r) => r.month === month && known(r));
   return {
     views: sum(metrics.map((r) => r.views)),
     saves: sum(metrics.map((r) => r.saves)),
     inquiries: sum(metrics.map((r) => r.inquiries)),
-    showings: rows.showings.find((r) => r.month === month)?.showings ?? null,
+    showings: monthShowings(rows, month),
   };
 }
 

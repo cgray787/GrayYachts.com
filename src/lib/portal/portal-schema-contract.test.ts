@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import liveSchema from "./schema/live-public-schema.json";
 import { DOCUMENT_COLUMNS, VESSEL_COLUMNS } from "./server";
 import { LISTING_STATS_COLUMNS, LISTING_STATUS_COLUMNS } from "./listing";
-import { MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWINGS_COLUMNS } from "./marketing";
+import { MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWING_COUNTS_COLUMNS, MARKETING_SHOWINGS_COLUMNS } from "./marketing";
 
 const SRC = path.resolve(__dirname, "../..");
 const ROOTS = ["app/(portal)", "app/api/portal", "lib/portal", "components/portal", "lib/graysign"];
@@ -45,6 +45,7 @@ const KNOWN_MISSING_TABLES = new Set([
   // Their columns are checked against the migration itself below.
   "portal_marketing_monthly_metrics",
   "portal_marketing_monthly_showings",
+  "portal_marketing_monthly_showing_counts",
   "portal_marketing_monthly_notes",
 ]);
 
@@ -126,6 +127,7 @@ function selectText(arg: string, src: string): string | null {
     if (ident[1] === "LISTING_STATS_COLUMNS") return LISTING_STATS_COLUMNS;
     if (ident[1] === "MARKETING_METRICS_COLUMNS") return MARKETING_METRICS_COLUMNS;
     if (ident[1] === "MARKETING_SHOWINGS_COLUMNS") return MARKETING_SHOWINGS_COLUMNS;
+    if (ident[1] === "MARKETING_SHOWING_COUNTS_COLUMNS") return MARKETING_SHOWING_COUNTS_COLUMNS;
     if (ident[1] === "MARKETING_NOTES_COLUMNS") return MARKETING_NOTES_COLUMNS;
   }
   return null;
@@ -317,11 +319,17 @@ describe("client portal queries match the live database schema", () => {
     const ddl = readFileSync(path.join(SRC, "..", "supabase/migrations/018_portal_monthly_marketing.sql"), "utf8");
     for (const table of ["portal_marketing_monthly_metrics", "portal_marketing_monthly_showings", "portal_marketing_monthly_notes"]) {
       const body = ddl.split(`create table if not exists public.${table} (`)[1].split("\n);")[0];
-      const created = [...body.matchAll(/^ {2}([a-z_]+) (?:uuid|date|text|integer|timestamptz)\b/gm)].map((m) => m[1]);
+      const created = [...body.matchAll(/^ {2}([a-z_]+) (?:uuid|date|text|integer|boolean|timestamptz)\b/gm)].map((m) => m[1]);
       const read = refs.filter((r) => r.table === table).flatMap((r) => r.columns);
       expect(read).toContain("yacht_id");
       expect(read.filter((c) => !created.includes(c))).toEqual([]);
     }
+  });
+
+  it("reads showings through the monthly count, never the staff log", () => {
+    const counts = refs.filter((r) => r.table === "portal_marketing_monthly_showing_counts").flatMap((r) => r.columns);
+    expect([...new Set(counts)].sort()).toEqual(["month", "showings", "yacht_id"]);
+    expect(refs.filter((r) => r.table === "portal_marketing_showings_log")).toEqual([]);
   });
 
   it("uses the live yachts columns for vessels", () => {

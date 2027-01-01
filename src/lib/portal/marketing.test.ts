@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   MARKETING_SOURCES, clientNotes, deltaText, formatVesselTrackingTag, marketingView, monthDelta, monthTotals, previousMonth, sourceLines,
-  type MarketingMetricsRow, type MarketingRows, type MarketingShowingsRow,
+  type MarketingMetricsRow, type MarketingRows, type MarketingShowingCountRow, type MarketingShowingsRow,
 } from "./marketing";
 import { loadMarketing } from "./records-data";
 import { FakeDb } from "./fake-db.test-helper";
@@ -10,8 +10,9 @@ import { FakeDb } from "./fake-db.test-helper";
 const NOV = "2026-11-01", DEC = "2026-12-01";
 const metric = (month: string, source: string, views: number | null, saves: number | null, inquiries: number | null, extra: object = {}): MarketingMetricsRow =>
   ({ month, source, views, saves, inquiries, updated_at: "2026-12-31T18:00:00Z", ...extra });
-const shown = (month: string, showings: number, extra: Partial<MarketingShowingsRow> = {}): MarketingShowingsRow =>
-  ({ month, showings, asking_price_usd: null, price_change_note: null, updated_at: "2026-12-30T18:00:00Z", ...extra });
+const counted = (month: string, showings: number): MarketingShowingCountRow => ({ month, showings });
+const monthly = (month: string, extra: Partial<MarketingShowingsRow> = {}): MarketingShowingsRow =>
+  ({ month, showings_checked: false, asking_price_usd: null, price_change_note: null, updated_at: "2026-12-30T18:00:00Z", ...extra });
 const note = (month: string, status: string) => ({ month, status, note: `${status} note` });
 
 const SAMPLE: MarketingRows = {
@@ -22,7 +23,8 @@ const SAMPLE: MarketingRows = {
     metric(DEC, "yachtway", 800, 40, 4),
     metric(DEC, "fb_marketplace", 800, null, 8),
   ],
-  showings: [shown(NOV, 4), shown(DEC, 6, { asking_price_usd: 450000, price_change_note: "Reduced from $475,000 to $450,000 on Dec 8." })],
+  showings: [monthly(DEC, { asking_price_usd: 450000, price_change_note: "Reduced from $475,000 to $450,000 on Dec 8." })],
+  showingCounts: [counted(NOV, 4), counted(DEC, 6)],
   notes: [note(DEC, "approved")],
 };
 
@@ -50,15 +52,30 @@ describe("monthly totals", () => {
   });
   it("counts showings once per boat, never from the source rows", () => {
     const metrics = [metric(DEC, "boatwizard", 1, 1, 1, { showings: 3 }), metric(DEC, "yachtway", 1, 1, 1, { showings: 3 })];
-    expect(monthTotals({ metrics, showings: [shown(DEC, 4)] }, DEC).showings).toBe(4);
-    expect(monthTotals({ metrics, showings: [] }, DEC).showings).toBeNull();
+    expect(monthTotals({ metrics, showings: [], showingCounts: [counted(DEC, 4)] }, DEC).showings).toBe(4);
+    expect(monthTotals({ metrics, showings: [], showingCounts: [] }, DEC).showings).toBeNull();
+  });
+  it("is blank until showings are dated or checked, and 0 only when checked with none", () => {
+    const showings = (rows: MarketingShowingsRow[], ...showingCounts: MarketingShowingCountRow[]) => monthTotals({ metrics: [], showings: rows, showingCounts }, DEC).showings;
+    const checked = { showings_checked: true };
+    expect(showings([])).toBeNull();
+    expect(showings([monthly(DEC)])).toBeNull();
+    expect(showings([monthly(NOV, checked)], counted(NOV, 2))).toBeNull();
+    expect(showings([monthly(DEC, checked)])).toBe(0);
+    expect(showings([monthly(DEC, checked)], counted(DEC, 3))).toBe(3);
+    expect(showings([monthly(DEC)], counted(DEC, 3))).toBe(3);
+  });
+  it("compares showings with last month only when both are known", () => {
+    const delta = (...showings: MarketingShowingsRow[]) => marketingView({ ...SAMPLE, showings, showingCounts: [counted(DEC, 2)] }).month?.kpis.at(-1)?.delta;
+    expect(delta()).toBeNull();
+    expect(delta(monthly(NOV, { showings_checked: true }))).toEqual({ direction: "up", previous: 0 });
   });
   it("never counts ad clicks as views", () => {
     const metrics = [metric(DEC, "meta_ads", 100, null, 1, { clicks: 40 }), metric(DEC, "google_ads", null, null, 2, { clicks: 70 })];
-    expect(monthTotals({ metrics, showings: [] }, DEC)).toEqual({ views: 100, saves: null, inquiries: 3, showings: null });
+    expect(monthTotals({ metrics, showings: [], showingCounts: [] }, DEC)).toEqual({ views: 100, saves: null, inquiries: 3, showings: null });
   });
   it("leaves out a source that is not one of the seven", () => {
-    expect(monthTotals({ metrics: [metric(DEC, "yatco", 50, 1, 1)], showings: [] }, DEC).views).toBeNull();
+    expect(monthTotals({ metrics: [metric(DEC, "yatco", 50, 1, 1)], showings: [], showingCounts: [] }, DEC).views).toBeNull();
   });
 });
 
@@ -75,7 +92,7 @@ describe("change from last month", () => {
   });
   it("compares only with the month right before, across a new year too", () => {
     expect([previousMonth("2027-01-01"), previousMonth("2026-03-01")]).toEqual([DEC, "2026-02-01"]);
-    const gap = marketingView({ metrics: [metric("2026-10-01", "yachtway", 5, 5, 5), metric(DEC, "yachtway", 9, 9, 9)], showings: [], notes: [] });
+    const gap = marketingView({ metrics: [metric("2026-10-01", "yachtway", 5, 5, 5), metric(DEC, "yachtway", 9, 9, 9)], showings: [], showingCounts: [], notes: [] });
     expect(gap.month?.kpis.every((k) => k.delta === null)).toBe(true);
   });
 });
@@ -89,7 +106,7 @@ describe("the page", () => {
     expect(askingPrice).toEqual({ usd: 450000, change: "Reduced from $475,000 to $450,000 on Dec 8." });
   });
   it("stays on the last full month while the next has only a price or blank rows", () => {
-    const view = marketingView({ ...SAMPLE, metrics: [...SAMPLE.metrics, metric("2027-01-01", "yachtway", null, null, null)], showings: [...SAMPLE.showings, shown("2027-01-01", 0, { asking_price_usd: 440000 })] });
+    const view = marketingView({ ...SAMPLE, metrics: [...SAMPLE.metrics, metric("2027-01-01", "yachtway", null, null, null)], showings: [...SAMPLE.showings, monthly("2027-01-01", { asking_price_usd: 440000 })] });
     expect([view.month?.title, view.askingPrice]).toEqual(["December 2026", { usd: 440000, change: null }]);
   });
   it("never shows a draft note, or another month's", () => {
@@ -98,10 +115,10 @@ describe("the page", () => {
     expect([shownNote(note(DEC, "draft")), shownNote(note(NOV, "published")), shownNote(note(DEC, "published"))]).toEqual([null, null, "published note"]);
   });
   it("is empty without figures, and still has the price", () => {
-    const none: MarketingRows = { metrics: [], showings: [], notes: [note(DEC, "approved")] };
+    const none: MarketingRows = { metrics: [], showings: [], showingCounts: [], notes: [note(DEC, "approved")] };
     expect(marketingView(none)).toEqual({ month: null, askingPrice: null });
     expect(marketingView(none, 300000).askingPrice).toEqual({ usd: 300000, change: null });
-    expect(marketingView({ ...none, showings: [shown(DEC, 0, { asking_price_usd: 250000 })] }, 300000)).toEqual({ month: null, askingPrice: { usd: 250000, change: null } });
+    expect(marketingView({ ...none, showings: [monthly(DEC, { asking_price_usd: 250000 })] }, 300000)).toEqual({ month: null, askingPrice: { usd: 250000, change: null } });
   });
   it("makes a boat's tracking tag", () => {
     expect(formatVesselTrackingTag("3f9a1c00-0000-4000-8000-000000000001")).toBe("GY-3F9A1C");
@@ -112,16 +129,17 @@ describe("loading", () => {
   const boat = (role: string) => ({ id: "b", role }) as never;
   const db = new FakeDb({
     portal_marketing_monthly_metrics: [{ yacht_id: "b", ...metric(DEC, "yachtway", 1, 1, 1) }, { yacht_id: "other", ...metric(DEC, "yachtway", 9, 9, 9) }],
+    portal_marketing_monthly_showing_counts: [{ yacht_id: "b", ...counted(DEC, 2) }, { yacht_id: "other", ...counted(DEC, 9) }],
     portal_marketing_monthly_notes: [{ yacht_id: "b", ...note(DEC, "draft") }],
   }) as never;
-  const failing = (code: string) => {
-    const result = Object.assign(Promise.resolve({ data: null, error: { code }, count: null }), { eq: () => result, in: () => result });
-    return { from: () => ({ select: () => result }) } as never;
+  const failing = (code: string, only?: string) => {
+    const answer = (value: object) => { const result = Object.assign(Promise.resolve(value), { eq: () => result, in: () => result }); return result; };
+    return { from: (table: string) => ({ select: () => answer(only && table !== only ? { data: [], error: null, count: 0 } : { data: null, error: { code }, count: null }) }) } as never;
   };
   it("gives owners and co-owners their own boat only, without drafts", async () => {
     for (const role of ["owner", "co_owner"]) {
       const rows = await loadMarketing(db, boat(role));
-      expect(rows).toMatchObject({ metrics: [{ yacht_id: "b" }], showings: [], notes: [] });
+      expect(rows).toMatchObject({ metrics: [{ yacht_id: "b" }], showings: [], showingCounts: [{ yacht_id: "b", showings: 2 }], notes: [] });
     }
     for (const role of ["spouse", "captain", "member"]) expect(await loadMarketing(db, boat(role))).toBe("off");
   });
@@ -129,5 +147,8 @@ describe("loading", () => {
     expect(await loadMarketing(failing("PGRST205"), boat("owner"))).toBe("off");
     expect(await loadMarketing(failing("42P01"), boat("owner"))).toBe("off");
     expect(await loadMarketing(failing("500"), boat("owner"))).toBeNull();
+    const counts = "portal_marketing_monthly_showing_counts";
+    expect(await loadMarketing(failing("PGRST205", counts), boat("owner"))).toBe("off");
+    expect(await loadMarketing(failing("500", counts), boat("owner"))).toBeNull();
   });
 });

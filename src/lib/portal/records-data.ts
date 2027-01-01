@@ -14,7 +14,7 @@ import {
   type MaintenanceRow,
 } from "./records";
 import { LISTING_STATS_COLUMNS, LISTING_STATUS_COLUMNS, LONGEST_RANGE, addDays, type Listing, type ListingStatsRow, type ListingStatusRow } from "./listing";
-import { CLIENT_NOTE_STATUSES, MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWINGS_COLUMNS, type MarketingMetricsRow, type MarketingNoteRow, type MarketingRows, type MarketingShowingsRow } from "./marketing";
+import { CLIENT_NOTE_STATUSES, MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWING_COUNTS_COLUMNS, MARKETING_SHOWINGS_COLUMNS, type MarketingMetricsRow, type MarketingNoteRow, type MarketingRows, type MarketingShowingCountRow, type MarketingShowingsRow } from "./marketing";
 import { shortDate } from "./ui";
 import { COUNTED, listAccessibleVessels, listVesselDocuments, wholeList, type PortalDb, type PortalSession } from "./server";
 
@@ -139,15 +139,17 @@ export async function loadListing(db: PortalDb, vessel: ClientVessel): Promise<L
 export async function loadMarketing(db: PortalDb, vessel: ClientVessel): Promise<MarketingRows | null | "off"> {
   if (!canSeeAgreements(vessel.role)) return "off";
   return orNull("monthly marketing", async () => {
-    const [metrics, showings, notes] = await Promise.all([
+    const [metrics, showings, showingCounts, notes] = await Promise.all([
       db.from("portal_marketing_monthly_metrics").select(MARKETING_METRICS_COLUMNS, COUNTED).eq("yacht_id", vessel.id),
       db.from("portal_marketing_monthly_showings").select(MARKETING_SHOWINGS_COLUMNS, COUNTED).eq("yacht_id", vessel.id),
+      db.from("portal_marketing_monthly_showing_counts").select(MARKETING_SHOWING_COUNTS_COLUMNS, COUNTED).eq("yacht_id", vessel.id),
       db.from("portal_marketing_monthly_notes").select(MARKETING_NOTES_COLUMNS, COUNTED).eq("yacht_id", vessel.id).in("status", [...CLIENT_NOTE_STATUSES]),
     ]);
-    if ([metrics, showings, notes].some(notCreated)) return "off";
+    if ([metrics, showings, showingCounts, notes].some(notCreated)) return "off";
     return {
       metrics: wholeList<MarketingMetricsRow>(metrics, "monthly marketing figures"),
       showings: wholeList<MarketingShowingsRow>(showings, "monthly showings"),
+      showingCounts: wholeList<MarketingShowingCountRow>(showingCounts, "monthly showing counts"),
       notes: wholeList<MarketingNoteRow>(notes, "monthly notes"),
     };
   });

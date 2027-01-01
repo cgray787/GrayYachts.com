@@ -2,13 +2,14 @@
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWINGS_COLUMNS } from "./marketing";
+import { MARKETING_METRICS_COLUMNS, MARKETING_NOTES_COLUMNS, MARKETING_SHOWING_COUNTS_COLUMNS, MARKETING_SHOWINGS_COLUMNS } from "./marketing";
 
 const file = (p: string) => readFileSync(new URL(`../../../supabase/${p}`, import.meta.url), "utf8");
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const WHO = ["direct_owner", "owner", "co_owner", "spouse", "captain", "removed", "stranger", "admin"];
 const BOAT = id(100), OTHER_BOAT = id(200);
 const METRICS = "public.portal_marketing_monthly_metrics", SHOWINGS = "public.portal_marketing_monthly_showings", NOTES = "public.portal_marketing_monthly_notes";
+const LOG = "public.portal_marketing_showings_log", COUNTS = "public.portal_marketing_monthly_showing_counts";
 const TABLES = [METRICS, SHOWINGS, NOTES];
 let db: PGlite;
 
@@ -51,7 +52,8 @@ describe("migration 018", () => {
     await db.exec(file("migrations/018_portal_monthly_marketing.sql"));
     for (const boat of [BOAT, OTHER_BOAT]) await db.exec(`
       insert into ${METRICS}(yacht_id, month, source, views) values ('${boat}', '2026-12-01', 'boatwizard', 4), ('${boat}', '2026-12-01', 'yachtway', 2);
-      insert into ${SHOWINGS}(yacht_id, month, showings) values ('${boat}', '2026-12-01', 1);
+      insert into ${SHOWINGS}(yacht_id, month, showings_checked) values ('${boat}', '2026-12-01', true);
+      insert into ${LOG}(yacht_id, shown_on, staff_note) values ('${boat}', '2026-11-01', null), ('${boat}', '2026-11-30', null), ('${boat}', '2026-12-31', 'Staff only sample');
       insert into ${NOTES}(yacht_id, month, note, status) values ('${boat}', '2026-10-01', 'Sample', 'published'), ('${boat}', '2026-11-01', 'Sample', 'approved'), ('${boat}', '2026-12-01', 'Sample', 'draft');`);
   }, 60000);
   afterAll(() => db.close());
@@ -68,8 +70,50 @@ describe("migration 018", () => {
   it("shows portal admins everything, drafts too", async () => {
     for (const boat of [BOAT, OTHER_BOAT]) expect(await sees("admin", boat)).toEqual({ metrics: 2, showings: 1, notes: ["published", "approved", "draft"] });
   });
-  it("refuses the public key on every table", async () => {
-    for (const t of TABLES) await expect(as("anon", () => db.query(`select 1 from ${t}`))).rejects.toThrow(/permission denied/);
+  it("gives owners and co-owners their own boat's showings per month, and admins every boat's", async () => {
+    // No filter on the boat: the view itself must leave the others out.
+    const counts = (name: string) => as(name, async () => (await db.query(`select yacht_id, month::text, showings from ${COUNTS} order by yacht_id, month`)).rows);
+    const of = (boat: string) => [{ yacht_id: boat, month: "2026-11-01", showings: 2 }, { yacht_id: boat, month: "2026-12-01", showings: 1 }];
+    for (const w of ["direct_owner", "owner", "co_owner"]) expect([w, await counts(w)]).toEqual([w, of(BOAT)]);
+    for (const w of ["spouse", "captain", "removed", "stranger"]) expect([w, await counts(w)]).toEqual([w, []]);
+    expect(await counts("admin")).toEqual([...of(BOAT), ...of(OTHER_BOAT)]);
+    expect((await as("owner", () => db.query(`select ${MARKETING_SHOWING_COUNTS_COLUMNS} from ${COUNTS}`))).rows).toHaveLength(2);
+  });
+  it("has nothing but the boat, the month and the count in the view", async () => {
+    const { rows } = await db.query<{ column_name: string }>("select column_name from information_schema.columns where table_name = $1 order by ordinal_position", [COUNTS.split(".")[1]]);
+    expect(rows.map((r) => r.column_name)).toEqual(["yacht_id", "month", "showings"]);
+  });
+  it("does not run a reader's own filter on another boat's showings", async () => {
+    // Stable and cheap, so without security_barrier Postgres would run it before the view's own rule.
+    await db.exec(`create function public.probe(y uuid) returns boolean language plpgsql stable cost 0.0001 as
+      $$ begin if y = '${OTHER_BOAT}' then raise exception 'saw another boat'; end if; return true; end $$;`);
+    expect((await as("owner", () => db.query(`select 1 from ${COUNTS} where public.probe(yacht_id)`))).rows).toHaveLength(2);
+  });
+  it("keeps the log and its staff notes to the service role", async () => {
+    for (const w of [...WHO, "anon"]) for (const sql of [`select 1 from ${LOG}`, `select staff_note from ${LOG}`, `select count(*) from ${LOG}`, `insert into ${LOG}(yacht_id, shown_on) values ('${BOAT}', '2026-12-02')`, `update ${LOG} set staff_note = null`, `delete from ${LOG}`])
+      await expect(as(w, () => db.query(sql))).rejects.toThrow(/permission denied/);
+    // Even if a grant came back by mistake, no policy lets a signed-in person see a row.
+    await db.exec(`grant select on ${LOG} to authenticated`);
+    try {
+      for (const w of WHO) expect((await as(w, () => db.query(`select 1 from ${LOG}`))).rows).toEqual([]);
+    } finally {
+      await db.exec(`revoke select on ${LOG} from authenticated`);
+    }
+    await db.exec("set role service_role");
+    try {
+      expect((await db.query(`select staff_note from ${LOG} where staff_note is not null`)).rows).toHaveLength(2);
+      // It owns no boat, so the view would always look empty to it.
+      await expect(db.query(`select 1 from ${COUNTS}`)).rejects.toThrow(/permission denied/);
+    } finally {
+      await db.exec("reset role");
+    }
+  });
+  it("refuses a showing with no date or an overlong note", async () => {
+    await expect(db.exec(`insert into ${LOG}(yacht_id) values ('${BOAT}')`)).rejects.toThrow(/null value/);
+    await expect(db.exec(`insert into ${LOG}(yacht_id, shown_on, staff_note) values ('${BOAT}', '2026-12-02', repeat('x', 201))`)).rejects.toThrow(/check/);
+  });
+  it("refuses the public key on every table and the view", async () => {
+    for (const t of [...TABLES, LOG, COUNTS]) await expect(as("anon", () => db.query(`select 1 from ${t}`))).rejects.toThrow(/permission denied/);
   });
   it("refuses every write by an owner or co-owner", async () => {
     const inserts = [
@@ -90,7 +134,7 @@ describe("migration 018", () => {
   it("rolls back, twice, and leaves 017 alone", async () => {
     await db.exec(file("rollbacks/018_portal_monthly_marketing.down.sql"));
     await db.exec(file("rollbacks/018_portal_monthly_marketing.down.sql"));
-    for (const t of TABLES) expect((await db.query("select to_regclass($1) t", [t])).rows).toEqual([{ t: null }]);
+    for (const t of [...TABLES, LOG, COUNTS]) expect((await db.query("select to_regclass($1) t", [t])).rows).toEqual([{ t: null }]);
     expect((await db.query("select to_regclass('public.portal_listing_status') is not null t")).rows).toEqual([{ t: true }]);
   });
 });
