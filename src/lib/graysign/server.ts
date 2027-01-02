@@ -311,7 +311,9 @@ export async function downloadForUser(
   client: PortalClient,
   envelopeId: string,
   kind: "pdf" | "certificate",
-  documentId?: string | null
+  documentId?: string | null,
+  /** Open it in the browser instead of saving it. */
+  view = false
 ) {
   try {
     const envelope = await ownEnvelope(api, client, envelopeId);
@@ -337,7 +339,7 @@ export async function downloadForUser(
       headers: {
         "Content-Type": "application/pdf",
         "Content-Length": String(bytes.byteLength),
-        "Content-Disposition": `attachment; filename="${safe}.pdf"`,
+        "Content-Disposition": `${view ? "inline" : "attachment"}; filename="${safe}.pdf"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },

@@ -412,8 +412,9 @@
   .steptop{display:none}
   #quizWrap [hidden]{display:none!important}
   body.inSteps > header.hero, body.inSteps > section.blk, body.inSteps > #how-to-use{display:none}
-  body.inSteps .steptop .logo{position:absolute;top:14px;left:22px;width:66px;height:66px;
-    filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.35))}
+  body.inSteps .steptop .logo{position:absolute;top:14px;left:22px;width:66px;height:66px;line-height:0;border-radius:50%}
+  .steptop .logo img{width:100%;height:100%;display:block;filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.35))}
+  .steptop .logo:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
   body.inSteps .home-link{display:none}
   body.inSteps .steptop{display:block;position:relative;height:96px;border-bottom:1px solid rgba(255,255,255,.06);
     background:linear-gradient(180deg,rgba(17,27,43,.55),rgba(6,10,18,0))}
@@ -583,7 +584,7 @@
   .line:hover{border-color:var(--gold)} .line:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   .line.sel{background:var(--gold);border-color:var(--gold);color:#0b1322;font-weight:600} .line.sel i{color:#0b1322}
   .pick .q{margin-bottom:16px} .pick .hint{margin:-10px 0 16px}
-  #quizWrap .promise{margin:-6px 0 24px;font-size:15px;line-height:1.5;color:var(--gold-soft)}
+  #quizWrap .promise{margin:8px 0 18px;font-size:15px;line-height:1.5;color:var(--gold-soft)}
   .mail{display:block;width:72px;height:54px;color:var(--gold);margin:26px 0 0}
   #s-done .say{font-size:20px;line-height:1.5;margin:0 0 14px} #s-done .say b{color:var(--gold-soft)}
   #s-done .soon{font-size:18px;font-weight:600;margin:22px 0;padding:16px 18px;border-radius:16px;background:#111a2b;border:1px solid rgba(255,255,255,.2)}
@@ -780,7 +781,7 @@ source: Client
 </section>
 
 <!-- ══════════ STEP TOP (4 step form) ══════════ -->
-<div class="steptop"><img class="logo" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="66" height="66"></div>
+<div class="steptop"><a class="logo" href="/" aria-label="Gray Yachts home"><img src="/sell/img/logo-gy.png?v=3" alt="" width="66" height="66"></a></div>
 
 <!-- ══════════ 4 STEP FORM ══════════ -->
 <div id="quizWrap">
@@ -878,6 +879,7 @@ source: Client
     <section class="screen" id="s-gate" aria-labelledby="gateTitle">
       <button class="back on" type="button" id="back2"><span aria-hidden="true">←</span> Back</button>
       <h2 class="q" id="gateTitle" tabindex="-1">Where should I send it?</h2>
+      <p class="promise" id="promise">We promise not to spam you or add you to an endless newsletter.</p>
       <div class="summary ph-no-capture" id="summary"></div>
       <form id="form" class="ph-no-capture" novalidate>
         <div class="field" id="f-name">
@@ -890,7 +892,6 @@ source: Client
           <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required aria-describedby="e-email">
           <div class="err" role="alert" id="e-email">Please enter a valid email address.</div>
         </div>
-      <p class="promise" id="promise">We promise not to spam you or add you to an endless newsletter.</p>
         <div class="field" id="f-phone">
           <label for="phone">Phone <span class="req">*</span></label>
           <input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134" required aria-describedby="e-phone">
@@ -972,8 +973,8 @@ const CONFIG = {
 /* ---------- 4 step form ----------
    Step 1 Your boat (Brand, Model, Year), step 2 Engine hours, step 3 Photos,
    step 4 contact. Answers live in memory and in sessionStorage so Back and a
-   reload keep them. Photos stay in memory only (they are sent with the final
-   submit, as before). The ad tag capture above is unchanged. */
+   reload keep them. Photos are kept for this tab in the visitor's own browser
+   (see "photos kept for this tab") and are still only sent with the final submit. The ad tag capture above is unchanged. */
 const STEPS = ['s-boat', 's-price', 's-when', 's-hours', 's-photos', 's-gate'];
 /* What a visitor counts as a step: the boat, a few taps, photos, contact. */
 const STEP_NO = [1, 2, 2, 2, 3, 4];
@@ -1231,7 +1232,7 @@ function saveDraft(){
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({started:true, step, fields}));
   }catch(e){ /* storage blocked: answers still live in the page */ }
 }
-function clearDraft(){ try{ sessionStorage.removeItem(DRAFT_KEY); }catch(e){} }
+function clearDraft(){ try{ sessionStorage.removeItem(DRAFT_KEY); }catch(e){} forgetPhotos(); }
 function readDraft(){
   try{ const d=JSON.parse(sessionStorage.getItem(DRAFT_KEY)||'null'); return d && d.started ? d : null; }
   catch(e){ return null; }
@@ -1403,7 +1404,7 @@ function renderShots(){
     del.type = 'button';
     del.setAttribute('aria-label', 'Remove photo ' + (i+1));
     del.textContent = '\u00d7';
-    del.onclick = () => { shots.splice(i,1); renderShots(); shotErr(''); };
+    del.onclick = () => { shots.splice(i,1); savePhotos(); renderShots(); shotErr(''); };
     cell.append(img, del);
     wrap.appendChild(cell);
   });
@@ -1451,6 +1452,7 @@ function isHeic(file){
 async function addFiles(list){
   const files = Array.from(list || []);
   if(!files.length) return;
+  if(photosPending){ $('shotBusy').hidden=false; await photosReady; $('shotBusy').hidden=true; }   /* restored photos come first and count toward the limit */
   shotErr('');
 
   if(shots.length >= MAX_SHOTS){ shotErr('That is the maximum of ' + MAX_SHOTS + ' photos.'); return; }
@@ -1474,6 +1476,7 @@ async function addFiles(list){
       const out = await shrink(f);
       /* Name the attachment by position so the inbox reads in order. */
       shots.push({ filename: 'yacht-' + (shots.length+1) + '.jpg', ...out });
+      savePhotos();
     }catch{
       problems.push(heic
         ? 'This browser can’t read HEIC photos. On iPhone, choose “Most Compatible” or upload from Photos.'
@@ -1501,6 +1504,144 @@ function wireDropZone(dropId, inputId){
   zone.addEventListener('drop', e => { addFiles(e.dataTransfer && e.dataTransfer.files); });
 }
 wireDropZone('drop', 'photos');
+
+/* ---------- photos kept for this tab ----------
+   The shrunk photos (never the originals) are also written to IndexedDB in the
+   visitor's own browser, so leaving /sell or reloading does not lose them.
+   Nothing here uploads. sessionStorage holds a random draft id and the photo
+   order, so only this tab's draft can find them. They are deleted when removed,
+   when the form is sent, and after 24 hours if no open tab is using them.
+
+   A duplicated tab starts with a copy of sessionStorage. The first tab holds a
+   Web Lock on the draft id, so the copy sees that, takes a new id and stores
+   its own photos. Without any of these browser features, or when storage is
+   blocked or full, photos stay in memory only and the form works the same. */
+const KEPT = 'gy_sell_photos', KEPT_MS = 24*60*60*1000, KEPT_WAIT = 3000;
+const keptOk = (()=>{ try{ return !!(navigator.locks && window.indexedDB && crypto.randomUUID && window.sessionStorage); }catch(e){ return false; } })();
+let keptId=null, keptMine=false, keptRelease=null, keptDb=null;
+let photosReady=Promise.resolve(), photosPending=false;
+
+function keptStore(mode, use){   /* resolves true once the work is queued, false if storage failed */
+  if(!keptOk) return Promise.resolve(false);
+  keptDb = keptDb || new Promise((resolve, reject) => {
+    const req=indexedDB.open(KEPT,1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('photos');
+    req.onsuccess=()=>{ req.result.onclose=()=>{ keptDb=null; }; resolve(req.result); };
+    req.onerror=()=>reject(req.error);
+  });
+  return keptDb.then(db=>{ use(db.transaction('photos',mode).objectStore('photos')); return true; })
+    .catch(()=>{ keptDb=null; return false; });
+}
+const keptRange = id => IDBKeyRange.bound([id],[id,[]]);   /* keys are [draft id, time added, photo id] */
+function dropKept(id){ return keptStore('readwrite', s=>{ s.delete(keptRange(id)); }); }
+function readKept(){
+  try{ const k=JSON.parse(sessionStorage.getItem(KEPT)||'null'); return k && typeof k.id==='string' && Array.isArray(k.photos) ? k : null; }
+  catch(e){ return null; }
+}
+
+function claimKept(fresh){
+  if(fresh){ keptId=crypto.randomUUID(); keptMine=true; }   /* a new random id is ours already; the lock tells later copies */
+  const my=keptId, ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),1000);
+  navigator.locks.request(KEPT+':'+my, {signal:ctl.signal}, ()=>{
+    clearTimeout(timer);
+    if(my!==keptId) return dropKept(my);   /* sent or emptied while waiting */
+    keptMine=true;
+    syncKept();
+    return new Promise(done=>{ keptRelease=done; });
+  }).catch(e=>{
+    clearTimeout(timer);
+    if(my!==keptId || keptMine || !e || e.name!=='AbortError') return;
+    claimKept(true); savePhotos();   /* another tab has this draft: keep our own copy */
+  });
+}
+/* Make storage match the photos on screen: add what is new, delete what is gone. */
+function syncKept(){
+  const my=keptId;
+  if(!keptMine) return;
+  /* one write per photo, so a full disk costs one photo and not all of them */
+  for(const sh of shots) if(sh.kept!==my){
+    sh.kept=my;
+    keptStore('readwrite', s=>{
+      s.transaction.onabort=()=>{ sh.kept=null; };
+      s.put({filename:sh.filename, b64:sh.b64}, [my,sh.at,sh.key]);
+      if(s.transaction.commit) s.transaction.commit();   /* do not wait: they may leave right now */
+    }).then(ok=>{ if(!ok) sh.kept=null; });
+  }
+  keptStore('readwrite', s=>{
+    const req=s.getAllKeys(keptRange(my));
+    req.onsuccess=()=>{
+      if(my!==keptId) return;
+      const now=new Set(shots.map(sh=>sh.key));
+      req.result.forEach(k=>{ if(!now.has(k[2])) s.delete(k); });
+    };
+  });
+}
+function savePhotos(){
+  if(!keptOk || !started) return;
+  if(!shots.length){ forgetPhotos(); return; }
+  for(const sh of shots) if(!sh.key){ sh.key=crypto.randomUUID(); sh.at=Date.now(); }
+  if(!keptId) claimKept(true);
+  try{ sessionStorage.setItem(KEPT, JSON.stringify({id:keptId, photos:shots.map(sh=>[sh.at,sh.key])})); }
+  catch(e){ forgetPhotos(); return; }
+  syncKept();
+}
+function forgetPhotos(){
+  const my=keptId, mine=keptMine;
+  try{ sessionStorage.removeItem(KEPT); }catch(e){}
+  const release=keptRelease;
+  keptId=null; keptMine=false; keptRelease=null;
+  if(mine) dropKept(my).then(()=>{ if(release) release(); });
+}
+/* Put this tab's photos back. Gives up after a few seconds so slow storage never holds up the form. */
+function restorePhotos(){
+  const k=readKept();
+  if(!keptOk || !k || !k.photos.length) return;
+  photosPending=true;
+  photosReady=new Promise(resolve=>{
+    setTimeout(()=>resolve(null), KEPT_WAIT);
+    const found=[];
+    keptStore('readonly', s=>{
+      k.photos.forEach(([at,key],i)=>{ s.get([k.id,at,key]).onsuccess=e=>{
+        const p=e.target.result;
+        if(p && typeof p.b64==='string') found[i]={ filename:p.filename, preview:'data:image/jpeg;base64,'+p.b64, b64:p.b64, at, key, kept:k.id };
+      }; });
+      s.transaction.oncomplete=()=>resolve(found.filter(Boolean));
+      s.transaction.onabort=()=>resolve(null);
+    }).then(ok=>{ if(!ok) resolve(null); });
+  }).then(found=>{
+    photosPending=false;
+    if(!found) return;
+    shots.push(...found);
+    keptId=k.id; claimKept(); savePhotos();
+    renderShots();
+    if(STEPS[step]==='s-gate') renderSummary();
+  });
+}
+/* Photos left by a closed tab: gone after 24 hours, the next time /sell opens. */
+async function purgeKept(){
+  if(!keptOk) return;
+  try{
+    const held=(await navigator.locks.query()).held.map(l=>l.name), own=readKept();
+    await keptStore('readwrite', s=>{
+      const req=s.getAllKeys();
+      req.onsuccess=()=>{
+        const newest=new Map();
+        req.result.forEach(([id,at])=>newest.set(id, Math.max(at, newest.get(id)||0)));
+        newest.forEach((at,id)=>{
+          if(Math.abs(Date.now()-at)<KEPT_MS || id===keptId || (own && id===own.id) || held.includes(KEPT+':'+id)) return;
+          s.delete(keptRange(id));
+        });
+      };
+    });
+  }catch(e){ /* storage blocked: nothing was kept */ }
+}
+/* The browser may freeze this page for Back. Let go of the lock, take it again on return. */
+window.addEventListener('pagehide', ()=>{ keptMine=false; if(keptRelease){ keptRelease(); keptRelease=null; } });
+window.addEventListener('pageshow', e=>{
+  if(!e.persisted || !keptId) return;
+  if(!readDraft()){ keptId=null; return; }   /* sent from another view of this tab */
+  claimKept(); savePhotos();
+});
 
 
 /* ---------- submit ---------- */
@@ -1598,8 +1739,9 @@ $('form').addEventListener('submit', async e=>{
   const btn=$('submit');
   if(btn.disabled) return;   /* double submit protection */
   btn.disabled=true;
-  btn.textContent = shots.length ? 'Uploading photos…' : 'Sending…';
+  btn.textContent = shots.length || photosPending ? 'Uploading photos…' : 'Sending…';
   $('e-form').classList.remove('on');
+  await photosReady;   /* never send without photos that are still being put back */
   /* Rebuild the boat text and hours from the boxes at send time, so a seller
      who went Back and edited still sends what the boxes show. */
   const boat=syncBoat();
@@ -1663,9 +1805,10 @@ $('yr').textContent=new Date().getFullYear();
   const d=readDraft();
   const at=history.state && typeof history.state.gyStep==='number' ? history.state.gyStep : null;
   if(at===null) history.replaceState({gyStep:-1}, '');
-  if(!d){ if(at>=0 && at!==null) history.go(-(at+1)); return; }
+  if(!d){ forgetPhotos(); if(at>=0 && at!==null) history.go(-(at+1)); return; }
   const f=d.fields||{};
   for(const id of Object.keys(DRAFT_FIELDS)) if(typeof f[id]==='string') $(id).value=f[id];
+  restorePhotos();
   if(d.started){
     started=true;
     step=Math.min(STEPS.length-1, at!==null ? at : Number(d.step)||0);
@@ -1674,6 +1817,7 @@ $('yr').textContent=new Date().getFullYear();
     renderStep(false);
   }
 })();
+purgeKept();
 for(const id of ['fname','email','phone','location']) $(id).addEventListener('input', saveDraft);
 if(!CONFIG.LEAD_ENDPOINT) $('setup').style.display='block';
 if(usingSamples && REVIEWS.length){   /* only warn when sample cards actually render */

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import type { AgreementLine } from "@/lib/portal/records";
 
 /** The boat's agreements, each with the one thing the client can do with it. */
@@ -22,9 +23,14 @@ export function AgreementList({ lines }: { lines: AgreementLine[] }) {
               </form>
             )}
             {line.documentIds.map((id) => (
-              <a key={id} href={`/portal/contracts/${line.id}/signed-pdf?doc=${id}`} className={quiet}>
-                Download signed PDF
-              </a>
+              <Fragment key={id}>
+                <a href={`/portal/contracts/${line.id}/signed-pdf?doc=${id}&view=1`} target="_blank" rel="noopener" className={quiet}>
+                  View signed PDF
+                </a>
+                <a href={`/portal/contracts/${line.id}/signed-pdf?doc=${id}`} className={quiet}>
+                  Download signed PDF
+                </a>
+              </Fragment>
             ))}
             <Link href="/portal/contracts" className={quiet}>
               Open Contracts

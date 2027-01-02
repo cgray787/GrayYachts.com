@@ -20,6 +20,15 @@ export function vesselPhotos(documents: ClientDocument[]): ClientDocument[] {
   return documents.filter((doc) => doc.folder === "marketing_assets" && isPhoto(doc));
 }
 
+/**
+ * The boat's picture inside the portal: Gray Yachts' own, then the public
+ * listing's, and only then one the client sent.
+ */
+export function coverPhoto(documents: ClientDocument[], listingPhoto: string | null = null): string | null {
+  const photos = vesselPhotos(documents);
+  return photos.find((doc) => doc.source !== "client_upload")?.downloadUrl ?? listingPhoto ?? photos[0]?.downloadUrl ?? null;
+}
+
 export function allDocuments(folders: FolderGroup[]): ClientDocument[] {
   return folders.flatMap((group) => group.documents).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
@@ -58,7 +67,7 @@ export interface YachtCard {
   photoUrl: string | null;
 }
 
-export function yachtCard(vessel: ClientVessel, documents: ClientDocument[] | null, index: number): YachtCard {
+export function yachtCard(vessel: ClientVessel, documents: ClientDocument[] | null, index: number, listingPhoto: string | null = null): YachtCard {
   return {
     id: vessel.id,
     name: vessel.name,
@@ -66,7 +75,7 @@ export function yachtCard(vessel: ClientVessel, documents: ClientDocument[] | nu
     badge: statusLabel(vessel.status),
     badgeColor: BADGE_COLORS[vessel.status ?? ""] ?? "bg-emerald-400/15 text-emerald-400",
     gradient: GRADIENTS[index % GRADIENTS.length],
-    photoUrl: vesselPhotos(documents ?? [])[0]?.downloadUrl ?? null,
+    photoUrl: coverPhoto(documents ?? [], listingPhoto),
   };
 }
 
