@@ -78,9 +78,9 @@ beforeEach(() => {
   vi.mocked(photoBucket).mockResolvedValue({ put } as never);
   ns = fakeLimiterNamespace();
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: { RATE_LIMITER: ns } } as never);
-  // No mailer in tests: a request that reaches the mailer check (500
-  // mailer_unconfigured) has therefore passed validation AND the limiter,
-  // without any email or storage side effect.
+  // No mailer, database or alert in tests: with a broken bucket too, a request
+  // that gets 502 not_saved has passed validation AND the limiter, without any
+  // email or storage side effect.
   resetGmailTokenCache();
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "");
@@ -101,6 +101,7 @@ function configureGmail() {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
   vi.stubEnv("GY_OWNER_EMAIL", "on");
+  vi.stubEnv("LEAD_SAVE_FAILURE_ALERT", "on");
 }
 
 it("rejects bad JSON and honeypot submissions before touching the limiter", async () => {
@@ -110,23 +111,27 @@ it("rejects bad JSON and honeypot submissions before touching the limiter", asyn
   expect(ns.fetches).toBe(0);
 });
 
+// With a working bucket, a lead with no database and no mailer is now kept by
+// its backup and answers 200, so these two break the bucket to keep the marker.
 it(`allows ${VALUATION_LIMIT.limit} leads per IP per window and answers the next with 429 before any side effect`, async () => {
+  vi.mocked(photoBucket).mockRejectedValue(new Error("no bucket"));
   for (let i = 1; i <= VALUATION_LIMIT.limit; i++) {
     const res = await post(lead, { "cf-connecting-ip": "203.0.113.7" });
-    expect(await res.json(), `lead ${i}`).toMatchObject({ ok: false, error: "mailer_unconfigured" });
+    expect(await res.json(), `lead ${i}`).toMatchObject({ ok: false, error: "not_saved" });
   }
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.7" });
   expect(res.status).toBe(429);
   expect(res.headers.get("Retry-After")).toMatch(/^\d+$/);
   expect(await res.json()).toMatchObject({ ok: false, code: "rate_limited", error: expect.stringContaining("try again later") });
   // Another visitor is unaffected.
-  expect(await (await post(lead, { "cf-connecting-ip": "203.0.113.8" })).json()).toMatchObject({ error: "mailer_unconfigured" });
+  expect(await (await post(lead, { "cf-connecting-ip": "203.0.113.8" })).json()).toMatchObject({ error: "not_saved" });
 });
 
 it("fails open when the limiter binding is absent instead of blocking sellers", async () => {
   vi.mocked(getCloudflareContext).mockResolvedValue({ env: {} } as never);
+  vi.mocked(photoBucket).mockRejectedValue(new Error("no bucket"));
   for (let i = 0; i <= VALUATION_LIMIT.limit; i++) {
-    expect(await (await post(lead)).json()).toMatchObject({ error: "mailer_unconfigured" });
+    expect(await (await post(lead)).json()).toMatchObject({ error: "not_saved" });
   }
 });
 
@@ -150,7 +155,7 @@ it("defaults the lead notification recipient to connor@grayyachts.com", async ()
 
 // Connor's one-email rule (2026-12-12): sendOwnerMail is suppressed unless
 // GY_OWNER_EMAIL=on. These bind Gmail secrets (so the route gets past the
-// mailer_unconfigured check) but deliberately skip configureGmail()'s switch.
+// credentials check) but deliberately skip configureGmail()'s switch.
 it("still returns ok with the lead_id when the owner email is suppressed", async () => {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
@@ -167,17 +172,19 @@ it("still returns ok with the lead_id when the owner email is suppressed", async
   expect(fetchSpy).not.toHaveBeenCalled(); // no Gmail call at all
 });
 
-it("still returns ok:true (no lead_id) when the owner email is suppressed and storage is unconfigured", async () => {
+it("still returns ok:true (no lead_id), and alerts once, when the owner email is suppressed and storage is unconfigured", async () => {
+  vi.stubEnv("LEAD_SAVE_FAILURE_ALERT", "on");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "test-client-id");
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
-  const fetchSpy = vi.spyOn(global, "fetch");
+  const fetchSpy = stubGmail();
 
   const res = await post(lead, { "cf-connecting-ip": "203.0.113.91" });
 
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({ ok: true, lead_id: null });
-  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(sends(fetchSpy)).toHaveLength(1);
+  expect(sentMime(fetchSpy)).toContain("To: connor@grayyachts.com");
 });
 
 it("does not forward to the sell engine when storage is unconfigured", async () => {
@@ -502,6 +509,9 @@ function gmailConfigured() {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "refresh-token");
   vi.stubEnv("GY_OWNER_EMAIL", "");
+  // An unsaved or unreleased lead alerts on its own switch.
+  vi.stubEnv("LEAD_SAVE_FAILURE_ALERT", "on");
+  return stubGmail();
 }
 
 it("keeps a backup copy, photos included, when the database insert fails", async () => {
@@ -519,7 +529,7 @@ it("keeps a backup copy, photos included, when the database insert fails", async
 });
 
 it("tells the seller it failed when neither the database, the backup nor the email kept the lead", async () => {
-  gmailConfigured();
+  gmailConfigured().mockImplementation((async () => new Response("no", { status: 500 })) as unknown as typeof fetch);
   vi.mocked(storageConfigured).mockReturnValue(true);
   vi.mocked(insertLead).mockRejectedValue(new Error("timeout"));
   vi.mocked(photoBucket).mockRejectedValue(new Error("R2 unavailable"));

@@ -12,8 +12,15 @@ import {
 } from "@/lib/valuation-store";
 import { insertWebsiteQuestion } from "@/lib/website-questions-store";
 import { forwardToSellEngine } from "@/lib/sell-engine-forward";
-import { fromNameOf, gmailCredsFromEnv, sendOwnerMail, OWNER_ADDRESS } from "@/lib/gmail-send";
-import { saveLeadBackup } from "@/lib/valuation-backup";
+import {
+  fromNameOf,
+  gmailCredsFromEnv,
+  isSingleAddress,
+  leadSaveFailureAlertEnabled,
+  sendOwnerMail,
+  OWNER_ADDRESS,
+} from "@/lib/gmail-send";
+import { safeErrorName, saveLeadBackup, withTimeout } from "@/lib/valuation-backup";
 import { signalNewLead } from "@/lib/valuation-signal";
 import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
 
@@ -30,10 +37,19 @@ export const dynamic = "force-dynamic";
  * Sends from the connor@grayyachts.com Gmail login (src/lib/gmail-send.ts),
  * which is also the only address it will deliver to. LEAD_FROM still sets the
  * display name; the address itself is no longer configurable.
+ *
+ * A lead the database did not save, or did not release to the auto-reply, is
+ * backed up to R2 (src/lib/valuation-backup.ts). One alert can go out as well,
+ * but only with LEAD_SAVE_FAILURE_ALERT=on, which needs Connor's yes. With no
+ * backup and no alert the seller is asked to try again, and a lead left on hold
+ * is released later by the hourly check.
  */
 
 const LEAD_TO = process.env.LEAD_TO || OWNER_ADDRESS;
 const LEAD_FROM_NAME = fromNameOf(process.env.LEAD_FROM);
+/** The seller is waiting on this one; the hourly restore keeps the longer default. */
+const INSERT_TIMEOUT_MS = 8_000;
+const ALERT_TIMEOUT_MS = 20_000;
 
 /** Fields the quiz collects, in the order they are worth reading. */
 const ORDER = [
@@ -55,7 +71,7 @@ function afterResponse(task: () => Promise<unknown>) {
     try {
       await task();
     } catch (err) {
-      console.error("[valuation] follow-up failed", err instanceof Error ? err.name : "unknown error");
+      console.error("[valuation] follow-up failed", errorLabel(err));
     }
   };
   try {
@@ -72,6 +88,13 @@ function esc(v: unknown) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+/** Standard error name and status only: anything else can quote what the seller typed. */
+function errorLabel(err: unknown) {
+  const status = (err as { status?: unknown } | null)?.status;
+  const name = safeErrorName(err);
+  return typeof status === "number" ? `${name} ${status}` : name;
 }
 
 export async function POST(req: Request) {
@@ -125,16 +148,6 @@ export async function POST(req: Request) {
   const rl = await rateLimited(clientIp(req), VALUATION_LIMIT);
   if (rl.limited) return rateLimitResponse(rl);
 
-  const creds = gmailCredsFromEnv(process.env);
-  if (!creds) {
-    // Fail loudly rather than swallowing a lead we cannot deliver.
-    console.error("[valuation] Gmail credentials are not set — lead not delivered");
-    return NextResponse.json(
-      { ok: false, error: "mailer_unconfigured" },
-      { status: 500 },
-    );
-  }
-
   const vessel =
     String(body.year_make_model ?? body.brand ?? "vessel").trim() || "vessel";
 
@@ -177,13 +190,20 @@ export async function POST(req: Request) {
   const chosenId = crypto.randomUUID();
   let leadId: string | null = null;
   let released = false;
+  // The database answered and would not take this lead as it is.
+  let refused = false;
+  // Before the save, so a backup carries the consent even with no database set up.
+  Object.assign(attributionMap, contactConsent(body));
   if (storageConfigured()) {
     try {
       const answerMap: Record<string, string> = {};
       for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) answerMap[k] = String(body[k]);
-      Object.assign(attributionMap, contactConsent(body));
       const parsed = buildPriceGoal(body);
-      leadId = await insertLead({ id: chosenId, name, email, phone, answers: answerMap, attribution: attributionMap, parsed });
+      leadId = await insertLead(
+        { id: chosenId, name, email, phone, answers: answerMap, attribution: attributionMap, parsed },
+        INSERT_TIMEOUT_MS,
+      );
+      refused = !leadId;
       if (leadId) {
         const stored: StoredPhoto[] = [];
         for (const [i, a] of attachments.entries()) {
@@ -207,12 +227,12 @@ export async function POST(req: Request) {
               consent: faqConsent(body, "sell_quiz"),
             });
           } catch (err) {
-            console.error("[valuation] website question insert failed unexpectedly", err);
+            console.error("[valuation] website question insert failed unexpectedly", errorLabel(err));
           }
         }
       }
     } catch (err) {
-      console.error("[valuation] storage failed (email still goes out)", err);
+      console.error("[valuation] storage failed (email still goes out)", errorLabel(err));
     }
   } else {
     console.error("[valuation] storage not configured — lead will not reach the auto-reply queue");
@@ -233,7 +253,22 @@ export async function POST(req: Request) {
         parsed: buildPriceGoal(body),
         photos: attachments,
       });
-  const kept = Boolean(leadId) || backedUp;
+
+  /** Success only when the lead is in the queue, or something else kept all of it. */
+  const answerSeller = (alerted: boolean) => {
+    if (released || backedUp || alerted) return NextResponse.json({ ok: true, lead_id: leadId });
+    console.error(
+      leadId
+        ? "[valuation] LEAD STILL ON HOLD: not released, no backup, no alert. The hourly check will try to release it. Lead"
+        : "[valuation] LEAD NOT SAVED: no confirmed database row, no backup, no alert. Lead",
+      leadId ?? chosenId,
+    );
+    return NextResponse.json({ ok: false, error: "not_saved" }, { status: 502 });
+  };
+
+  const creds = gmailCredsFromEnv(process.env);
+  if (!creds) console.error("[valuation] Gmail credentials are not set — no email sent");
+  if (!creds || (!released && !leadSaveFailureAlertEnabled(process.env))) return answerSeller(false);
 
   const answers = ORDER.filter(([k]) => body[k])
     .map(([k, label]) => `<tr><td style="padding:4px 14px 4px 0;color:#8892A5">${label}</td><td style="padding:4px 0;color:#0f172a"><strong>${esc(body[k])}</strong></td></tr>`)
@@ -243,6 +278,18 @@ export async function POST(req: Request) {
     .map((k) => `<tr><td style="padding:2px 14px 2px 0;color:#8892A5">${k}</td><td style="padding:2px 0;color:#475569">${esc(body[k])}</td></tr>`)
     .join("");
 
+  // Shown only in the alert: what happened to the lead, and what is left of it.
+  const problem = leadId
+    ? "This lead is on file in Command Center, but it was NOT confirmed as released to the auto-reply."
+    : "This lead was NOT confirmed as saved in Command Center.";
+  const backupState = !backedUp
+    ? `No private backup was confirmed. Keep this email.${leadId ? " The hourly check will also try to release this lead." : ""}`
+    : refused
+      ? "A private backup is queued for automatic restoration (valuation-leads/ in website storage). The database refused this lead, so if it still does, the backup moves to valuation-leads-refused/ for you to handle."
+      : "A private backup is queued for automatic restoration (valuation-leads/ in website storage).";
+  // The alert drops a Reply-To that could stop it: non-ASCII fails MIME encoding.
+  const alertReplyTo = /^[\x21-\x7E]+$/.test(email) && isSingleAddress(email) ? email : undefined;
+
   const html = `
   <div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px">
     <p style="font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#C9A96E;margin:0 0 6px">
@@ -250,6 +297,13 @@ export async function POST(req: Request) {
     </p>
     <h2 style="margin:0 0 4px;font-size:22px;color:#0f172a">${esc(name)}</h2>
     <p style="margin:0 0 18px;color:#475569">${esc(vessel)}</p>
+    ${
+      released
+        ? ""
+        : `<p style="margin:0 0 18px;padding:12px;border:2px solid #ef4444;font-size:14px;color:#0f172a">
+             <strong>${problem}</strong><br>${backupState}
+           </p>`
+    }
 
     <p style="margin:0 0 18px">
       <a href="mailto:${esc(email)}" style="color:#0f172a">${esc(email)}</a><br>
@@ -280,46 +334,76 @@ export async function POST(req: Request) {
         : ""
     }
 
-    <p style="margin:24px 0"><a href="https://command.graycapital.org/valuation-leads" style="display:inline-block;background:#203342;color:white;padding:14px 20px;border-radius:4px;text-decoration:none">Open Seller Inquries</a></p>
+    ${
+      released || leadId
+        ? `<p style="margin:24px 0"><a href="https://command.graycapital.org/valuation-leads" style="display:inline-block;background:#203342;color:white;padding:14px 20px;border-radius:4px;text-decoration:none">Open Seller Inquries</a></p>`
+        : ""
+    }
     <p style="margin-top:24px;font-size:12px;color:#8892A5">
-      Reply to this email to answer ${esc(name.split(" ")[0] || "them")} directly.
+      ${
+        !released && !alertReplyTo
+          ? "Replying to this email will not reach the seller. Use the contact details above."
+          : `Reply to this email to answer ${esc(name.split(" ")[0] || "them")} directly.`
+      }
     </p>
   </div>`;
+
+  const mail = {
+    fromName: LEAD_FROM_NAME,
+    to: LEAD_TO,
+    replyTo: email,
+    subject: `New valuation request — ${name} (${vessel})`,
+    html,
+    ...(attachments.length
+      ? {
+          attachments: attachments.map((a) => ({
+            filename: a.filename,
+            contentType: "image/jpeg",
+            base64: a.content,
+          })),
+        }
+      : {}),
+  };
+
+  if (!released) {
+    // Has its own switch, checked above and again in sendOwnerMail. It replaces
+    // the normal owner email, so a failed submission never produces two.
+    let alerted = false;
+    try {
+      const sent = await withTimeout(
+        sendOwnerMail(
+          creds,
+          {
+            ...mail,
+            to: OWNER_ADDRESS,
+            replyTo: alertReplyTo,
+            subject: `${leadId ? "NOT RELEASED to auto-reply" : "NOT SAVED to Command Center"}: ${mail.subject}`,
+          },
+          undefined,
+          undefined,
+          { lostLeadAlert: true },
+        ),
+        ALERT_TIMEOUT_MS,
+      );
+      // Gmail can answer 2xx without a message id: not proof it was sent.
+      alerted = typeof sent.id === "string" && Boolean(sent.id.trim()) && sent.id !== "suppressed";
+      if (!alerted) console.error("[valuation] lost-lead alert not confirmed");
+    } catch (err) {
+      console.error("[valuation] lost-lead alert failed", errorLabel(err));
+    }
+    return answerSeller(alerted);
+  }
 
   /* Gmail has no idempotency key, so the `valuation-alert-${leadId}` guard
      that deduplicated Resend retries is gone. A retried request can therefore
      deliver a second copy of the same alert — a duplicate in Connor's inbox is
      an acceptable trade for a lost lead. */
   try {
-    const sent = await sendOwnerMail(creds, {
-      fromName: LEAD_FROM_NAME,
-      to: LEAD_TO,
-      replyTo: email,
-      subject: `New valuation request — ${name} (${vessel})`,
-      html,
-      ...(attachments.length
-        ? {
-            attachments: attachments.map((a) => ({
-              filename: a.filename,
-              contentType: "image/jpeg",
-              base64: a.content,
-            })),
-          }
-        : {}),
-    });
-    // A suppressed email is not a copy of the lead: if nothing kept it, say so
-    // instead of thanking the seller for a request nobody will see.
-    if (!kept && sent.id === "suppressed") {
-      return NextResponse.json({ ok: false, error: "not_saved" }, { status: 502 });
-    }
+    await sendOwnerMail(creds, mail);
   } catch (err) {
-    // The message is already redacted by sendOwnerMail and carries the status.
-    console.error("[valuation] gmail send failed", err instanceof Error ? err.message : "");
-    return NextResponse.json(
-      kept ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" },
-      { status: kept ? 200 : 502 },
-    );
+    // The lead is saved and released, so a mail failure is not the seller's problem.
+    console.error("[valuation] gmail send failed", errorLabel(err));
   }
 
-  return NextResponse.json({ ok: true, lead_id: leadId });
+  return answerSeller(false);
 }

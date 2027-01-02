@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { photoBucket } from "@/lib/yacht-photo-store";
+import { BACKUP_PREFIX, REFUSED_PREFIX } from "@/lib/valuation-backup";
 
 export const dynamic = "force-dynamic";
 
@@ -33,9 +34,10 @@ function validatePhotoKey(segments: string[]): string | null {
   }
   const key = cleaned.join("/");
   const lowerKey = key.toLowerCase();
-  // Never allow public reads from private inquiry records or view-count
-  // metrics stored in the same R2 bucket.
+  // Never allow public reads from private inquiry records, lead backups or
+  // view-count metrics stored in the same R2 bucket.
   if (lowerKey.startsWith("inquiries/") || lowerKey.startsWith("metrics/")) return null;
+  if ([BACKUP_PREFIX, REFUSED_PREFIX].some((prefix) => `${lowerKey}/`.startsWith(prefix))) return null;
   return key;
 }
 
