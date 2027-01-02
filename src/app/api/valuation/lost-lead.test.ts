@@ -1,4 +1,5 @@
-// SE-210: Connor is told when a /sell lead was not saved or not released.
+// SE-210: what happens when a /sell lead was not saved or not released. The alert
+// to Connor has its own switch, on in this file unless a test says otherwise.
 // The real valuation store, backup store and Gmail sender run here; only fetch
 // and the Cloudflare bindings are fake, so nothing touches the network.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +51,7 @@ beforeEach(() => {
   vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("GMAIL_REFRESH_TOKEN_GRAYYACHTS", "test-refresh-token");
   vi.stubEnv("GY_OWNER_EMAIL", "");
+  vi.stubEnv("LEAD_SAVE_FAILURE_ALERT", "on");
   logs = [];
   for (const level of ["log", "error", "warn"] as const) {
     vi.spyOn(console, level).mockImplementation((...args) => { logs.push(args.map(String).join(" ")); });
@@ -213,6 +215,70 @@ describe("saved but not released", () => {
   });
 });
 
+const OFF = [["missing", undefined], ["off", "off"], ["empty", ""], ["invalid: true", "true"], ["invalid: ON", "ON"], ["invalid: padded", " on "]] as const;
+const notSaved = () => { insert = async () => new Response(lead.email, { status: 500 }); };
+const notReleased = () => { attach = async () => new Response(lead.email, { status: 500 }); };
+const noBackup = () => { put.mockRejectedValue(new Error(`R2 down ${lead.email}`)); };
+
+async function expectRetry(res: Response) {
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ ok: false, error: "not_saved" });
+  expectNothingPrivateLogged();
+}
+
+describe.each(OFF)("failure alert switch %s", (_label, value) => {
+  // GY_OWNER_EMAIL=on must not turn it on either.
+  beforeEach(() => {
+    vi.stubEnv("LEAD_SAVE_FAILURE_ALERT", value);
+    vi.stubEnv("GY_OWNER_EMAIL", "on");
+  });
+  afterEach(() => expect(googleCalls()).toHaveLength(0));
+
+  it.each([["not saved", notSaved], ["not released", notReleased]])("%s, backed up: success, no alert", async (_case, fail) => {
+    fail();
+    expect((await post()).status).toBe(200);
+    expect(puts).toHaveLength(1);
+    expectNothingPrivateLogged();
+  });
+
+  it("not saved, no backup: retry error and a log with only the lead id", async () => {
+    notSaved();
+    noBackup();
+    await expectRetry(await post());
+    expect(logs.join("\n")).toMatch(/LEAD NOT SAVED: .* Lead [0-9a-f-]{36}$/m);
+  });
+
+  it("still on hold, no backup: retry error and a log with only the lead id", async () => {
+    notReleased();
+    noBackup();
+    await expectRetry(await post());
+    expect(logs.join("\n")).toMatch(new RegExp(`LEAD STILL ON HOLD: .* Lead ${LEAD_ID}$`, "m"));
+  });
+});
+
+it.each(OFF)("a released lead still sends the normal owner email with the failure switch %s", async (_label, value) => {
+  vi.stubEnv("LEAD_SAVE_FAILURE_ALERT", value);
+  vi.stubEnv("GY_OWNER_EMAIL", "on");
+  expect((await post()).status).toBe(200);
+  expect(gmailCalls()).toHaveLength(1);
+  expect(alertHtml()).toContain("new valuation request");
+  expect(alertHtml()).not.toContain("NOT confirmed");
+});
+
+it("ships with the failure alert off", async () => {
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync("wrangler.jsonc", "utf8")).toMatch(/"LEAD_SAVE_FAILURE_ALERT": "off"/);
+});
+
+it("still on hold, backup and alert both fail: retry error, logged", async () => {
+  notReleased();
+  noBackup();
+  gmail = async () => new Response(lead.email, { status: 500 });
+  await expectRetry(await post());
+  expect(gmailCalls()).toHaveLength(1);
+  expect(logs.join("\n")).toContain(`Lead ${LEAD_ID}`);
+});
+
 describe("unchanged paths", () => {
   it("a duplicate the database ignored: no backup, no alert", async () => {
     insert = async () => Response.json([], { status: 201 });
@@ -298,11 +364,11 @@ describe("when Gmail is not configured", () => {
   it.each([
     ["saved", () => Response.json([{ id: LEAD_ID }])],
     ["a duplicate", () => Response.json([])],
-  ])("saves the lead and still reports the error when it was %s", async (_label, reply) => {
+  ])("thanks the seller when the lead was released and %s", async (_label, reply) => {
     insert = async () => reply();
     const res = await post();
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: "mailer_unconfigured" });
+    expect(res.status).toBe(200);
+    expect((await res.json()).ok).toBe(true);
     expect(fetchSpy.mock.calls.some((c: unknown[]) => String(c[0]) === `${DB}/rest/v1/valuation_leads`)).toBe(true);
     expect(put).not.toHaveBeenCalled();
     expect(googleCalls()).toHaveLength(0);
@@ -317,12 +383,17 @@ describe("when Gmail is not configured", () => {
     expect(googleCalls()).toHaveLength(0);
   });
 
-  it("fails when an unsaved lead was not backed up", async () => {
-    insert = async () => new Response("down", { status: 500 });
-    put.mockRejectedValue(new Error("R2 down"));
-    const res = await post();
-    expect(res.status).toBe(500);
-    expect((await res.json()).ok).toBe(false);
+  it.each([["unsaved", notSaved], ["held", notReleased]])("asks for a retry when an %s lead was not backed up", async (_label, fail) => {
+    fail();
+    noBackup();
+    await expectRetry(await post());
+    expect(googleCalls()).toHaveLength(0);
+  });
+
+  it("succeeds when a held lead was backed up", async () => {
+    notReleased();
+    expect((await post()).status).toBe(200);
+    expect(puts).toHaveLength(1);
   });
 });
 

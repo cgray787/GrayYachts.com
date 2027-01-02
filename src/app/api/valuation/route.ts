@@ -16,6 +16,7 @@ import {
   fromNameOf,
   gmailCredsFromEnv,
   isSingleAddress,
+  leadSaveFailureAlertEnabled,
   sendOwnerMail,
   OWNER_ADDRESS,
 } from "@/lib/gmail-send";
@@ -38,8 +39,10 @@ export const dynamic = "force-dynamic";
  * display name; the address itself is no longer configurable.
  *
  * A lead the database did not save, or did not release to the auto-reply, is
- * backed up to R2 (src/lib/valuation-backup.ts) and one alert is sent even
- * though owner email is otherwise off.
+ * backed up to R2 (src/lib/valuation-backup.ts). One alert can go out as well,
+ * but only with LEAD_SAVE_FAILURE_ALERT=on, which needs Connor's yes. With no
+ * backup and no alert the seller is asked to try again, and a lead left on hold
+ * is released later by the hourly check.
  */
 
 const LEAD_TO = process.env.LEAD_TO || OWNER_ADDRESS;
@@ -250,18 +253,22 @@ export async function POST(req: Request) {
         parsed: buildPriceGoal(body),
         photos: attachments,
       });
-  const kept = Boolean(leadId) || backedUp;
+
+  /** Success only when the lead is in the queue, or something else kept all of it. */
+  const answerSeller = (alerted: boolean) => {
+    if (released || backedUp || alerted) return NextResponse.json({ ok: true, lead_id: leadId });
+    console.error(
+      leadId
+        ? "[valuation] LEAD STILL ON HOLD: not released, no backup, no alert. The hourly check will try to release it. Lead"
+        : "[valuation] LEAD NOT SAVED: no confirmed database row, no backup, no alert. Lead",
+      leadId ?? chosenId,
+    );
+    return NextResponse.json({ ok: false, error: "not_saved" }, { status: 502 });
+  };
 
   const creds = gmailCredsFromEnv(process.env);
-  if (!creds) {
-    console.error("[valuation] Gmail credentials are not set — no email sent");
-    // No alert can go out, so only the backup can carry an unreleased lead.
-    if (backedUp) return NextResponse.json({ ok: true, lead_id: leadId });
-    return NextResponse.json(
-      { ok: false, error: "mailer_unconfigured" },
-      { status: 500 },
-    );
-  }
+  if (!creds) console.error("[valuation] Gmail credentials are not set — no email sent");
+  if (!creds || (!released && !leadSaveFailureAlertEnabled(process.env))) return answerSeller(false);
 
   const answers = ORDER.filter(([k]) => body[k])
     .map(([k, label]) => `<tr><td style="padding:4px 14px 4px 0;color:#8892A5">${label}</td><td style="padding:4px 0;color:#0f172a"><strong>${esc(body[k])}</strong></td></tr>`)
@@ -276,7 +283,7 @@ export async function POST(req: Request) {
     ? "This lead is on file in Command Center, but it was NOT confirmed as released to the auto-reply."
     : "This lead was NOT confirmed as saved in Command Center.";
   const backupState = !backedUp
-    ? "No private backup was confirmed. Keep this email."
+    ? `No private backup was confirmed. Keep this email.${leadId ? " The hourly check will also try to release this lead." : ""}`
     : refused
       ? "A private backup is queued for automatic restoration (valuation-leads/ in website storage). The database refused this lead, so if it still does, the backup moves to valuation-leads-refused/ for you to handle."
       : "A private backup is queued for automatic restoration (valuation-leads/ in website storage).";
@@ -359,8 +366,8 @@ export async function POST(req: Request) {
   };
 
   if (!released) {
-    // The one send allowed past the owner-email switch. It replaces the normal
-    // owner email, so a failed submission never produces two.
+    // Has its own switch, checked above and again in sendOwnerMail. It replaces
+    // the normal owner email, so a failed submission never produces two.
     let alerted = false;
     try {
       const sent = await withTimeout(
@@ -384,12 +391,7 @@ export async function POST(req: Request) {
     } catch (err) {
       console.error("[valuation] lost-lead alert failed", errorLabel(err));
     }
-    // If nothing kept the lead, say so instead of thanking the seller for a
-    // request nobody will see.
-    if (!kept && !alerted) {
-      return NextResponse.json({ ok: false, error: "not_saved" }, { status: 502 });
-    }
-    return NextResponse.json({ ok: true, lead_id: leadId });
+    return answerSeller(alerted);
   }
 
   /* Gmail has no idempotency key, so the `valuation-alert-${leadId}` guard
@@ -403,5 +405,5 @@ export async function POST(req: Request) {
     console.error("[valuation] gmail send failed", errorLabel(err));
   }
 
-  return NextResponse.json({ ok: true, lead_id: leadId });
+  return answerSeller(false);
 }

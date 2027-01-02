@@ -510,3 +510,28 @@ describe("owner email suppression (Connor's one-email rule, 2026-12-12)", () => 
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe("lead save failure alert switch", () => {
+  const send = (env: Record<string, unknown>, fetchImpl: typeof fetch) =>
+    sendOwnerMail(creds, basic, fetchImpl, env, { lostLeadAlert: true });
+
+  it.each([undefined, null, "", "off", "true", "1", "ON", " on ", true])("never sends with LEAD_SAVE_FAILURE_ALERT=%j, whatever GY_OWNER_EMAIL says", async (value) => {
+    for (const owner of ["on", "off", undefined]) {
+      const fetchImpl = vi.fn();
+      const env = { LEAD_SAVE_FAILURE_ALERT: value, GY_OWNER_EMAIL: owner };
+      expect(await send(env, fetchImpl as unknown as typeof fetch)).toEqual({ id: "suppressed" });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it("sends with exactly on, without GY_OWNER_EMAIL", async () => {
+    const m = mailer();
+    expect(await send({ LEAD_SAVE_FAILURE_ALERT: "on" }, m.fetchImpl)).toEqual({ id: "gmail-message-1" });
+  });
+
+  it("does not open any other owner mail", async () => {
+    const fetchImpl = vi.fn();
+    expect(await sendOwnerMail(creds, basic, fetchImpl as unknown as typeof fetch, { LEAD_SAVE_FAILURE_ALERT: "on" })).toEqual({ id: "suppressed" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});

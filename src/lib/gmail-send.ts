@@ -87,6 +87,16 @@ export function ownerEmailEnabled(env: GmailEnvLike = process.env): boolean {
 }
 
 /**
+ * The "lead not saved" / "not released" alert from /api/valuation. It is a
+ * failure alert, not a new-lead alert, so Connor's inbox rule does not cover it
+ * and it stays off until he says yes. Only exactly `on` enables it: missing,
+ * "off" or anything else is off.
+ */
+export function leadSaveFailureAlertEnabled(env: GmailEnvLike = process.env): boolean {
+  return env?.LEAD_SAVE_FAILURE_ALERT === "on";
+}
+
+/**
  * Display name out of a configured From value, so `NEWSLETTER_FROM` can stay a
  * full "Name <address>" string while the address itself is fixed.
  */
@@ -312,9 +322,10 @@ async function accessToken(
  * `process.env` for the Next routes; newsletter paths pass their Worker env
  * object explicitly, the same way they call `gmailCredsFromEnv`.
  *
- * `lostLeadAlert` is the one exception Connor allowed: a new website lead that
- * could not be saved or released. Only that failure path in /api/valuation may
- * pass it.
+ * `lostLeadAlert` marks the alert for a website lead that could not be saved or
+ * released. Connor has not approved that email, so it has its own switch,
+ * `LEAD_SAVE_FAILURE_ALERT` (off by default), and `GY_OWNER_EMAIL` neither
+ * enables nor blocks it. Only that failure path in /api/valuation may pass it.
  */
 export async function sendOwnerMail(
   creds: GmailCreds,
@@ -323,7 +334,12 @@ export async function sendOwnerMail(
   env: GmailEnvLike = process.env,
   options: { lostLeadAlert?: boolean } = {},
 ): Promise<{ id: string }> {
-  if (options.lostLeadAlert !== true && !ownerEmailEnabled(env)) {
+  if (options.lostLeadAlert) {
+    if (!leadSaveFailureAlertEnabled(env)) {
+      console.log('[owner-email] suppressed: LEAD_SAVE_FAILURE_ALERT is not "on"');
+      return { id: "suppressed" };
+    }
+  } else if (!ownerEmailEnabled(env)) {
     // Never log the subject, body or any lead-supplied address here.
     console.log('[owner-email] suppressed: GY_OWNER_EMAIL is not "on"');
     return { id: "suppressed" };

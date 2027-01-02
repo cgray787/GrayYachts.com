@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const files = new Map<string, string>();
-const store = vi.hoisted(() => ({ insertLead: vi.fn(), uploadPhoto: vi.fn(), attachPhotos: vi.fn(), findRecentLead: vi.fn(), findLeadById: vi.fn() }));
+const store = vi.hoisted(() => ({ insertLead: vi.fn(), uploadPhoto: vi.fn(), attachPhotos: vi.fn(), findRecentLead: vi.fn(), findLeadById: vi.fn(), listStrandedLeads: vi.fn() }));
 const { LeadRefusedError } = vi.hoisted(() => ({ LeadRefusedError: class extends Error {} }));
 vi.mock("@/lib/valuation-store", () => ({ ...store, LeadRefusedError }));
 vi.mock("@/lib/yacht-photo-store", () => ({
@@ -28,6 +28,7 @@ beforeEach(() => {
   store.insertLead.mockResolvedValue(ID);
   store.uploadPhoto.mockResolvedValue({ url: "u", path: "p", bytes: 1 });
   store.attachPhotos.mockResolvedValue(true);
+  store.listStrandedLeads.mockResolvedValue([]);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -106,7 +107,7 @@ it("restores only for the worker's own token and answers with counts, not people
   expect((await call()).status).toBe(401);
   expect(store.insertLead).not.toHaveBeenCalled();
   const ok = await call(`Bearer ${"t".repeat(40)}`);
-  expect([ok.status, await ok.text()]).toEqual([200, JSON.stringify({ restored: 1, waiting: 0, refused: 0 })]);
+  expect([ok.status, await ok.text()]).toEqual([200, JSON.stringify({ restored: 1, waiting: 0, refused: 0, held: { released: 0, superseded: 0, waiting: 0 } })]);
 });
 
 it("sets aside copies the database refuses so they never block newer sellers", async () => {

@@ -6,8 +6,23 @@
  * check. A copy is removed only after the lead is saved, its photos attached
  * and the database confirmed the release. The lead's id is chosen before the
  * first save, so two restores at once can only ever make one lead.
+ *
+ * releaseStrandedLeads runs on the same check, for a lead left "held" with no
+ * backup either.
  */
-import { attachPhotos, findLeadById, findRecentLead, insertLead, LeadRefusedError, uploadPhoto, type StoredPhoto } from "@/lib/valuation-store";
+import {
+  attachPhotos,
+  findLeadById,
+  findRecentLead,
+  insertLead,
+  LeadRefusedError,
+  listStrandedLeads,
+  listUploadedPhotos,
+  settleStrandedLead,
+  uploadPhoto,
+  wasSentAgain,
+  type StoredPhoto,
+} from "@/lib/valuation-store";
 import { buildPriceGoal } from "@/lib/price-goal";
 import { photoBucket, type PhotoBucket } from "@/lib/yacht-photo-store";
 
@@ -17,6 +32,8 @@ export const REFUSED_PREFIX = "valuation-leads-refused/";
 const MAX_PER_RUN = 10;
 /** After this long, a seller waiting matters more than a photo that will not upload. */
 const PHOTO_PATIENCE_MS = 24 * 60 * 60 * 1000;
+/** The slowest possible request ends in about 5 minutes, so nothing this old is still being saved. */
+const STRANDED_AFTER_MS = 30 * 60 * 1000;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /** R2 and binding lookups take no AbortSignal, so they are raced against a timer. */
@@ -68,7 +85,9 @@ export async function saveLeadBackup(record: Omit<LeadBackup, "saved_at">): Prom
   try {
     const bucket = await withTimeout(photoBucket(), BUCKET_TIMEOUT_MS);
     const saved_at = new Date().toISOString();
-    const key = `${BACKUP_PREFIX}${saved_at}-${crypto.randomUUID()}.json`;
+    // The lead's id is in the name so releaseStrandedLeads can see it has a backup.
+    const id = String(record.lead_id ?? "").match(UUID)?.[0] ?? crypto.randomUUID();
+    const key = `${BACKUP_PREFIX}${saved_at}-${id}.json`;
     await withTimeout(
       bucket.put(key, new TextEncoder().encode(JSON.stringify({ ...record, saved_at })).buffer, {
         httpMetadata: { contentType: "application/json" },
@@ -151,4 +170,52 @@ export async function restoreLeadBackups(): Promise<{ restored: number; waiting:
     }
   }
   return { restored, waiting: objects.length - restored - refused, refused };
+}
+
+/** Ids of every lead with a backup still in the queue. Throws rather than return part of the list. */
+async function queuedLeadIds(): Promise<Set<string>> {
+  const bucket = await photoBucket();
+  if (!bucket.list) throw new Error("Backup storage cannot be listed");
+  const ids = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix: BACKUP_PREFIX, cursor });
+    for (const { key } of page.objects) {
+      const id = key.match(UUID)?.[0];
+      if (id) ids.add(id.toLowerCase());
+    }
+    if (page.truncated && !page.cursor) throw new Error("Backup list is incomplete");
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return ids;
+}
+
+/**
+ * Releases leads that were saved but never released and have no backup to
+ * finish the job. A lead with a backup is left to restoreLeadBackups, whose copy
+ * may hold photos that storage does not. Run it after restoreLeadBackups.
+ */
+export async function releaseStrandedLeads(): Promise<{ released: number; superseded: number; waiting: number }> {
+  const counts = { released: 0, superseded: 0, waiting: 0 };
+  const held = await listStrandedLeads(new Date(Date.now() - STRANDED_AFTER_MS));
+  if (!held.length) return counts;
+  const queued = await queuedLeadIds();
+  const stranded = held.filter((lead) => !queued.has(lead.id.toLowerCase()));
+  counts.waiting = Math.max(0, stranded.length - MAX_PER_RUN);
+  for (const lead of stranded.slice(0, MAX_PER_RUN)) {
+    try {
+      const outcome = (await wasSentAgain(lead)) ? "superseded" : "release";
+      const onRow = lead.photos ?? [];
+      const uploaded = await listUploadedPhotos(lead.id);
+      const photos = [...onRow, ...uploaded.filter((photo) => !onRow.some((known) => known.path === photo.path))];
+      if (!(await settleStrandedLead(lead.id, photos, outcome))) continue;
+      counts[outcome === "release" ? "released" : "superseded"]++;
+      console.error(`[valuation] held lead ${outcome === "release" ? "released" : "kept on hold, the seller sent it again"}`, lead.id);
+    } catch (err) {
+      counts.waiting++;
+      // Never the message: a failed lookup can quote its URL, which has the seller's email.
+      console.error("[valuation] held lead not released yet", lead.id, safeErrorName(err));
+    }
+  }
+  return counts;
 }
