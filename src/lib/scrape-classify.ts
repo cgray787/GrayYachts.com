@@ -405,14 +405,35 @@ export function pageBeamFeet(text: string): number | null {
 /*  Page evidence: year, engine, and specs the page actually states   */
 /* ------------------------------------------------------------------ */
 
-/** First model year in a title. A historical year beats a trailing copyright. */
+/**
+ * A copyright notice and the year (or range) it carries: "© 2026",
+ * "Copyright © 2005-2026", "© Boats Group 2026". The gap between the mark and
+ * the year stays on one line and stops at a title separator, so the boat in
+ * "© boats.com | 2024 Viking 54" keeps its year.
+ */
+const COPYRIGHT_YEARS_RE =
+  /(?:©|\bcopyright\b)(?:(?!\s[-–—]\s)[^\d\n|•·]){0,40}\b((?:19|20)\d{2})\b(?:\s*[-–—]\s*((?:19|20)\d{2})\b)?/gi;
+
+/** Drop copyright years. "© 2026 - 2024 Viking" is not a range: keep the 2024. */
+function withoutCopyrightYears(text: string): string {
+  return text.replace(COPYRIGHT_YEARS_RE, (_notice, first: string, last?: string) =>
+    last && Number(last) < Number(first) ? ` ${last}` : " ",
+  );
+}
+
+/**
+ * First model year in a title. A historical year beats a trailing copyright.
+ * Copyright years are removed by where they sit, not by comparing them with
+ * today: a site still showing "© 2026" in January 2027 is not selling a 2026.
+ */
 export function yearFromTitle(title: string | null | undefined, maxYear: number): number | null {
   if (!title) return null;
-  const years = [...title.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map((m) => parseInt(m[1], 10));
+  const years = [...withoutCopyrightYears(title).matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map((m) => parseInt(m[1], 10));
   const current = new Date().getFullYear();
   const historical = years.filter((y) => y < current && y <= maxYear && y >= 1900);
   const pick = historical[0] ?? years.find((y) => y >= 1900 && y <= maxYear);
-  // "© 2026" is the site footer, not a model year. "2026 Riva" is.
+  // A current year elsewhere on a page with a copyright notice may still be site
+  // furniture, so it is not trusted. "2026 Riva" with no notice is.
   if (pick != null && pick >= current && historical.length === 0 && /©|copyright/i.test(title)) return null;
   return pick ?? null;
 }

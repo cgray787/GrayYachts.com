@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cityStateLocation,
   classifyPageProblem,
@@ -297,7 +297,76 @@ const NORDHAVN_PAGE = `# 2000 Nordhavn 46
 | Price | $449,000 |
 `;
 
+describe("yearFromTitle across the calendar", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /* Local-time constructors: the code reads the local year, so the boundary
+     falls in the same place whatever timezone runs the suite. */
+  const DATES: [string, Date][] = [
+    ["mid 2026", new Date(2026, 5, 15, 12)],
+    ["the last second of 2026", new Date(2026, 11, 31, 23, 59, 59)],
+    ["the first second of 2027", new Date(2027, 0, 1, 0, 0, 0)],
+    ["the first second of 2028", new Date(2028, 0, 1, 0, 0, 0)],
+  ];
+
+  describe.each(DATES)("at %s", (_label, now) => {
+    beforeEach(() => {
+      vi.setSystemTime(now);
+    });
+
+    it.each([
+      "boats.com © 2026",
+      "boats.com ©2026",
+      "Copyright © 2026 boats.com",
+      "Copyright 2026 boats.com",
+      "© Boats Group 2026. All rights reserved.",
+      "boats.com © 2005-2026",
+      "boats.com © 2005 – 2026",
+    ])("does not read a model year from %s", (title) => {
+      expect(yearFromTitle(title, 2030)).toBeNull();
+    });
+
+    it.each([
+      ["2000 Nordhavn 46 | boats.com © 2026", 2000],
+      ["© 2026 boats.com | 2000 Nordhavn 46", 2000],
+      ["© boats.com | 2024 Viking 54", 2024],
+      ["© boats.com - 2024 Viking 54", 2024],
+      ["© 2026 - 2024 Viking 54", 2024],
+      ["© boats.com\n2024 Viking 54", 2024],
+      ["2026 Riva", 2026],
+      ["2027 Riva", 2027],
+    ])("reads the boat's year from %s", (title, year) => {
+      expect(yearFromTitle(title, 2030)).toBe(year);
+    });
+  });
+
+  it("does not let last year's footer replace a new boat's year", () => {
+    vi.setSystemTime(new Date(2027, 0, 1));
+    // The title names a 2027; the notice makes a current year untrusted, and
+    // the stale 2026 must not be returned in its place.
+    expect(yearFromTitle("2027 Riva | boats.com © 2026", 2029)).toBeNull();
+  });
+
+  it("still refuses a year beyond maxYear", () => {
+    vi.setSystemTime(new Date(2027, 0, 1));
+    expect(yearFromTitle("2030 Riva", 2029)).toBeNull();
+  });
+});
+
 describe("page year and structured engine", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 0, 1));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("takes the historical year from a title and the labelled Year cell", () => {
     expect(yearFromTitle("2000 Nordhavn 46 | boats.com © 2026", 2028)).toBe(2000);
     expect(yearFromTitle("boats.com © 2026", 2028)).toBeNull();
