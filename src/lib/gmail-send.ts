@@ -313,7 +313,8 @@ async function accessToken(
  * object explicitly, the same way they call `gmailCredsFromEnv`.
  *
  * `lostLeadAlert` is the one exception Connor allowed: a new website lead that
- * could not be saved. Only that failure path in /api/valuation may pass it.
+ * could not be saved or released. Only that failure path in /api/valuation may
+ * pass it.
  */
 export async function sendOwnerMail(
   creds: GmailCreds,

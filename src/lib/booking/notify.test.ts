@@ -163,7 +163,7 @@ describe("subject line separators", () => {
       }
       const { raw } = JSON.parse(String(init?.body)) as { raw: string };
       const mime = Buffer.from(raw.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-      subject = mime.split("\r\n").find((l) => l.startsWith("Subject:"))!;
+      subject = mime.split("\r\n").find((l: string) => l.startsWith("Subject:"))!;
       return Response.json({ id: "gmail-message-1" });
     }) as unknown as typeof fetch;
 

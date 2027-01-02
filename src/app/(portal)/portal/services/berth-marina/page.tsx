@@ -9,30 +9,33 @@ import {
   Shield,
   Car,
 } from "lucide-react";
+import { ServiceContactCard } from "@/components/portal/service-contact";
+import { mailBroker } from "@/lib/portal/records";
+import type { ServiceSpot } from "@/lib/portal/service-contacts";
 
-const marinas = [
+const marinas: { name: string; spot: ServiceSpot; location: string; description: string; stats: { label: string; value: string }[]; gradient: string }[] = [
   {
     name: "Elliott Bay Marina",
+    spot: "moorageElliottBay",
     location: "Puget Sound, Seattle WA",
     description:
-      "Premier deepwater marina on the shores of Elliott Bay with stunning views of the Olympic Mountains. Full-service facility with experienced staff, concierge services, and easy access to downtown Seattle.",
+      "Moorage on Elliott Bay. Ask Gray Yachts about slips, fees, and what the marina offers.",
     stats: [
-      { label: "Total Slips", value: "1,200+" },
-      { label: "Vessel Size", value: "30-130ft" },
+      { label: "Total Slips", value: "Ask us" },
+      { label: "Vessel Size", value: "Ask us" },
     ],
-    available: true,
     gradient: "from-slate-700 via-blue-900 to-slate-800",
   },
   {
     name: "Leschi Marina",
+    spot: "moorageLeschi",
     location: "Lake Washington, Seattle WA",
     description:
-      "Sheltered freshwater marina on beautiful Lake Washington. Protected moorage with calm waters, ideal for year-round storage. Minutes from the I-90 bridge and Mercer Island.",
+      "Moorage on Lake Washington. Ask Gray Yachts about slips, fees, and what the marina offers.",
     stats: [
-      { label: "Total Slips", value: "140+" },
-      { label: "Vessel Size", value: "20-80ft" },
+      { label: "Total Slips", value: "Ask us" },
+      { label: "Vessel Size", value: "Ask us" },
     ],
-    available: true,
     gradient: "from-slate-800 via-teal-900 to-slate-700",
   },
 ];
@@ -41,7 +44,7 @@ const amenities = [
   { icon: Zap, label: "Shore Power" },
   { icon: Droplets, label: "Fresh Water" },
   { icon: Wifi, label: "Wi-Fi" },
-  { icon: Shield, label: "24/7 Security" },
+  { icon: Shield, label: "Security" },
   { icon: Car, label: "Parking" },
 ];
 
@@ -68,18 +71,16 @@ export default function BerthMarinaPage() {
           Berth & Marina
         </h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Premium moorage options in the Seattle area. Gray Yachts
-          customers receive priority access and preferred rates at our
-          designated marina locations.
+          Moorage in the Seattle area. Ask Gray
+          Yachts about slips at the marinas below.
         </p>
       </div>
 
-      {/* Priority Banner */}
+      {/* Banner */}
       <div className="mb-6 flex items-center gap-3 rounded-xl border border-gold/30 bg-gold/5 px-5 py-3">
         <Star className="h-4 w-4 text-gold" />
         <p className="text-sm font-medium text-gold">
-          GY Customer Preference — Priority placement at designated marina
-          locations
+          Looking for a slip? Tell us your yacht&apos;s size and dates
         </p>
       </div>
 
@@ -117,22 +118,20 @@ export default function BerthMarinaPage() {
                     <p className="text-xs text-text-secondary">{stat.label}</p>
                   </div>
                 ))}
-                {marina.available && (
-                  <div className="ml-auto flex items-center gap-1.5 text-sm text-emerald-400">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    Slips Available
-                  </div>
-                )}
+              </div>
+
+              <div className="mt-5">
+                <ServiceContactCard spot={marina.spot} layout="row" subject={`A slip at ${marina.name}`} ask="Ask Gray Yachts about a slip" />
               </div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Marina Amenities */}
+      {/* Amenities: neither marina's list is confirmed */}
       <div className="mb-8">
         <h2 className="mb-5 font-[family-name:var(--font-cormorant)] text-xl font-semibold text-text-primary">
-          Marina Amenities
+          Amenities to Ask About
         </h2>
         <div className="flex flex-wrap gap-3">
           {amenities.map((amenity) => {
@@ -152,10 +151,10 @@ export default function BerthMarinaPage() {
 
       {/* CTA */}
       <div className="flex justify-center">
-        <button className="flex items-center gap-2 rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover">
+        <a href={mailBroker("A slip for my yacht")} className="flex items-center gap-2 rounded-lg bg-gold px-6 py-3 text-sm font-semibold text-bg-primary transition-colors hover:bg-gold-hover">
           <Anchor className="h-4 w-4" />
           Inquire About Slips
-        </button>
+        </a>
       </div>
     </div>
   );

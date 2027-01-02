@@ -11,9 +11,11 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  canSeeAgreements,
+  canSeeDocument,
   groupByFolder,
   isClientFolder,
-  isClientSafeDocument,
+  isOwnerOnlyFolder,
   isUuid,
   toClientDocument,
   toClientVessel,
@@ -31,7 +33,7 @@ import {
 // such as "image_url". Selecting a missing column makes PostgREST reject the
 // whole query, which broke every vessel lookup for signed-in clients.
 export const VESSEL_COLUMNS =
-  "id, user_id, name, builder, model, year, length_m, type, status";
+  "id, user_id, name, builder, model, year, length_m, type, status, location";
 export const DOCUMENT_COLUMNS =
   "id, yacht_id, folder, client_visible, internal_kind, status, title, description, file_name, file_type, file_size, storage_bucket, storage_path, source, created_at";
 
@@ -60,14 +62,24 @@ function fail(error: QueryError, what: string): never {
   throw new PortalDataError(error?.code, "Portal query failed: " + what);
 }
 
+/** Pass to select() on every list, then read the result with wholeList(). */
+export const COUNTED = { count: "exact" } as const;
+
+/** Every matching row. A list the server cut short is a failure, never the whole list. */
+export function wholeList<T>(result: { data: unknown; error: QueryError; count?: number | null }, what: string): T[] {
+  if (result.error) fail(result.error, what);
+  const rows = (result.data ?? []) as T[];
+  if (rows.length !== result.count) fail({ code: "incomplete", message: `${rows.length} of ${result.count ?? "unknown"} rows` }, what);
+  return rows;
+}
+
 async function loadMemberships(db: PortalDb, userId: string): Promise<MembershipRow[]> {
-  const { data, error } = await db
+  const result = await db
     .from("portal_vessel_members")
-    .select("yacht_id, profile_id, role, revoked_at")
+    .select("yacht_id, profile_id, role, revoked_at", COUNTED)
     .eq("profile_id", userId)
     .is("revoked_at", null);
-  if (error) fail(error, "memberships");
-  return (data ?? []) as MembershipRow[];
+  return wholeList<MembershipRow>(result, "memberships");
 }
 
 async function loadVessel(db: PortalDb, vesselId: string): Promise<VesselRow | null> {
@@ -81,17 +93,15 @@ export async function listAccessibleVessels(db: PortalDb, userId: string): Promi
   if (!userId) return [];
   const memberships = await loadMemberships(db, userId);
 
-  const owned = await db.from("yachts").select(VESSEL_COLUMNS).eq("user_id", userId).order("name");
-  if (owned.error) fail(owned.error, "owned vessels");
+  const owned = await db.from("yachts").select(VESSEL_COLUMNS, COUNTED).eq("user_id", userId).order("name");
 
   const byId = new Map<string, VesselRow>();
-  for (const v of (owned.data ?? []) as VesselRow[]) byId.set(v.id, v);
+  for (const v of wholeList<VesselRow>(owned, "owned vessels")) byId.set(v.id, v);
 
   const memberIds = [...new Set(memberships.map((m) => m.yacht_id))].filter((id) => !byId.has(id));
   if (memberIds.length > 0) {
-    const shared = await db.from("yachts").select(VESSEL_COLUMNS).in("id", memberIds);
-    if (shared.error) fail(shared.error, "member vessels");
-    for (const v of (shared.data ?? []) as VesselRow[]) byId.set(v.id, v);
+    const shared = await db.from("yachts").select(VESSEL_COLUMNS, COUNTED).in("id", memberIds);
+    for (const v of wholeList<VesselRow>(shared, "member vessels")) byId.set(v.id, v);
   }
 
   const result: ClientVessel[] = [];
@@ -122,7 +132,8 @@ export interface VesselDocumentsResult {
 }
 
 /**
- * Client-safe documents for one vessel, grouped into the four folders.
+ * Client-safe documents for one vessel, grouped into the four folders. People
+ * who may not see owner-only folders never get them, not even empty.
  * Returns null when the vessel is not accessible to the user.
  * Returns "invalid_folder" when a folder filter outside the four is requested.
  */
@@ -140,19 +151,20 @@ export async function listVesselDocuments(
 
   let query = db
     .from("portal_vessel_documents")
-    .select(DOCUMENT_COLUMNS)
+    .select(DOCUMENT_COLUMNS, COUNTED)
     .eq("yacht_id", vessel.id)
     .eq("client_visible", true)
     .eq("status", "active")
     .is("internal_kind", null);
   if (folder && isClientFolder(folder)) query = query.eq("folder", folder);
-  const { data, error } = await query.order("created_at", { ascending: false });
-  if (error) fail(error, "vessel documents");
+  const rows = wholeList<VesselDocumentRow>(await query.order("created_at", { ascending: false }), "vessel documents");
 
-  const safe = ((data ?? []) as VesselDocumentRow[])
-    .filter((d) => d.yacht_id === vessel.id && isClientSafeDocument(d))
+  const safe = rows
+    .filter((d) => d.yacht_id === vessel.id && canSeeDocument(d, vessel.role))
     .map(toClientDocument);
-  const folders = groupByFolder(safe).filter((g) => !folder || g.folder === folder);
+  const folders = groupByFolder(safe)
+    .filter((g) => !folder || g.folder === folder)
+    .filter((g) => !isOwnerOnlyFolder(g.folder) || canSeeAgreements(vessel.role));
   return { vessel, folders };
 }
 
@@ -164,7 +176,7 @@ export interface DownloadableDocument {
 
 /**
  * Resolve a document for download. Returns null unless the document exists,
- * is client-safe, and belongs to a vessel the user can access.
+ * is one this user may see, and belongs to a vessel the user can access.
  */
 export async function getDownloadableDocument(
   db: PortalDb,
@@ -179,17 +191,26 @@ export async function getDownloadableDocument(
     .maybeSingle();
   if (error) fail(error, "document");
   const doc = (data ?? null) as VesselDocumentRow | null;
-  if (!doc || !isClientSafeDocument(doc)) return null;
+  if (!doc) return null;
   const vessel = await getAccessibleVessel(db, userId, doc.yacht_id);
-  if (!vessel) return null;
+  if (!vessel || !canSeeDocument(doc, vessel.role)) return null;
   return { document: toClientDocument(doc), bucket: doc.storage_bucket, path: doc.storage_path };
 }
 
-/** Read a private storage object server-side, after authorization. */
+/**
+ * Read a private storage object server-side, after authorization. Null only
+ * when the file itself is missing. Any other storage failure throws.
+ */
 export async function readStoredFile(bucket: string, path: string): Promise<Blob | null> {
   const admin = createAdminClient();
   const { data, error } = await admin.storage.from(bucket).download(path);
-  if (error || !data) return null;
+  if (error) {
+    const { statusCode, message } = error as { statusCode?: string; message?: string };
+    // A missing bucket also answers 404, but that is a fault, not a missing file.
+    if ((statusCode === "404" || statusCode === "NoSuchKey") && !/bucket/i.test(message ?? "")) return null;
+    fail({ code: statusCode, message }, "stored file");
+  }
+  if (!data) fail(null, "stored file");
   return data as Blob;
 }
 

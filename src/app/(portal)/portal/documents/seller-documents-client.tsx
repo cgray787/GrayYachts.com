@@ -251,6 +251,13 @@ export default function SellerDocumentsClient({
                   {peopleLabel(people.length)}
                 </span>
               )}
+              <Link
+                href={"/portal/my-yachts/" + selected.id}
+                className="inline-flex items-center gap-1 rounded-full border border-border-light bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition-colors hover:border-gold hover:text-gold"
+              >
+                View yacht
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
           </div>
         </div>
@@ -348,7 +355,6 @@ export default function SellerDocumentsClient({
                             fileKindLabel(doc.fileType, doc.fileName),
                             fileSizeLabel(doc.fileSize),
                             shortDate(doc.createdAt),
-                            doc.source === "graysign" ? "GrayYachts Sign" : null,
                           ]
                             .filter(Boolean)
                             .join(" · ");
@@ -359,7 +365,18 @@ export default function SellerDocumentsClient({
                               </div>
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-[13px] text-text-primary">{doc.title}</p>
-                                <p className="mt-0.5 truncate text-[11px] text-text-secondary">{meta}</p>
+                                <p className="mt-0.5 truncate text-[11px] text-text-secondary">
+                                  {meta}
+                                  {doc.source === "graysign" && " · "}
+                                  {doc.source === "graysign" &&
+                                    (contractsEnabled ? (
+                                      <Link href="/portal/contracts" className="text-gold hover:text-gold-hover">
+                                        GrayYachts Sign
+                                      </Link>
+                                    ) : (
+                                      "GrayYachts Sign"
+                                    ))}
+                                </p>
                               </div>
                               <a
                                 href={doc.downloadUrl}

@@ -1,13 +1,17 @@
-export const SMS_CONSENT_VERSION = 'valuation-inquiry-sms-2026-10-18';
+/** The paragraph under the Send button on /sell: sending the form is the consent. */
+export const SMS_CONSENT_VERSION = 'valuation-consent-on-send-2026-12-29';
+/** The earlier checkbox. Still sent by a page someone already had open. */
+const SMS_CHECKBOX_VERSION = 'valuation-inquiry-sms-2026-10-18';
 export const FAQ_CONSENT_VERSION = 'faq-question-2026-12-09';
 
 export function contactConsent(body: Record<string, unknown>, now = new Date()): Record<string, string> {
-  const granted = body.sms_opt_in === true && body.sms_consent_version === SMS_CONSENT_VERSION;
+  const old = body.sms_consent_version === SMS_CHECKBOX_VERSION;
+  const granted = body.sms_opt_in === true && (old || body.sms_consent_version === SMS_CONSENT_VERSION);
   return {
     sms_consent: String(granted),
     sms_consent_at: now.toISOString(),
     sms_consent_source: 'grayyachts.com/sell',
-    sms_consent_version: SMS_CONSENT_VERSION,
+    sms_consent_version: old ? SMS_CHECKBOX_VERSION : SMS_CONSENT_VERSION,
   };
 }
 

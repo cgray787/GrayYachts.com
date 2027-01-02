@@ -2,7 +2,7 @@
 //
 // Pure logic, no I/O, so every rule is unit tested. The server data layer
 // (./server.ts) loads rows and applies these rules again in code, on top of
-// the database RLS policies in supabase/migrations/010_portal_phase1_foundation.sql.
+// the database RLS policies in supabase/migrations (010, 014 and 015).
 //
 // Rules:
 //   * A user can access a vessel when they are its direct owner
@@ -10,6 +10,9 @@
 //   * A vessel document is client-safe only when it is in one of the four
 //     client folders, client_visible is true, it has no internal marker
 //     (broker note, comps, admin link, internal), and it is active.
+//   * Signed agreements and the Offers & Closing folder are for the vessel's
+//     owners and co-owners only. To anyone else on the vessel they are not
+//     found, and nothing hints at them.
 //   * Anything else is treated as not found, so ids cannot be probed.
 
 export const CLIENT_FOLDERS = [
@@ -28,8 +31,13 @@ export const CLIENT_FOLDER_LABELS: Record<ClientFolder, string> = {
   offers_closing: "Offers & Closing",
 };
 
+/** Folders only the vessel's owners and co-owners see. Migration 015 holds the same list, and a test compares them. */
+export const OWNER_ONLY_FOLDERS = ["listing_agreement", "offers_closing"] as const satisfies readonly ClientFolder[];
+
 export const VESSEL_ROLES = ["owner", "co_owner", "spouse", "captain"] as const;
 export type VesselRole = (typeof VESSEL_ROLES)[number];
+/** "member" is a person whose role is missing or not one we know. It grants the least. */
+export type PersonRole = VesselRole | "member";
 
 export function isClientFolder(value: unknown): value is ClientFolder {
   return typeof value === "string" && (CLIENT_FOLDERS as readonly string[]).includes(value);
@@ -56,6 +64,7 @@ export interface VesselRow {
   length_m: number | string | null;
   type: string | null;
   status: string | null;
+  location?: string | null;
 }
 
 export interface MembershipRow {
@@ -93,10 +102,11 @@ export interface ClientVessel {
   lengthM: number | null;
   type: string | null;
   status: string | null;
+  location: string | null;
   /** Always null: live public.yachts has no photo column, so the page shows its no-photo state. */
   imageUrl: string | null;
   /** The signed-in person's role on this vessel. */
-  role: VesselRole;
+  role: PersonRole;
   access: "owner" | "member";
 }
 
@@ -128,17 +138,17 @@ export function vesselRoleFor(
   userId: string,
   vessel: Pick<VesselRow, "id" | "user_id">,
   memberships: MembershipRow[],
-): { role: VesselRole; access: "owner" | "member" } | null {
+): { role: PersonRole; access: "owner" | "member" } | null {
   if (!userId) return null;
   if (vessel.user_id === userId) return { role: "owner", access: "owner" };
   const m = memberships.find((row) => row.yacht_id === vessel.id && isActiveMembership(row, userId));
   if (!m) return null;
-  return { role: isVesselRole(m.role) ? m.role : "co_owner", access: "member" };
+  return { role: isVesselRole(m.role) ? m.role : "member", access: "member" };
 }
 
 export function toClientVessel(
   vessel: VesselRow,
-  grant: { role: VesselRole; access: "owner" | "member" },
+  grant: { role: PersonRole; access: "owner" | "member" },
 ): ClientVessel {
   const length = vessel.length_m === null || vessel.length_m === undefined ? null : Number(vessel.length_m);
   return {
@@ -151,6 +161,7 @@ export function toClientVessel(
     lengthM: length !== null && Number.isFinite(length) ? length : null,
     type: vessel.type ?? null,
     status: vessel.status ?? null,
+    location: vessel.location ?? null,
     imageUrl: null,
     role: grant.role,
     access: grant.access,
@@ -167,6 +178,31 @@ export function isClientSafeDocument(
     (doc.internal_kind === null || doc.internal_kind === undefined) &&
     doc.status === "active"
   );
+}
+
+/** Whether this person may see the vessel's signed agreements and other owner-only documents. */
+export function canSeeAgreements(role: PersonRole): boolean {
+  return role === "owner" || role === "co_owner";
+}
+
+export function isOwnerOnlyFolder(folder: string): boolean {
+  return (OWNER_ONLY_FOLDERS as readonly string[]).includes(folder);
+}
+
+/**
+ * Filed by GrayYachts Sign, or in an owner-only folder. Never decided from a
+ * title or file name.
+ */
+export function isOwnerOnlyDocument(doc: Pick<VesselDocumentRow, "folder" | "source">): boolean {
+  return doc.source === "graysign" || isOwnerOnlyFolder(doc.folder);
+}
+
+/** Whether a person with this role on the document's vessel may see it. */
+export function canSeeDocument(
+  doc: Pick<VesselDocumentRow, "folder" | "source" | "client_visible" | "internal_kind" | "status">,
+  role: PersonRole,
+): boolean {
+  return isClientSafeDocument(doc) && (!isOwnerOnlyDocument(doc) || canSeeAgreements(role));
 }
 
 export function toClientDocument(doc: VesselDocumentRow): ClientDocument {

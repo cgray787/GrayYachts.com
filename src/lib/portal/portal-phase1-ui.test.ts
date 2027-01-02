@@ -126,7 +126,7 @@ describe("people with access", () => {
 describe("documents page view model", () => {
   const v = (id: string): ClientVessel => ({
     id, name: id, manufacturer: "Ocean", model: "38", year: 2019, lengthM: 11.6, type: "motor_yacht",
-    status: "for_sale", imageUrl: null, role: "co_owner", access: "member",
+    status: "for_sale", location: null, imageUrl: null, role: "co_owner", access: "member",
   });
   it("labels roles", () => {
     expect(["owner", "co_owner", "spouse", "captain", "x"].map(roleLabel)).toEqual(["Owner", "Co-owner", "Spouse", "Captain", "Member"]);

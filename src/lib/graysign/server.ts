@@ -8,7 +8,8 @@
 // verified auth email, both read from supabase.auth.getUser() on the server.
 // An id or email from a URL, a request body or the editable profiles table is
 // never used to decide whose envelopes are returned. GraySign matches a
-// recipient only when both the id and the email are that recipient's.
+// recipient only when the email is that recipient's and the recipient is
+// linked to this account or to none (sent before the client had one).
 //
 // The four /portal/* routes and the service sign-in are GraySign's own; see
 // docs/graysign-portal.md.
@@ -228,8 +229,10 @@ export function getGraySign(
 
   return {
     async listEnvelopes(client) {
-      const data = await callJson<{ envelopes?: PortalEnvelope[] }>("GET", "/envelopes", client);
-      return data.envelopes ?? [];
+      const data = await callJson<{ envelopes?: PortalEnvelope[] } | null>("GET", "/envelopes", client);
+      // An answer without a list is a failure, never "no contracts".
+      if (!Array.isArray(data?.envelopes)) throw new GraySignError(502);
+      return data.envelopes;
     },
     async createSigningLink(client, envelopeId) {
       return (await callJson<{ url: string }>("POST", `/envelopes/${seg(envelopeId)}/signing-link`, client)).url;
@@ -252,6 +255,9 @@ export function splitEnvelopes(envelopes: PortalEnvelope[]) {
     waiting: envelopes.filter(
       (e) => OPEN_STATUSES.has(e.status) && (e.recipientStatus === "invited" || e.recipientStatus === "viewed")
     ),
+    // Signed by this client, still waiting on someone else. Shown so a
+    // document does not vanish between the client's signature and the last one.
+    signed: envelopes.filter((e) => OPEN_STATUSES.has(e.status) && e.recipientStatus === "signed"),
     completed: envelopes.filter((e) => e.status === "completed"),
   };
 }
@@ -349,7 +355,12 @@ export async function downloadForUser(
         headers: { "Cache-Control": "no-store" },
       });
     }
-    return notFound();
+    // "Not found" only when GraySign said so. Any other failure says it failed.
+    if (err instanceof GraySignError && (err.status === 404 || err.status === 409)) return notFound();
+    return new Response("The document can't be loaded right now. Please try again in a few minutes.", {
+      status: 502,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
 }
 

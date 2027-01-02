@@ -320,7 +320,7 @@ describe("download size limit", () => {
 
 describe("lists", () => {
   it("splits into waiting and completed, hiding drafts, voided and not-yet-my-turn", () => {
-    const { waiting, completed } = splitEnvelopes([
+    const { waiting, signed, completed } = splitEnvelopes([
       envelope("open"),
       envelope("viewed", { status: "partially_signed", recipientStatus: "viewed" }),
       envelope("not-my-turn", { recipientStatus: "pending" }),
@@ -329,6 +329,7 @@ describe("lists", () => {
       done("done"),
     ]);
     expect(waiting.map((e) => e.id)).toEqual(["open", "viewed"]);
+    expect(signed.map((e) => e.id)).toEqual(["i-signed"]);
     expect(completed.map((e) => e.id)).toEqual(["done"]);
   });
 

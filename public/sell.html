@@ -12,6 +12,7 @@
 
   gtag('config', 'AW-18507545875');
 </script>
+<script async src="/gy-analytics.js"></script>
 <title>What Is My Boat Worth? Pacific Northwest Valuation | Gray Yachts</title>
 <meta name="description" content="Tell me about your boat in 4 short steps and get a real Pacific Northwest market valuation for your yacht — with current asking-price comparables — from a working broker.">
 <meta name="robots" content="index, follow">
@@ -57,22 +58,14 @@
   .hero-bg::after{content:"";position:absolute;inset:0;
     background:linear-gradient(180deg,rgba(6,10,18,.72) 0%,rgba(6,10,18,.80) 45%,rgba(6,10,18,.97) 100%)}
   .hero-in{position:relative;z-index:1}
-  /* masthead: real GRAYACHTS mark */
-  .masthead{display:flex;flex-direction:column;align-items:center;gap:13px;
-    padding-top:8px;margin-bottom:38px}
-  .mark{width:88px;height:88px;opacity:0;animation:rise .9s .05s cubic-bezier(.2,.7,.3,1) forwards}
   @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-  /* top-right home link: the only way back to grayyachts.com from this page.
-     Fixed, so it stays reachable through the whole quiz, not just the hero. */
-  .home-link{position:fixed;top:22px;left:26px;z-index:20;display:block;line-height:0;
-    opacity:0;animation:rise .9s .05s cubic-bezier(.2,.7,.3,1) forwards;
-    transition:transform .2s,filter .2s}
-  .home-link img{width:72px;height:72px;display:block;
-    filter:brightness(1.15) drop-shadow(0 0 6px rgba(255,255,255,.45))}
-  .home-link:hover,.home-link:focus-visible{transform:translateY(-1px);
-    filter:drop-shadow(0 0 10px rgba(255,255,255,.6));outline:none}
-  @media (max-width:640px){.home-link{top:12px;left:12px}
-    .home-link img{width:56px;height:56px}}
+  /* The one logo on this page, and the way back to grayyachts.com. It sits in
+     the page flow so it never covers the sections below while scrolling. */
+  .home-link{display:block;width:72px;line-height:0;margin:-6px 0 8px -9px;border-radius:50%;
+    transition:filter .2s}
+  .home-link img{width:72px;height:72px;display:block;filter:brightness(1.15)}
+  .home-link:hover{filter:drop-shadow(0 0 8px rgba(255,255,255,.5))}
+  .home-link:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
   .hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{
     opacity:0;animation:rise .9s cubic-bezier(.2,.7,.3,1) forwards}
   .hero-in>h1{animation-delay:.34s} .hero-in>.hero-q{animation-delay:.42s}
@@ -80,7 +73,7 @@
   .hero-in>.btn{animation-delay:.54s} .hero-in>.meta{animation-delay:.64s}
   @media (prefers-reduced-motion:reduce){
     *{animation:none!important}
-    .mark,.home-link,.hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{opacity:1!important}
+    .hero-in>h1,.hero-in>.hero-q,.hero-in>.sub,.hero-in>.btn,.hero-in>.meta{opacity:1!important}
   }
   .footmark{width:54px;height:54px;margin:0 auto 16px;opacity:.7}
   /* hero lead: bold statement + market-value line, question demoted below */
@@ -494,6 +487,108 @@
     #s-photos .shots{grid-template-columns:repeat(4,1fr)}
   }
   @media(max-width:640px){ body.inSteps .steptop{height:78px} body.inSteps .steptop .logo{width:54px;height:54px;left:14px;top:12px} }
+
+  /* ══════════ PHONE FIRST LAYOUT (Dec 2026) ══════════ */
+  .hero{min-height:0;justify-content:flex-start;padding:18px 0 0}
+  .hero-in{width:100%;padding-bottom:calc(60vw + 6px)}
+  .hero-bg{background-color:var(--navy);background-size:112vw auto;background-position:50% 100%}
+  /* the whole yacht sits below the proof points; the sky fades out behind them */
+  .hero-bg::after{background:
+    linear-gradient(0deg,var(--navy) 0,rgba(6,10,18,.26) 16vw,rgba(6,10,18,.34) 44vw,rgba(6,10,18,.90) 60vw,var(--navy) 72vw)}
+  h1.lead{margin-bottom:0}
+  h1.lead b{font-weight:600;font-size:clamp(44px,12.4vw,68px);line-height:1}
+  h1.lead .lead-sub{margin-top:10px;font-size:clamp(15px,3.9vw,20px);line-height:1.3;letter-spacing:.17em}
+  .hero-q{font-size:clamp(21px,5.6vw,28px);line-height:1.25;margin:16px 0 10px}
+  .hero .sub{font-size:16px;line-height:1.5;margin-bottom:18px;color:#d3dcea}
+  .hero .btn{min-height:58px;padding:15px 22px;font-size:18px}
+  .howtoLink{margin-top:2px;padding:11px 0;min-height:44px;font-size:15px;line-height:22px;opacity:1;
+    text-decoration-color:rgba(201,169,110,.5)}
+  .meta{gap:6px 20px;margin-top:4px;font-size:16px;line-height:1.4;color:#d3dcea}
+
+  /* sections: readable small text, tighter rhythm */
+  .sub{font-size:clamp(16px,3.7vw,18px)}
+  .eyebrow{font-size:13px;letter-spacing:.14em}
+  h2{font-size:clamp(29px,7vw,36px);line-height:1.15}
+  .trust-bar .n{font-size:clamp(23px,4.6vw,26px)}
+  .trust-bar .l{font-size:16px;line-height:1.4;color:#b4c1d4;letter-spacing:0}
+  .gal .bspec{font-size:14px;letter-spacing:.12em;opacity:1}
+  .chart .cap{font-size:13px;letter-spacing:.06em;color:#b4c1d4}
+  .rvsrc{font-size:12px;letter-spacing:.06em}
+  .rvn{font-size:16px}
+  .rvmarquee{align-items:center}
+  .rvscore{font-size:14px}
+  .broker img{width:88px;height:88px;flex-basis:88px}
+  .broker h3{font-size:24px;line-height:1.2}
+  .broker p{text-wrap:balance;font-size:16px;color:#b4c1d4}
+  .againBtn{margin-top:24px;min-height:58px}
+  .htuSteps li{font-size:16px}
+  .htuSteps a{display:inline-block;padding:10px 0;margin:-10px 0}
+  footer{font-size:14px;color:#93a3ba}
+  footer a{color:#b4c1d4;display:inline-block;padding:11px 8px;margin:-11px 0}
+  @media(max-width:640px){
+    section.blk{padding:38px 0}
+    .rvband{margin-top:28px;padding:20px 0 22px}
+    .rvq{font-size:20px;line-height:1.38}
+    .chart{margin-top:26px}
+    .chart .cap{flex-direction:column;gap:6px;margin-top:14px;padding-top:0;border-top:0}
+    /* two boats per row: the fleet reads as a set, not eight screens of scroll */
+    .gal{grid-template-columns:1fr 1fr;gap:22px 14px;margin-top:24px}
+    .gal figcaption{padding-top:10px}
+    .gal .bname{font-size:20px}
+    .gal .bspec{margin-top:3px}
+  }
+  @media(max-width:640px) and (max-height:600px){
+    .home-link{width:60px;margin-bottom:4px} .home-link img{width:60px;height:60px}
+  }
+  @media(min-width:641px) and (max-width:899px){
+    .hero-in{padding-bottom:330px}
+    .hero-bg{background-size:auto 420px}
+    .hero-bg::after{background:linear-gradient(0deg,var(--navy) 0,rgba(6,10,18,.28) 90px,rgba(6,10,18,.36) 260px,rgba(6,10,18,.92) 350px,var(--navy) 418px)}
+  }
+  @media(min-width:900px){
+    .hero{min-height:min(92vh,860px);padding:32px 0 56px}
+    .hero-in{max-width:1240px;padding:0 40px}
+    .hero-in>*{max-width:540px}
+    .hero-bg{background-size:cover;background-position:center 62%}
+    .hero-bg::after{background:
+      linear-gradient(90deg,rgba(6,10,18,.95) 0,rgba(6,10,18,.92) 28%,rgba(6,10,18,.84) 45%,rgba(6,10,18,.62) 62%,rgba(6,10,18,.42) 80%,rgba(6,10,18,.32) 100%),
+      linear-gradient(0deg,var(--navy) 0,rgba(6,10,18,0) 150px)}
+    .home-link{width:88px;margin:0 0 20px -11px} .home-link img{width:88px;height:88px}
+    .hero-q{margin:26px 0 14px}
+    .hero .sub{font-size:18px;margin-bottom:26px}
+    .gal{gap:30px 24px}
+  }
+
+  /* Back: same place on every step, on the "Step n of 4" row */
+  body.inSteps .step{font-size:14px;line-height:44px;height:44px;margin-top:10px;color:#b4c1d4}
+  #quizWrap .back{display:flex;width:fit-content;position:relative;margin:-44px 0 0;min-height:44px;padding:0 18px 0 14px;font-size:16px;font-weight:500;
+    color:var(--gold-soft);background:var(--card);border:1px solid rgba(201,169,110,.5);border-radius:22px;text-decoration:none}
+  #quizWrap .back:hover{border-color:var(--gold);background:var(--card-2)}
+  #quizWrap .back:focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:22px}
+  #quizWrap .q{margin-top:20px}
+  #s-done .tick{margin-top:24px}
+  #s-gate .sms,#s-gate .trust{font-size:15px}
+  #s-photos .drop .dropHint,#quizWrap .err{font-size:16px}
+  /* pickers look like the text boxes */
+  #boatForm select,#quizWrap select{width:100%;appearance:none;-webkit-appearance:none;font:inherit;font-size:18px;color:var(--text);
+    border:1px solid rgba(255,255,255,.3);border-radius:12px;min-height:56px;padding:14px 38px 14px 15px;cursor:pointer;
+    background:#111a2b url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' fill='none' stroke='%23C9A96E' stroke-width='2'%3E%3Cpath d='M1 1l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center}
+  #boatForm select:focus,#quizWrap select:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px rgba(201,169,110,.25)}
+  #quizWrap .permit{font-size:14px;line-height:1.55;color:#b4c1d4;margin:16px 0 0;text-align:left}
+  #quizWrap .permit a{color:var(--gold-soft)}
+  .lines{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+  .line{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:14px;width:100%;min-height:66px;padding:10px 18px 10px 12px;
+    border-radius:16px;border:1px solid rgba(255,255,255,.2);background:#111a2b;color:var(--text);font:500 18px/1.3 var(--sans);text-align:left;cursor:pointer}
+  .line i{display:grid;place-items:center;color:var(--gold)}
+  .line:hover{border-color:var(--gold)} .line:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .line.sel{background:var(--gold);border-color:var(--gold);color:#0b1322;font-weight:600} .line.sel i{color:#0b1322}
+  .pick .q{margin-bottom:16px} .pick .hint{margin:-10px 0 16px}
+  #quizWrap .promise{margin:-6px 0 24px;font-size:15px;line-height:1.5;color:var(--gold-soft)}
+  .mail{display:block;width:72px;height:54px;color:var(--gold);margin:26px 0 0}
+  #s-done .say{font-size:20px;line-height:1.5;margin:0 0 14px} #s-done .say b{color:var(--gold-soft)}
+  #s-done .soon{font-size:18px;font-weight:600;margin:22px 0;padding:16px 18px;border-radius:16px;background:#111a2b;border:1px solid rgba(255,255,255,.2)}
+  #s-done .talk{margin:26px 0 10px}
+  .duo{display:grid;grid-template-columns:1fr 1fr;gap:12px} .duo .btn{margin:0;padding:14px 8px;min-height:54px}
 </style>
 </head>
 <body>
@@ -568,13 +663,10 @@ source: Client
 <!-- ══════════ HERO ══════════ -->
 <header class="hero">
   <div class="hero-bg"></div>
-  <a class="home-link" href="/" aria-label="Gray Yachts home" title="Back to grayyachts.com">
-    <img src="/sell/img/logo-gy.png?v=3" alt="" width="72" height="72">
-  </a>
   <div class="hero-in wrap">
-    <div class="masthead">
-      <img class="mark" src="/sell/img/logo-gy.png?v=3" alt="Gray Yachts" width="88" height="88">
-    </div>
+    <a class="home-link" href="/" aria-label="Gray Yachts home" title="Back to grayyachts.com">
+      <img src="/sell/img/logo-gy.png?v=3" alt="" width="72" height="72">
+    </a>
     <h1 class="lead"><b>Sell Your Yacht</b><span class="lead-sub">For full market value</span></h1>
     <p class="hero-q">What is your yacht worth in today's <em>Pacific Northwest</em> market?</p>
     <p class="sub">Tell me about your boat in 4 short steps and get a real market valuation, with current asking-price comparables and a working broker’s review. We work with boats from $100,000 to $100 million.</p>
@@ -671,7 +763,8 @@ source: Client
         <p>Yacht broker · Gray Yachts · Seattle</p>
       </div>
     </div>
-    <p class="sub mt" style="margin-bottom:0">You'll get your valuation from me directly — with the actual comparable sales behind it, and an honest read on what she'd bring today.</p>
+    <p class="sub mt" style="margin-bottom:0">You'll get your valuation from me directly — with the comparable listings behind it, and an honest read on what she'd bring today.</p>
+    <a class="btn againBtn" href="#quizWrap">Find out what she's worth <span aria-hidden="true">→</span></a>
   </div>
 </section>
 
@@ -697,13 +790,13 @@ source: Client
 
     <!-- step 1: your boat -->
     <section class="screen on" id="s-boat" aria-labelledby="boatTitle">
+      <button class="back on" type="button" id="backBoat"><span aria-hidden="true">←</span> Back</button>
       <h2 class="q" id="boatTitle" tabindex="-1">Your boat</h2>
-      <p class="hint">Type it the way you know it.</p>
       <form id="boatForm" novalidate>
         <div class="field">
-          <label for="boatBrand">Brand</label>
+          <label for="boatBrand">Make</label>
           <input id="boatBrand" type="text" maxlength="80" autocomplete="off" autocapitalize="words" placeholder="For example, Sea Ray" aria-describedby="e-brand">
-          <div class="err" role="alert" id="e-brand">Please enter the brand.</div>
+          <div class="err" role="alert" id="e-brand">Please enter the make.</div>
         </div>
         <div class="field">
           <label for="boatModel">Model</label>
@@ -711,38 +804,67 @@ source: Client
 
         </div>
         <div class="field">
-          <label for="boatYear">Year <span class="optional">(optional)</span></label>
-          <input id="boatYear" type="text" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="For example, 2021">
+          <label for="boatYear">Year</label>
+          <select id="boatYear"><option value="">Choose</option><option>2027</option><option>2026</option><option>2025</option><option>2024</option><option>2023</option><option>2022</option><option>2021</option><option>2020</option><option>2019</option><option>2018</option><option>2017</option><option>2016</option><option>2015</option><option>2014</option><option>2013</option><option>2012</option><option>2011</option><option>2010</option><option>2009</option><option>2008</option><option>2007</option><option>2006</option><option>2005</option><option>2004</option><option>2003</option><option>2002</option><option>2001</option><option>2000</option><option>1999</option><option>1998</option><option>1997</option><option>1996</option><option>1995</option><option>1994</option><option>1993</option><option>1992</option><option>1991</option><option>1990</option><option>1989</option><option>1988</option><option>1987</option><option>1986</option><option>1985</option><option>1984</option><option>1983</option><option>1982</option><option>1981</option><option>1980</option><option>1979</option><option>1978</option><option>1977</option><option>1976</option><option>1975</option><option>1974</option><option>1973</option><option>1972</option><option>1971</option><option>1970</option><option>1969</option><option>1968</option><option>1967</option><option>1966</option><option>1965</option><option>1964</option><option>1963</option><option>1962</option><option>1961</option><option>1960</option><option>1959</option><option>1958</option><option>1957</option><option>1956</option><option>1955</option><option>1954</option><option>1953</option><option>1952</option><option>1951</option><option>1950</option></select>
         </div>
         <button class="btn" type="submit">Continue <span aria-hidden="true">→</span></button>
       </form>
     </section>
 
     <!-- step 2: engine hours -->
-    <section class="screen" id="s-hours" aria-labelledby="hoursTitle">
-      <h2 class="q" id="hoursTitle" tabindex="-1">Engine hours</h2>
-      <p class="hint">About how many hours are on the engine?</p>
-      <form id="hoursForm" novalidate>
-        <div class="field">
-          <label for="hoursInput">Engine hours</label>
-          <input id="hoursInput" type="text" inputmode="numeric" maxlength="40" autocomplete="off" placeholder="For example, 650">
-        </div>
-        <button class="btn" type="submit" style="margin-top:22px">Continue <span aria-hidden="true">→</span></button>
-      </form>
+    <section class="screen pick ph-no-capture" id="s-price" data-field="priceInput" aria-labelledby="priceTitle">
+      <button class="back on" type="button"><span aria-hidden="true">←</span> Back</button>
+      <h2 class="q" id="priceTitle" tabindex="-1">What's your yacht worth?</h2>
+      <p class="hint">Your best guess is fine.</p>
+      <input type="hidden" id="priceInput">
+      <div class="lines" role="group" aria-labelledby="priceTitle">
+        <button class="line" type="button" aria-pressed="false" data-v="$50,000 to $100,000"><i aria-hidden="true"><svg width="20" height="10" viewBox="0 0 48 24" fill="currentColor"><path d="M2 15h44l-7 7H8z"/><path d="M13 13l4-6h13l7 6z" opacity=".65"/></svg></i><span>$50K to $100K</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="$100,000 to $250,000"><i aria-hidden="true"><svg width="26" height="13" viewBox="0 0 48 24" fill="currentColor"><path d="M2 15h44l-7 7H8z"/><path d="M13 13l4-6h13l7 6z" opacity=".65"/></svg></i><span>$100K to $250K</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="$250,000 to $500,000"><i aria-hidden="true"><svg width="32" height="16" viewBox="0 0 48 24" fill="currentColor"><path d="M2 15h44l-7 7H8z"/><path d="M13 13l4-6h13l7 6z" opacity=".65"/></svg></i><span>$250K to $500K</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="$500,000 to $1 million"><i aria-hidden="true"><svg width="38" height="19" viewBox="0 0 48 24" fill="currentColor"><path d="M2 15h44l-7 7H8z"/><path d="M13 13l4-6h13l7 6z" opacity=".65"/></svg></i><span>$500K to $1 million</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Over $1 million"><i aria-hidden="true"><svg width="46" height="23" viewBox="0 0 48 24" fill="currentColor"><path d="M2 15h44l-7 7H8z"/><path d="M13 13l4-6h13l7 6z" opacity=".65"/></svg></i><span>Over $1 million</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Not sure yet"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="15" cy="15" r="13" opacity=".35"/><path d="M11.5 12a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1-1.5 2.3M15 21.4v.1"/></svg></i><span>Not sure</span></button>
+      </div>
+    </section>
+
+    <section class="screen pick ph-no-capture" id="s-when" data-field="whenInput" aria-labelledby="whenTitle">
+      <button class="back on" type="button"><span aria-hidden="true">←</span> Back</button>
+      <h2 class="q" id="whenTitle" tabindex="-1">When do you want to sell?</h2>
+      <input type="hidden" id="whenInput">
+      <div class="lines" role="group" aria-labelledby="whenTitle">
+        <button class="line" type="button" aria-pressed="false" data-v="As soon as possible"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="15" cy="15" r="13" stroke-width="2" opacity=".35"/><circle cx="15" cy="15" r="9" stroke-width="0" fill="none"/><circle cx="15" cy="15" r="6.5" stroke-width="13" stroke-dasharray="2.45 41" transform="rotate(-90 15 15)"/></svg></i><span>Right away</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Within 3 months"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="15" cy="15" r="13" stroke-width="2" opacity=".35"/><circle cx="15" cy="15" r="9" stroke-width="0" fill="none"/><circle cx="15" cy="15" r="6.5" stroke-width="13" stroke-dasharray="10.21 41" transform="rotate(-90 15 15)"/></svg></i><span>Within 3 months</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Within 6 months"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="15" cy="15" r="13" stroke-width="2" opacity=".35"/><circle cx="15" cy="15" r="9" stroke-width="0" fill="none"/><circle cx="15" cy="15" r="6.5" stroke-width="13" stroke-dasharray="20.42 41" transform="rotate(-90 15 15)"/></svg></i><span>Within 6 months</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Within 12 months"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor"><circle cx="15" cy="15" r="13" stroke-width="2" opacity=".35"/><circle cx="15" cy="15" r="9" stroke-width="0" fill="none"/><circle cx="15" cy="15" r="6.5" stroke-width="13" stroke-dasharray="40.8 41" transform="rotate(-90 15 15)"/></svg></i><span>Within a year</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Just curious"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="15" cy="15" r="13" opacity=".35"/><path d="M11.5 12a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1-1.5 2.3M15 21.4v.1"/></svg></i><span>Just curious</span></button>
+      </div>
+    </section>
+
+    <section class="screen pick ph-no-capture" id="s-hours" data-field="hoursInput" aria-labelledby="hoursTitle">
       <button class="back on" type="button" id="backHours"><span aria-hidden="true">←</span> Back</button>
+      <h2 class="q" id="hoursTitle" tabindex="-1">How many engine hours?</h2>
+      <input type="hidden" id="hoursInput">
+      <div class="lines" role="group" aria-labelledby="hoursTitle">
+        <button class="line" type="button" aria-pressed="false" data-v="Under 500"><i aria-hidden="true"><svg width="32" height="26" viewBox="0 0 32 26" fill="currentColor"><rect x="0" y="20" width="6" height="6" rx="1.5" opacity="1"/><rect x="8" y="14" width="6" height="12" rx="1.5" opacity="0.25"/><rect x="16" y="8" width="6" height="18" rx="1.5" opacity="0.25"/><rect x="24" y="2" width="6" height="24" rx="1.5" opacity="0.25"/></svg></i><span>Under 500</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="500 to 2,000"><i aria-hidden="true"><svg width="32" height="26" viewBox="0 0 32 26" fill="currentColor"><rect x="0" y="20" width="6" height="6" rx="1.5" opacity="1"/><rect x="8" y="14" width="6" height="12" rx="1.5" opacity="1"/><rect x="16" y="8" width="6" height="18" rx="1.5" opacity="0.25"/><rect x="24" y="2" width="6" height="24" rx="1.5" opacity="0.25"/></svg></i><span>500 to 2,000</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="2,000 to 5,000"><i aria-hidden="true"><svg width="32" height="26" viewBox="0 0 32 26" fill="currentColor"><rect x="0" y="20" width="6" height="6" rx="1.5" opacity="1"/><rect x="8" y="14" width="6" height="12" rx="1.5" opacity="1"/><rect x="16" y="8" width="6" height="18" rx="1.5" opacity="1"/><rect x="24" y="2" width="6" height="24" rx="1.5" opacity="0.25"/></svg></i><span>2,000 to 5,000</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="5,000 to 10,000"><i aria-hidden="true"><svg width="32" height="26" viewBox="0 0 32 26" fill="currentColor"><rect x="0" y="20" width="6" height="6" rx="1.5" opacity="1"/><rect x="8" y="14" width="6" height="12" rx="1.5" opacity="1"/><rect x="16" y="8" width="6" height="18" rx="1.5" opacity="1"/><rect x="24" y="2" width="6" height="24" rx="1.5" opacity="1"/></svg></i><span>5,000 to 10,000</span></button>
+        <button class="line" type="button" aria-pressed="false" data-v="Not sure"><i aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="15" cy="15" r="13" opacity=".35"/><path d="M11.5 12a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1-1.5 2.3M15 21.4v.1"/></svg></i><span>Not sure</span></button>
+      </div>
     </section>
 
     <!-- step 3: photos -->
     <section class="screen" id="s-photos" aria-labelledby="photosTitle">
+      <button class="back on" type="button" id="backPhotos"><span aria-hidden="true">←</span> Back</button>
       <h2 class="q" id="photosTitle" tabindex="-1">Photos of your boat</h2>
-      <div class="rec"><svg class="cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg><span>Highly recommend uploading pictures to get accurate quotes and comps</span></div>
+      <div class="rec"><svg class="cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg><span>Highly recommend for actual pricing</span></div>
       <div class="drop" id="drop" role="button" tabindex="0" aria-describedby="dropHint" aria-controls="shots">
         <div class="plus" aria-hidden="true">+</div>
         <div class="dropTitle">Add photos</div>
         <div class="dropHint" id="dropHint">Up to 10 photos. Exterior, helm and salon help the most.</div>
       </div>
       <input id="photos" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple class="hp" tabindex="-1" aria-hidden="true">
-      <div class="shots" id="shots"></div>
+      <div class="shots ph-no-capture" id="shots"></div>
       <div class="shotBusy" id="shotBusy" role="status" hidden>Preparing photos&#8230;</div>
       <div class="err" role="alert" id="e-photos"></div>
       <div class="count" id="shotCount" role="status" hidden></div>
@@ -750,14 +872,14 @@ source: Client
         <button class="btn" type="button" id="photosNext">Continue <span aria-hidden="true">→</span></button>
         <button class="btn ghost" type="button" id="photosSkip">Skip for now</button>
       </div>
-      <button class="back on" type="button" id="backPhotos"><span aria-hidden="true">←</span> Back</button>
     </section>
 
     <!-- step 4: contact -->
     <section class="screen" id="s-gate" aria-labelledby="gateTitle">
+      <button class="back on" type="button" id="back2"><span aria-hidden="true">←</span> Back</button>
       <h2 class="q" id="gateTitle" tabindex="-1">Where should I send it?</h2>
-      <div class="summary" id="summary"></div>
-      <form id="form" novalidate>
+      <div class="summary ph-no-capture" id="summary"></div>
+      <form id="form" class="ph-no-capture" novalidate>
         <div class="field" id="f-name">
           <label for="fname">Name <span class="req">*</span></label>
           <input id="fname" type="text" autocomplete="name" placeholder="Full name" required aria-describedby="e-fname">
@@ -768,6 +890,7 @@ source: Client
           <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required aria-describedby="e-email">
           <div class="err" role="alert" id="e-email">Please enter a valid email address.</div>
         </div>
+      <p class="promise" id="promise">We promise not to spam you or add you to an endless newsletter.</p>
         <div class="field" id="f-phone">
           <label for="phone">Phone <span class="req">*</span></label>
           <input id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(206) 555-0134" required aria-describedby="e-phone">
@@ -775,27 +898,25 @@ source: Client
         </div>
         <div class="field" id="f-location">
           <label for="location">Where is the boat kept? <span class="optional">(optional)</span></label>
-          <input id="location" type="text" maxlength="200" autocomplete="off" placeholder="City and state, e.g. Seattle, WA">
+          <select id="location"><option value="">Choose a state</option><option>Washington</option><option>Oregon</option><option>California</option><option>Alaska</option><option>Hawaii</option><option>British Columbia</option><option>Alabama</option><option>Arizona</option><option>Arkansas</option><option>Colorado</option><option>Connecticut</option><option>Delaware</option><option>Florida</option><option>Georgia</option><option>Idaho</option><option>Illinois</option><option>Indiana</option><option>Iowa</option><option>Kansas</option><option>Kentucky</option><option>Louisiana</option><option>Maine</option><option>Maryland</option><option>Massachusetts</option><option>Michigan</option><option>Minnesota</option><option>Mississippi</option><option>Missouri</option><option>Montana</option><option>Nebraska</option><option>Nevada</option><option>New Hampshire</option><option>New Jersey</option><option>New Mexico</option><option>New York</option><option>North Carolina</option><option>North Dakota</option><option>Ohio</option><option>Oklahoma</option><option>Pennsylvania</option><option>Rhode Island</option><option>South Carolina</option><option>South Dakota</option><option>Tennessee</option><option>Texas</option><option>Utah</option><option>Vermont</option><option>Virginia</option><option>West Virginia</option><option>Wisconsin</option><option>Wyoming</option><option>Outside the U.S.</option></select>
         </div>
-        <label class="sms" id="f-sms" for="sms-opt-in">
-          <input id="sms-opt-in" type="checkbox">
-          <span>Text me about my valuation and next steps with Gray Yachts. Optional. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not required to use this service.</span>
-        </label>
         <input class="hp" id="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
         <button class="btn" id="submit" type="submit">Send My Valuation <span aria-hidden="true">→</span></button>
         <div class="err" role="alert" id="e-form" style="text-align:center;margin-top:12px">Something went wrong. Please try again.</div>
       </form>
-      <p class="trust">Gray Yachts will contact you by email or phone about your valuation. Text messages are optional above. No obligation. See our <a href="/privacy">privacy policy</a>. <b>Your info stays with Gray Yachts.</b></p>
-      <button class="back on" type="button" id="back2"><span aria-hidden="true">←</span> Back</button>
+      <p class="permit" id="consent">By tapping Send My Valuation, you give Gray Yachts consent to text, call and email you about your valuation and selling your boat. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of any purchase. See our <a href="/privacy">privacy policy</a>.</p>
     </section>
 
     <!-- done -->
     <section class="screen" id="s-done" aria-labelledby="doneTitle">
-      <div class="tick" aria-hidden="true">✓</div>
-      <h2 class="q" id="doneTitle" tabindex="-1">Thank you.</h2>
-      <p class="hint" id="doneBody"></p>
-      <a class="btn ghost" id="listings" href="https://grayyachts.com" target="_blank" rel="noopener">View current listings <span aria-hidden="true">→</span></a>
-      <p class="trust" style="margin-top:22px">Connor Gray<br><span style="opacity:.75">Gray Yachts</span></p>
+      <a class="back on" href="/"><span aria-hidden="true">←</span> Back to Gray Yachts</a>
+      <svg class="mail" viewBox="0 0 64 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="58" height="42" rx="6"/><path d="M5 8l27 20L59 8"/></svg>
+      <h2 class="q ph-no-capture" id="doneTitle" tabindex="-1">One last step.</h2>
+      <p class="say ph-no-capture" id="doneBody"></p>
+      <p class="hint">Don't see it? Check your spam folder for Connor Gray.</p>
+      <p class="soon">Someone will be in contact shortly!</p>
+      <p class="hint talk">Rather talk now?</p>
+      <div class="duo"><a class="btn ghost" href="tel:+14256718474">Call Connor</a><a class="btn ghost" href="sms:+14256718474">Text Connor</a></div>
     </section>
   </div>
 </div>
@@ -819,7 +940,7 @@ source: Client
   <span class="footextra">Licensed yacht brokerage · Member, Northwest Yacht Brokers Association<br>
   © <span id="yr"></span> Gray Yachts &nbsp;·&nbsp;
   <a href="https://grayyachts.com/privacy" target="_blank" rel="noopener">Privacy</a><br></span>
-  <span style="opacity:.7">Valuations are broker estimates based on comparable sales, not survey appraisals.</span>
+  <span style="opacity:.7">Valuations are broker estimates based on comparable listings and asking prices, not survey appraisals.</span>
 </footer>
 
 <script>
@@ -831,7 +952,7 @@ const CONFIG = {
   LEAD_ENDPOINT: '/api/valuation',
 
   // 2) Events Manager → Data Sources → pixel id (digits only)
-  META_PIXEL_ID: '',
+  META_PIXEL_ID: '1404564231849098',
 
   LISTINGS_URL: 'https://grayyachts.com',
 
@@ -853,8 +974,10 @@ const CONFIG = {
    step 4 contact. Answers live in memory and in sessionStorage so Back and a
    reload keep them. Photos stay in memory only (they are sent with the final
    submit, as before). The ad tag capture above is unchanged. */
-const STEPS = ['s-boat', 's-hours', 's-photos', 's-gate'];
-const STEP_HEADINGS = { 's-boat':'boatTitle', 's-hours':'hoursTitle', 's-photos':'photosTitle', 's-gate':'gateTitle', 's-done':'doneTitle' };
+const STEPS = ['s-boat', 's-price', 's-when', 's-hours', 's-photos', 's-gate'];
+/* What a visitor counts as a step: the boat, a few taps, photos, contact. */
+const STEP_NO = [1, 2, 2, 2, 3, 4];
+const STEP_HEADINGS = { 's-boat':'boatTitle', 's-price':'priceTitle', 's-when':'whenTitle', 's-hours':'hoursTitle', 's-photos':'photosTitle', 's-gate':'gateTitle', 's-done':'doneTitle' };
 const DRAFT_KEY = 'gy_sell_draft';
 const $ = id => document.getElementById(id);
 const answers = {};
@@ -864,6 +987,8 @@ let gateViewReported = false;
 
 /* ---------- pixel ---------- */
 function pixel(ev,p){ if(window.fbq) fbq('track',ev,p||{}); }
+/* Site statistics (gy-analytics.js). Step names only: never an answer or a contact detail. */
+function stat(ev,p){ try{ if(window.posthog && posthog.capture) posthog.capture(ev,p||{}); }catch(e){ /* never blocks the form */ } }
 (function(){
   if(!CONFIG.META_PIXEL_ID) return;
   !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
@@ -871,6 +996,8 @@ function pixel(ev,p){ if(window.fbq) fbq('track',ev,p||{}); }
   n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
   t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}
   (window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+  fbq('set','autoConfig',false,CONFIG.META_PIXEL_ID); /* no automatic button or page scraping */
+  fbq.disablePushState=true; /* going between steps is not a page view */
   fbq('init',CONFIG.META_PIXEL_ID); fbq('track','PageView');
 })();
 
@@ -1085,7 +1212,7 @@ function show(id){
 }
 function setProgress(n){
   $('fill').style.width=Math.round((n/STEPS.length)*100)+'%';
-  $('stepTxt').textContent = n>0 ? 'Step '+n+' of '+STEPS.length : '';
+  $('stepTxt').textContent = n>0 ? 'Step '+STEP_NO[n-1]+' of 4' : '';
 }
 function scrollQuiz(){ window.scrollTo({top:0,behavior:reduceMotion()?'auto':'smooth'}); }
 function focusHeading(id){
@@ -1094,14 +1221,13 @@ function focusHeading(id){
 }
 
 /* ---------- draft (answers survive Back and reload) ---------- */
-const DRAFT_FIELDS = { boatBrand:'brand', boatModel:'model', boatYear:'year', hoursInput:'hours',
+const DRAFT_FIELDS = { boatBrand:'brand', boatModel:'model', boatYear:'year', hoursInput:'hours', whenInput:'when', priceInput:'price',
   fname:'name', email:'email', phone:'phone', location:'location' };
 function saveDraft(){
   if(!started) return;
   try{
     const fields={};
     for(const id of Object.keys(DRAFT_FIELDS)) fields[id]=$(id).value;
-    fields.sms=$('sms-opt-in').checked;
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({started:true, step, fields}));
   }catch(e){ /* storage blocked: answers still live in the page */ }
 }
@@ -1119,24 +1245,56 @@ function renderStep(focus){
   setProgress(step+1);
   $('bar').classList.add('on');
   if(id==='s-photos') renderShots();
+  if($(id).classList.contains('pick')) markPick($(id));
   if(id==='s-gate'){
     renderSummary();
     /* Same event the old contact step fired when it opened, once per page. */
     if(!gateViewReported && focus!==false){ gateViewReported=true; pixel('ViewContent',{content_name:'valuation_gate'}); }
   }
+  if(focus!==false) stat('valuation_step_viewed',{step:step+1, name:id.slice(2)});
   if(focus){ scrollQuiz(); focusHeading(id); }
   saveDraft();
 }
 function goTo(n){
   step=Math.max(0, Math.min(STEPS.length-1, n));
+  history.pushState({gyStep:step}, '');
   renderStep(true);
 }
 
-function beginQuiz(){
-  started=true;
-  step=0;
+/* ---------- Back, on the page and on the phone ----------
+   One history entry per view: the landing view is gyStep -1, the screens are
+   numbered from 0, always in that order. No address is passed, so the ad tags stay in
+   the URL and answers never enter it. */
+function showLanding(){
+  document.body.classList.remove('inSteps');
+  step=-1;
+  saveDraft();
+  window.scrollTo({top:0,behavior:'auto'});
+}
+let goingBack=false;
+function goBack(){
+  if(goingBack) return;   /* a double tap must not skip a step or leave the site */
+  goingBack=true;
+  setTimeout(()=>{ goingBack=false; }, 600);
+  history.back();
+}
+window.addEventListener('popstate', e=>{
+  goingBack=false;
+  const n=e.state && typeof e.state.gyStep==='number' ? e.state.gyStep : -1;
+  if(n<0){ showLanding(); $('startTop').focus({preventScroll:true}); return; }
+  /* Already sent (or never started): the form stays shut, return to landing. */
+  if(!started){ showLanding(); history.go(-(n+1)); return; }
+  step=Math.min(STEPS.length-1, n);
   renderStep(true);
-  pixel('ViewContent',{content_name:'valuation_quiz_start'});
+});
+
+function beginQuiz(){
+  const resuming=started;   /* came Back to the landing view: not a new start */
+  started=true;
+  history.scrollRestoration='manual';
+  if(!resuming) stat('valuation_started');
+  goTo(0);
+  if(!resuming) pixel('ViewContent',{content_name:'valuation_quiz_start'});
 }
 $('startTop').onclick = e => { e.preventDefault(); beginQuiz(); };
 
@@ -1153,7 +1311,7 @@ $('boatForm').addEventListener('submit', e=>{
   setErr('boatBrand','e-brand', missing);
   if(missing) $('boatModel').setAttribute('aria-invalid','true'); else $('boatModel').removeAttribute('aria-invalid');
   if(missing){
-    $('e-brand').textContent='Please enter the brand or the model.';
+    $('e-brand').textContent='Please enter the make or the model.';
     const el=$('boatBrand'); el.focus(); el.scrollIntoView({block:'center',behavior:reduceMotion()?'auto':'smooth'});
     return;
   }
@@ -1165,19 +1323,29 @@ for(const id of ['boatBrand','boatModel']){
 }
 $('boatYear').addEventListener('input', saveDraft);
 
-$('hoursForm').addEventListener('submit', e=>{
-  e.preventDefault();
+/* One question per screen. A tap answers it and moves on. */
+const PICKS=[...document.querySelectorAll('.pick')];
+function markPick(q){
+  const v=$(q.dataset.field).value;
+  q.querySelectorAll('.line').forEach(b=>{ const on=b.dataset.v===v; b.classList.toggle('sel',on); b.setAttribute('aria-pressed',String(on)); });
+}
+let picking=false;
+PICKS.forEach(q=>q.querySelectorAll('.line').forEach(b=>b.onclick=()=>{
+  if(picking || STEPS[step]!==q.id) return;
+  picking=true;   /* a double tap must not answer the next question */
+  $(q.dataset.field).value=b.dataset.v; markPick(q); saveDraft(); readAsks();
+  setTimeout(()=>{ picking=false; if(STEPS[step]===q.id) goTo(step+1); }, 260);
+}));
+function readAsks(){
   answers.engine_hours=normalizeHours($('hoursInput').value);
-  goTo(2);
-});
-$('hoursInput').addEventListener('input', saveDraft);
+  answers.timeframe=$('whenInput').value||null;
+  answers.price_goal=$('priceInput').value||null;
+}
 
-$('photosNext').onclick = () => goTo(3);
-$('photosSkip').onclick = () => goTo(3);
+$('photosNext').onclick = () => goTo(step+1);
+$('photosSkip').onclick = () => goTo(step+1);
 
-$('backHours').onclick = () => goTo(0);
-$('backPhotos').onclick = () => goTo(1);
-$('back2').onclick = () => goTo(2);
+document.querySelectorAll('#quizWrap button.back').forEach(b=>{ b.onclick = goBack; });
 
 /* Top "Directions on how to use" link: scrolls to the bottom section and
    moves focus to its heading (tabindex="-1") for keyboard/screen-reader
@@ -1201,6 +1369,7 @@ function renderSummary(){
   if(b.yearMakeModel) rows.push('<div><span>Boat </span><b>'+esc(b.yearMakeModel)+'</b></div>');
   const hrs=normalizeHours($('hoursInput').value);
   if(hrs) rows.push('<div><span>Engine hours </span><b>'+esc(hrs)+'</b></div>');
+  if($('whenInput').value) rows.push('<div><span>Timing </span><b>'+esc($('whenInput').value)+'</b></div>');
   if(shots.length) rows.push('<div><span>Photos </span><b>'+shots.length+' added</b></div>');
   $('summary').innerHTML=rows.join('');
   $('summary').hidden = rows.length===0;
@@ -1434,12 +1603,12 @@ $('form').addEventListener('submit', async e=>{
   /* Rebuild the boat text and hours from the boxes at send time, so a seller
      who went Back and edited still sends what the boxes show. */
   const boat=syncBoat();
-  answers.engine_hours=normalizeHours($('hoursInput').value);
+  readAsks();
   if(!answers.brand) delete answers.brand;
   const payload={
     _subject:`New Gray Yachts valuation lead for ${name} (${boat.yearMakeModel||answers.brand||'vessel'})`,
     name, email, phone, ...answers, ...attribution, submitted_at:new Date().toISOString(),
-    sms_opt_in:$('sms-opt-in').checked, sms_consent_version:'valuation-inquiry-sms-2026-10-18',
+    sms_opt_in:true, sms_consent_version:'valuation-consent-on-send-2026-12-29', /* the #consent line under the Send button */
     photos: shots.map(sh => ({ filename: sh.filename, content: sh.b64 }))
   };
   try{
@@ -1447,7 +1616,7 @@ $('form').addEventListener('submit', async e=>{
       method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
       body:JSON.stringify(payload)});
     if(!r.ok) throw new Error('http '+r.status);
-    reportAcceptedValuation();
+    if(!underRange()) reportAcceptedValuation();
     done(name);
   }catch(err){
     console.error('[lead submit failed]', err && err.message ? err.message : err);
@@ -1456,20 +1625,31 @@ $('form').addEventListener('submit', async e=>{
       ? 'Something went wrong. Please try again, or email connor@grayyachts.com.'
       : 'This page isn’t connected yet (setup incomplete).';
     $('e-form').classList.add('on');
+    stat('valuation_failed');
   }
 });
+/* Boats under $100,000 are kept and answered like any other, but Google and Meta
+   are not told it was a lead, so they stop looking for more of them. */
+function underRange(){ return answers.price_goal==='$50,000 to $100,000'; }
 function done(name){
+  const inRange=!underRange();
   const first=name.split(' ')[0];
-  $('doneTitle').textContent=first ? `Thank you, ${first}.` : 'Thank you.';
+  $('doneTitle').textContent=first ? `One last step, ${first}.` : 'One last step.';
   const boatName=answers.year_make_model||answers.brand||'';
-  const pics=shots.length ? `, with your ${shots.length} photo${shots.length===1?'':'s'}` : '';
-  $('doneBody').textContent=`Your request${boatName ? ' for your '+boatName : ''} is in${pics}. I’ll check current U.S. asking-price comparables. Where enough comparable listings are available, your email will include a preliminary asking-price range and report; otherwise, I’ll follow up personally.`;
+  $('doneBody').innerHTML='I just emailed you. <b>Reply "yes"</b> so I know it\'s you, and I\'ll send the market comps for your '+esc(boatName||'boat')+'.';
   clearDraft();
   started=false;
   document.body.classList.add('inSteps');
   show('s-done'); scrollQuiz(); setProgress(0); $('bar').classList.remove('on'); $('stepTxt').textContent='';
   focusHeading('s-done');
-  pixel('Lead',{content_name:'yacht_valuation',content_category:answers.timeframe||''});
+  stat('valuation_submitted',{photos:shots.length});
+  if(inRange) pixel('Lead',{content_name:'yacht_valuation'});
+  /* The request is sent: empty the form so nothing can reopen or resend it. */
+  for(const id of ['boatForm','form']) $(id).reset();
+  PICKS.forEach(q=>{ $(q.dataset.field).value=''; markPick(q); });
+  for(const k of Object.keys(answers)) delete answers[k];
+  shots.length=0;
+  $('submit').disabled=false; $('submit').innerHTML='Send My Valuation <span aria-hidden="true">→</span>';
 }
 
 /* ---------- init ---------- */
@@ -1481,19 +1661,20 @@ document.addEventListener('touchstart', () => document.body.classList.remove('kb
 $('yr').textContent=new Date().getFullYear();
 (function restoreDraft(){
   const d=readDraft();
-  if(!d) return;
+  const at=history.state && typeof history.state.gyStep==='number' ? history.state.gyStep : null;
+  if(at===null) history.replaceState({gyStep:-1}, '');
+  if(!d){ if(at>=0 && at!==null) history.go(-(at+1)); return; }
   const f=d.fields||{};
   for(const id of Object.keys(DRAFT_FIELDS)) if(typeof f[id]==='string') $(id).value=f[id];
-  $('sms-opt-in').checked = f.sms===true;
   if(d.started){
     started=true;
-    step=Math.max(0, Math.min(STEPS.length-1, Number(d.step)||0));
+    step=Math.min(STEPS.length-1, at!==null ? at : Number(d.step)||0);
+    if(step<0) return;   /* left from the landing view: answers kept, form closed */
+    if(at===null) for(let n=0;n<=step;n++) history.pushState({gyStep:n}, '');
     renderStep(false);
   }
 })();
 for(const id of ['fname','email','phone','location']) $(id).addEventListener('input', saveDraft);
-$('sms-opt-in').addEventListener('change', saveDraft);
-$('listings').href=CONFIG.LISTINGS_URL;
 if(!CONFIG.LEAD_ENDPOINT) $('setup').style.display='block';
 if(usingSamples && REVIEWS.length){   /* only warn when sample cards actually render */
   const w=document.createElement('div');

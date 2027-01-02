@@ -6,7 +6,7 @@ const html = readFileSync('public/sell.html', 'utf8');
 // The boat text and hours helpers sit inside the submit slice.
 const submitScript = html.slice(html.indexOf('/* ---------- submit ---------- */'), html.indexOf('function done(name)'));
 
-function formHarness(ok = true, tag: unknown = vi.fn()) {
+function formHarness(ok = true, tag: unknown = vi.fn(), answers: Record<string, string> = {}) {
   let submit: (event: {preventDefault(): void}) => Promise<void>;
   type Field = {
     value: string; classList: {toggle: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn>; add: ReturnType<typeof vi.fn>};
@@ -24,14 +24,15 @@ function formHarness(ok = true, tag: unknown = vi.fn()) {
     return fields.get(id)!;
   };
   const done = vi.fn();
+  const stat = vi.fn();
   const fetch = vi.fn().mockResolvedValue({ok, status: ok ? 200 : 500});
   runInNewContext(submitScript, {
-    $: get, gtag: tag, done, fetch, CONFIG: {LEAD_ENDPOINT: '/api/valuation'},
-    answers: {}, attribution: {}, shots: [], console: {error: vi.fn()}, reduceMotion: () => true,
+    $: get, gtag: tag, done, stat, fetch, CONFIG: {LEAD_ENDPOINT: '/api/valuation'},
+    readAsks: vi.fn(), answers, attribution: {}, shots: [], console: {error: vi.fn()}, reduceMotion: () => true,
     matchMedia: () => ({matches: true}), sessionStorage: {getItem: () => null, setItem: vi.fn(), removeItem: vi.fn()},
     document: {body: {classList: {add: vi.fn(), remove: vi.fn()}}}, window: {scrollTo: vi.fn()},
   });
-  return {get, done, fetch, tag: tag as ReturnType<typeof vi.fn>, submit: () => submit({preventDefault() {}})};
+  return {get, done, stat, fetch, tag: tag as ReturnType<typeof vi.fn>, submit: () => submit({preventDefault() {}})};
 }
 
 describe('accepted valuation conversion', () => {
@@ -43,9 +44,22 @@ describe('accepted valuation conversion', () => {
     expect(form.tag).toHaveBeenCalledExactlyOnceWith('event', 'conversion', {send_to: 'AW-18507545875/g7QOCIjdrZ4dEJP6ivlE'});
     expect(form.done).toHaveBeenCalled();
   });
+  it('keeps a boat under $100,000 as a lead but does not teach the ads to find more', async () => {
+    const low = formHarness(true, vi.fn(), {price_goal: '$50,000 to $100,000'});
+    await low.submit();
+    expect(low.fetch).toHaveBeenCalledOnce();
+    expect(low.done).toHaveBeenCalled();
+    expect(low.tag).not.toHaveBeenCalled();
+    for (const price_goal of ['$100,000 to $250,000', 'Not sure yet']) {
+      const form = formHarness(true, vi.fn(), {price_goal});
+      await form.submit();
+      expect(form.tag).toHaveBeenCalledOnce();
+    }
+  });
   it('does not count rejected requests as leads', async () => {
     const form = formHarness(false);
     await form.submit();
+    expect(form.stat).toHaveBeenCalledExactlyOnceWith('valuation_failed');
     expect(form.tag).not.toHaveBeenCalled();
     expect(form.done).not.toHaveBeenCalled();
     expect(form.get('submit').disabled).toBe(false);

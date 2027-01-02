@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
   graySignSession,
@@ -5,6 +6,9 @@ import {
   splitEnvelopes,
   type PortalEnvelope,
 } from "@/lib/graysign/server";
+import { loadAgreementBoats, loadVessels } from "@/lib/portal/records-data";
+import { portalSession } from "@/lib/portal/server";
+import { shortDate } from "@/lib/portal/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +19,20 @@ const goldButton =
 const quietButton =
   "rounded-lg border border-border px-4 py-2 text-sm font-medium text-text-primary transition-colors hover:border-gold hover:text-gold";
 
-function day(value?: string) {
-  if (!value) return "";
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+/** From an agreement to its boat and that boat's documents, when the link is on record. */
+function BoatLinks({ vesselId }: { vesselId: string | undefined }) {
+  if (!vesselId) return null;
+  const link = "text-xs text-gold transition-colors hover:text-gold-hover";
+  return (
+    <p className="mt-2 flex gap-4">
+      <Link href={`/portal/my-yachts/${vesselId}`} className={link}>
+        View yacht
+      </Link>
+      <Link href={`/portal/documents?vessel=${vesselId}`} className={link}>
+        Documents
+      </Link>
+    </p>
+  );
 }
 
 export default async function ContractsPage() {
@@ -31,7 +46,9 @@ export default async function ContractsPage() {
   } catch {
     // GraySign unreachable: say so below rather than failing the page.
   }
-  const { waiting, completed } = splitEnvelopes(envelopes ?? []);
+  const portal = await portalSession();
+  const boats = portal && envelopes?.length ? await loadAgreementBoats(portal.db, (await loadVessels(portal)) ?? []) : {};
+  const { waiting, signed, completed } = splitEnvelopes(envelopes ?? []);
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -42,8 +59,8 @@ export default async function ContractsPage() {
         <p className={`${card} text-sm text-text-secondary`}>
           Your contracts can&apos;t be loaded right now. Please try again in a few minutes.
         </p>
-      ) : waiting.length + completed.length === 0 ? (
-        <p className={`${card} text-sm text-text-secondary`}>You have no contracts yet.</p>
+      ) : waiting.length + signed.length + completed.length === 0 ? (
+        <p className={`${card} text-sm text-text-secondary`}>You have nothing to sign and no signed contracts right now.</p>
       ) : (
         <div className="space-y-10">
           {waiting.length > 0 && (
@@ -56,14 +73,32 @@ export default async function ContractsPage() {
                       <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
                       <p className="mt-1 text-xs text-text-secondary">
                         Sent by {e.senderName ?? "Gray Yachts"}
-                        {e.sentAt ? ` · ${day(e.sentAt)}` : ""}
+                        {e.sentAt ? ` · ${shortDate(e.sentAt)}` : ""}
                       </p>
+                      <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
                     <form method="post" action={`/portal/contracts/${e.id}/sign`} target="_blank">
                       <button type="submit" className={goldButton}>
                         Review &amp; Sign
                       </button>
                     </form>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {signed.length > 0 && (
+            <section>
+              <h2 className={`${heading} mb-4 text-xl`}>Signed by you</h2>
+              <ul className="space-y-3">
+                {signed.map((e) => (
+                  <li key={e.id} className={card}>
+                    <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      Waiting for the other signatures. The signed copy will appear here when everyone has signed.
+                    </p>
+                    <BoatLinks vesselId={boats?.[e.id]} />
                   </li>
                 ))}
               </ul>
@@ -79,8 +114,9 @@ export default async function ContractsPage() {
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-text-primary">{e.title}</p>
                       <p className="mt-1 text-xs text-text-secondary">
-                        Completed{e.completedAt ? ` ${day(e.completedAt)}` : ""}
+                        Completed{e.completedAt ? ` ${shortDate(e.completedAt)}` : ""}
                       </p>
+                      <BoatLinks vesselId={boats?.[e.id]} />
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {e.documents.map((d) => (

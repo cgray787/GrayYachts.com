@@ -6,6 +6,7 @@ import {
   Anchor,
   LayoutDashboard,
   Ship,
+  Sailboat,
   Columns2,
   FileText,
   FileSignature,
@@ -29,6 +30,11 @@ const navItems = [
     label: "Dashboard",
     href: "/portal/dashboard",
     icon: LayoutDashboard,
+  },
+  {
+    label: "My Yachts",
+    href: "/portal/my-yachts",
+    icon: Sailboat,
   },
   {
     label: "Yacht Catalog",
@@ -55,7 +61,7 @@ const navItems = [
     href: "/portal/services",
     icon: Briefcase,
     subItems: [
-      { label: "Insurance", href: "/portal/services/insurance" },
+      { label: "Insurance & Financing", href: "/portal/services/insurance" },
       { label: "Captain & Crew", href: "/portal/services/captain-crew" },
       { label: "Berth & Marina", href: "/portal/services/berth-marina" },
       { label: "Engine & Boat Service", href: "/portal/services/engine-boat" },

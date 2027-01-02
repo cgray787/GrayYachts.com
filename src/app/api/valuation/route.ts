@@ -1,7 +1,7 @@
 import {listingUrl} from "@/lib/valuation-details";
 import {buildPriceGoal} from "@/lib/price-goal";
 import {contactConsent, faqConsent} from "@/lib/lead-consent";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { clientIp, rateLimited, rateLimitResponse, VALUATION_LIMIT } from "@/lib/rate-limit";
 import {
   attachPhotos,
@@ -19,8 +19,9 @@ import {
   sendOwnerMail,
   OWNER_ADDRESS,
 } from "@/lib/gmail-send";
+import { safeErrorName, saveLeadBackup, withTimeout } from "@/lib/valuation-backup";
+import { signalNewLead } from "@/lib/valuation-signal";
 import { ATTRIBUTION_KEYS as ATTRIBUTION, attributionFromBody } from "@/lib/valuation-attribution";
-import { safeErrorName, saveLostLead, withTimeout } from "@/lib/lost-lead-store";
 
 export const dynamic = "force-dynamic";
 
@@ -36,16 +37,16 @@ export const dynamic = "force-dynamic";
  * which is also the only address it will deliver to. LEAD_FROM still sets the
  * display name; the address itself is no longer configurable.
  *
- * If the lead database fails to save a lead, a private copy goes to R2 and one
- * alert is sent even though owner email is otherwise off. The seller is told it
- * worked only if the alert was confirmed sent or the copy is complete.
+ * A lead the database did not save, or did not release to the auto-reply, is
+ * backed up to R2 (src/lib/valuation-backup.ts) and one alert is sent even
+ * though owner email is otherwise off.
  */
 
 const LEAD_TO = process.env.LEAD_TO || OWNER_ADDRESS;
 const LEAD_FROM_NAME = fromNameOf(process.env.LEAD_FROM);
+/** The seller is waiting on this one; the hourly restore keeps the longer default. */
+const INSERT_TIMEOUT_MS = 8_000;
 const ALERT_TIMEOUT_MS = 20_000;
-/** Far above what the form sends; bounds the R2 writes one request can cause. */
-const MAX_COPY_PHOTOS = 50;
 
 /** Fields the quiz collects, in the order they are worth reading. */
 const ORDER = [
@@ -60,6 +61,22 @@ const ORDER = [
   ["condition", "Condition"],
   ["price_goal", "Price goal"],
 ] as const;
+
+/** Runs after the response. A bare un-awaited promise can be cut off with the request. */
+function afterResponse(task: () => Promise<unknown>) {
+  const quiet = async () => {
+    try {
+      await task();
+    } catch (err) {
+      console.error("[valuation] follow-up failed", errorLabel(err));
+    }
+  };
+  try {
+    after(quiet);
+  } catch {
+    void quiet();
+  }
+}
 
 function esc(v: unknown) {
   return String(v ?? "")
@@ -77,25 +94,14 @@ function errorLabel(err: unknown) {
   return typeof status === "number" ? `${name} ${status}` : name;
 }
 
-/** A base64 JPEG as sent by the form, or null. */
-function validPhoto(p: unknown, position: number) {
-  if (!p || typeof p !== "object") return null;
-  const { filename, content } = p as { filename?: unknown; content?: unknown };
-  if (typeof content !== "string" || !content || !/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(content)) return null;
-  return {
-    filename:
-      typeof filename === "string" && /^[\w.-]{1,64}$/.test(filename)
-        ? filename
-        : `yacht-${position}.jpg`,
-    content,
-  };
-}
-
 export async function POST(req: Request) {
-  const receivedAt = new Date();
   let body: Record<string, unknown>;
   try {
-    body = await req.json();
+    // The database refuses NULs and broken surrogate pairs outright, which would
+    // cost us the whole lead. Cleaned here so nested values are covered too.
+    body = JSON.parse(await req.text(), (_key, value) =>
+      typeof value === "string" ? value.replaceAll("\u0000", "").replace(/\p{Surrogate}/gu, "") : value,
+    );
   } catch {
     return NextResponse.json({ ok: false, error: "bad_json" }, { status: 400 });
   }
@@ -156,119 +162,101 @@ export async function POST(req: Request) {
   let photoBytes = 0;
 
   for (const p of rawPhotos.slice(0, MAX_PHOTOS)) {
-    const photo = validPhoto(p, attachments.length + 1);
-    if (!photo) continue;
+    if (!p || typeof p !== "object") continue;
+    const { filename, content } = p as { filename?: unknown; content?: unknown };
+    if (typeof content !== "string" || !content || !/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(content)) continue;
     // base64 decodes to roughly 3/4 of its own length.
-    photoBytes += Math.floor(photo.content.length * 0.75);
+    photoBytes += Math.floor(content.length * 0.75);
     if (photoBytes > MAX_PHOTO_BYTES) {
       console.error("[valuation] photos exceeded size cap — dropping the rest");
       break;
     }
-    attachments.push(photo);
+    attachments.push({
+      filename:
+        typeof filename === "string" && /^[\w.-]{1,64}$/.test(filename)
+          ? filename
+          : `yacht-${attachments.length + 1}.jpg`,
+      content,
+    });
   }
 
-  /** Everything the seller sent, for when the database cannot take it. */
-  const copyLead = async () => {
-    // Every valid photo, not just the ones that fit in the email.
-    const photos: { filename: string; content: string }[] = [];
-    for (const p of rawPhotos) {
-      const photo = validPhoto(p, photos.length + 1);
-      if (photo) photos.push(photo);
-    }
-    const omitted = Math.max(0, photos.length - MAX_COPY_PHOTOS);
-    const submitted = { ...body };
-    delete submitted.photos; // saved as separate objects
-    const saved = await saveLostLead(
-      {
-        name,
-        email,
-        phone,
-        answers: Object.fromEntries(ORDER.filter(([k]) => body[k]).map(([k]) => [k, body[k]])),
-        location: body.location,
-        existing_listing_url: body.existing_listing_url,
-        faq_question: faqQuestion,
-        attribution: attributionMap,
-        consent: {
-          ...contactConsent(body, receivedAt),
-          ...faqConsent(body, "sell_quiz", receivedAt),
-        },
-        submitted,
-        ...(omitted ? { photos_omitted: omitted } : {}),
-      },
-      photos.slice(0, MAX_COPY_PHOTOS),
-      receivedAt,
-    );
-    return omitted && saved === "complete" ? "partial" : saved;
-  };
-
-  /* Durable copy for the auto-reply pipeline (n8n GY-010 polls
-     valuation_leads for status='new'). Runs before the email so a mail
+  /* Durable copy for the auto-reply pipeline (n8n GY-010 replies to
+     valuation_leads with status='new'; signalNewLead wakes it). Runs before the email so a mail
      outage still leaves the lead on file, and never blocks the email if
      Supabase is the one that is down. */
+  const chosenId = crypto.randomUUID();
   let leadId: string | null = null;
-  // True only when the save failed. A duplicate dropped by the database's
-  // identity trigger also has no id, but that lead is already on file.
-  let notSaved = false;
+  let released = false;
+  // The database answered and would not take this lead as it is.
+  let refused = false;
+  // Before the save, so a backup carries the consent even with no database set up.
+  Object.assign(attributionMap, contactConsent(body));
   if (storageConfigured()) {
     try {
       const answerMap: Record<string, string> = {};
       for (const [k] of ORDER) if (k !== "existing_listing_url" && body[k]) answerMap[k] = String(body[k]);
       const parsed = buildPriceGoal(body);
-      leadId = await insertLead({
-        name, email, phone, answers: answerMap,
-        attribution: { ...attributionMap, ...contactConsent(body) },
-        parsed,
-      });
-    } catch (err) {
-      notSaved = true;
-      console.error("[valuation] lead insert failed", errorLabel(err));
-    }
-  } else {
-    notSaved = true;
-    console.error("[valuation] storage not configured — lead will not reach the auto-reply queue");
-  }
-
-  if (leadId) {
-    try {
-      const stored: StoredPhoto[] = [];
-      for (const [i, a] of attachments.entries()) {
-        try {
-          const p = await uploadPhoto(leadId, i, a.content);
-          if (p) stored.push(p);
-        } catch {
-          console.error("[valuation] one photo upload failed; preserving the lead");
+      leadId = await insertLead(
+        { id: chosenId, name, email, phone, answers: answerMap, attribution: attributionMap, parsed },
+        INSERT_TIMEOUT_MS,
+      );
+      refused = !leadId;
+      if (leadId) {
+        const stored: StoredPhoto[] = [];
+        for (const [i, a] of attachments.entries()) {
+          try {
+            const p = await uploadPhoto(leadId, i, a.content);
+            if (p) stored.push(p);
+          } catch {
+            console.error("[valuation] one photo upload failed; preserving the lead");
+          }
         }
-      }
-      await attachPhotos(leadId, stored);
-      // Fire-and-forget: bound at 3s inside the helper, but do not delay
-      // the seller response or Connor's email notification.
-      void Promise.resolve(forwardToSellEngine({ lead_id: leadId, email, phone, name, vessel })).catch((err) => {
-        console.error("[valuation] sell-engine forward failed unexpectedly", errorLabel(err));
-      });
-      if (faqQuestion) {
-        try {
-          await insertWebsiteQuestion({
-            source: "sell_quiz",
-            valuationLeadId: leadId,
-            question: faqQuestion,
-            consent: faqConsent(body, "sell_quiz"),
-          });
-        } catch (err) {
-          console.error("[valuation] website question insert failed unexpectedly", errorLabel(err));
+        released = await attachPhotos(leadId, stored);
+        if (released) afterResponse(signalNewLead);
+        const saved = leadId;
+        afterResponse(() => forwardToSellEngine({ lead_id: saved, email, phone, name, vessel }));
+        if (faqQuestion) {
+          try {
+            await insertWebsiteQuestion({
+              source: "sell_quiz",
+              valuationLeadId: leadId,
+              question: faqQuestion,
+              consent: faqConsent(body, "sell_quiz"),
+            });
+          } catch (err) {
+            console.error("[valuation] website question insert failed unexpectedly", errorLabel(err));
+          }
         }
       }
     } catch (err) {
       console.error("[valuation] storage failed (email still goes out)", errorLabel(err));
     }
+  } else {
+    console.error("[valuation] storage not configured — lead will not reach the auto-reply queue");
   }
 
-  const copy = notSaved ? await copyLead() : null;
+  // Also when it was saved but not released: a held lead is never answered.
+  const backedUp = released
+    ? false
+    : await saveLeadBackup({
+        lead_id: leadId ?? chosenId,
+        name,
+        email,
+        phone,
+        vessel,
+        faq_question: faqQuestion,
+        answers: Object.fromEntries(ORDER.filter(([k]) => body[k]).map(([k]) => [k, String(body[k])])),
+        attribution: attributionMap,
+        parsed: buildPriceGoal(body),
+        photos: attachments,
+      });
+  const kept = Boolean(leadId) || backedUp;
 
   const creds = gmailCredsFromEnv(process.env);
   if (!creds) {
-    console.error("[valuation] Gmail credentials are not set — lead not delivered");
-    // No alert can be sent, so only a complete copy can keep an unsaved lead.
-    if (copy === "complete") return NextResponse.json({ ok: true, lead_id: null });
+    console.error("[valuation] Gmail credentials are not set — no email sent");
+    // No alert can go out, so only the backup can carry an unreleased lead.
+    if (backedUp) return NextResponse.json({ ok: true, lead_id: leadId });
     return NextResponse.json(
       { ok: false, error: "mailer_unconfigured" },
       { status: 500 },
@@ -283,6 +271,15 @@ export async function POST(req: Request) {
     .map((k) => `<tr><td style="padding:2px 14px 2px 0;color:#8892A5">${k}</td><td style="padding:2px 0;color:#475569">${esc(body[k])}</td></tr>`)
     .join("");
 
+  // Shown only in the alert: what happened to the lead, and what is left of it.
+  const problem = leadId
+    ? "This lead is on file in Command Center, but it was NOT confirmed as released to the auto-reply."
+    : "This lead was NOT confirmed as saved in Command Center.";
+  const backupState = !backedUp
+    ? "No private backup was confirmed. Keep this email."
+    : refused
+      ? "A private backup is queued for automatic restoration (valuation-leads/ in website storage). The database refused this lead, so if it still does, the backup moves to valuation-leads-refused/ for you to handle."
+      : "A private backup is queued for automatic restoration (valuation-leads/ in website storage).";
   // The alert drops a Reply-To that could stop it: non-ASCII fails MIME encoding.
   const alertReplyTo = /^[\x21-\x7E]+$/.test(email) && isSingleAddress(email) ? email : undefined;
 
@@ -294,18 +291,11 @@ export async function POST(req: Request) {
     <h2 style="margin:0 0 4px;font-size:22px;color:#0f172a">${esc(name)}</h2>
     <p style="margin:0 0 18px;color:#475569">${esc(vessel)}</p>
     ${
-      copy
-        ? `<p style="margin:0 0 18px;padding:12px;border:2px solid #ef4444;font-size:14px;color:#0f172a">
-             <strong>This lead was NOT saved to Command Center.</strong><br>
-             ${
-               copy === "complete"
-                 ? "A private copy was saved in website storage (lost-leads/valuation/)."
-                 : copy === "partial"
-                   ? "The private copy in website storage (lost-leads/valuation/) is incomplete. Keep this email."
-                   : "The private copy was NOT saved either. This email may be the only record."
-             }
+      released
+        ? ""
+        : `<p style="margin:0 0 18px;padding:12px;border:2px solid #ef4444;font-size:14px;color:#0f172a">
+             <strong>${problem}</strong><br>${backupState}
            </p>`
-        : ""
     }
 
     <p style="margin:0 0 18px">
@@ -338,13 +328,13 @@ export async function POST(req: Request) {
     }
 
     ${
-      copy
-        ? ""
-        : `<p style="margin:24px 0"><a href="https://command.graycapital.org/valuation-leads" style="display:inline-block;background:#203342;color:white;padding:14px 20px;border-radius:4px;text-decoration:none">Open Seller Inquries</a></p>`
+      released || leadId
+        ? `<p style="margin:24px 0"><a href="https://command.graycapital.org/valuation-leads" style="display:inline-block;background:#203342;color:white;padding:14px 20px;border-radius:4px;text-decoration:none">Open Seller Inquries</a></p>`
+        : ""
     }
     <p style="margin-top:24px;font-size:12px;color:#8892A5">
       ${
-        copy && !alertReplyTo
+        !released && !alertReplyTo
           ? "Replying to this email will not reach the seller. Use the contact details above."
           : `Reply to this email to answer ${esc(name.split(" ")[0] || "them")} directly.`
       }
@@ -368,9 +358,10 @@ export async function POST(req: Request) {
       : {}),
   };
 
-  if (copy) {
-    // The one send allowed past the owner-email switch. It is also the only
-    // send for this lead when GY_OWNER_EMAIL=on, so there is never a second.
+  if (!released) {
+    // The one send allowed past the owner-email switch. It replaces the normal
+    // owner email, so a failed submission never produces two.
+    let alerted = false;
     try {
       const sent = await withTimeout(
         sendOwnerMail(
@@ -378,9 +369,8 @@ export async function POST(req: Request) {
           {
             ...mail,
             to: OWNER_ADDRESS,
-            // The address is still in the body and the private copy.
             replyTo: alertReplyTo,
-            subject: `NOT SAVED to Command Center: ${mail.subject}`,
+            subject: `${leadId ? "NOT RELEASED to auto-reply" : "NOT SAVED to Command Center"}: ${mail.subject}`,
           },
           undefined,
           undefined,
@@ -389,17 +379,17 @@ export async function POST(req: Request) {
         ALERT_TIMEOUT_MS,
       );
       // Gmail can answer 2xx without a message id: not proof it was sent.
-      const id: unknown = sent.id;
-      if (typeof id !== "string" || !id.trim() || id === "suppressed") {
-        throw new Error("alert not confirmed");
-      }
+      alerted = typeof sent.id === "string" && Boolean(sent.id.trim()) && sent.id !== "suppressed";
+      if (!alerted) console.error("[valuation] lost-lead alert not confirmed");
     } catch (err) {
       console.error("[valuation] lost-lead alert failed", errorLabel(err));
-      if (copy !== "complete") {
-        return NextResponse.json({ ok: false, error: "lead_not_saved" }, { status: 503 });
-      }
     }
-    return NextResponse.json({ ok: true, lead_id: null });
+    // If nothing kept the lead, say so instead of thanking the seller for a
+    // request nobody will see.
+    if (!kept && !alerted) {
+      return NextResponse.json({ ok: false, error: "not_saved" }, { status: 502 });
+    }
+    return NextResponse.json({ ok: true, lead_id: leadId });
   }
 
   /* Gmail has no idempotency key, so the `valuation-alert-${leadId}` guard
@@ -409,11 +399,8 @@ export async function POST(req: Request) {
   try {
     await sendOwnerMail(creds, mail);
   } catch (err) {
+    // The lead is saved and released, so a mail failure is not the seller's problem.
     console.error("[valuation] gmail send failed", errorLabel(err));
-    return NextResponse.json(
-      leadId ? { ok: true, lead_id: leadId } : { ok: false, error: "send_failed" },
-      { status: leadId ? 200 : 502 },
-    );
   }
 
   return NextResponse.json({ ok: true, lead_id: leadId });
